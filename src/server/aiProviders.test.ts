@@ -1,0 +1,194 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { FunctionDeclaration, Type } from "@google/genai";
+import {
+  buildActiveProviderQueue,
+  convertDeclarationsToAnthropicTools,
+  convertDeclarationsToOpenAiTools,
+  convertGeminiSchemaToJsonSchema,
+  isFailoverWorthyError,
+  ProviderHttpError,
+  runWithProviderFailover,
+  safeParseProviderJson,
+} from "./aiProviders.js";
+import type { AiProviderId, AiProviderRoutingConfig } from "./journalStore.js";
+
+function makeRouting(
+  overrides: Partial<AiProviderRoutingConfig> = {}
+): AiProviderRoutingConfig {
+  return {
+    priorityOrder: ["gemini", "openrouter", "groq", "openai", "xai", "anthropic"],
+    enabledProviders: {
+      gemini: true,
+      openrouter: true,
+      groq: true,
+      openai: true,
+      xai: true,
+      anthropic: true,
+    },
+    modelOverrides: {},
+    autoFailover: true,
+    updatedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+test("convertGeminiSchemaToJsonSchema converts strict OpenAI schema with additionalProperties: false and all keys required", () => {
+  const geminiSchema = {
+    type: Type.OBJECT,
+    properties: {
+      symbol: { type: Type.STRING, description: "Ticker symbol" },
+      levels: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            price: { type: Type.NUMBER },
+            label: { type: Type.STRING },
+          },
+          required: ["price"],
+        },
+      },
+      timeframe: { type: Type.STRING },
+    },
+    required: ["symbol"],
+  };
+
+  const strict = convertGeminiSchemaToJsonSchema(geminiSchema, true);
+  assert.equal(strict.type, "object");
+  assert.equal(strict.additionalProperties, false);
+  assert.deepEqual(strict.required, ["symbol", "levels", "timeframe"]);
+  assert.equal(strict.properties.levels.type, "array");
+  assert.equal(strict.properties.levels.items.additionalProperties, false);
+  assert.deepEqual(strict.properties.levels.items.required, ["price", "label"]);
+
+  const nonStrict = convertGeminiSchemaToJsonSchema(geminiSchema, false);
+  assert.equal(nonStrict.additionalProperties, undefined);
+  assert.deepEqual(nonStrict.required, ["symbol"]);
+  assert.deepEqual(nonStrict.properties.levels.items.required, ["price"]);
+});
+
+test("convertDeclarationsToOpenAiTools and convertDeclarationsToAnthropicTools match official tool specs", () => {
+  const decls: FunctionDeclaration[] = [
+    {
+      name: "record_wallet_trade",
+      description: "Update wallet PnL from reported result",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          symbol: { type: Type.STRING },
+          pnlUsd: { type: Type.NUMBER },
+        },
+        required: ["symbol", "pnlUsd"],
+      },
+    },
+  ];
+
+  const openAiTools = convertDeclarationsToOpenAiTools(decls);
+  assert.equal(openAiTools.length, 1);
+  assert.equal(openAiTools[0].type, "function");
+  assert.equal(openAiTools[0].function.name, "record_wallet_trade");
+  assert.equal(openAiTools[0].function.parameters.type, "object");
+  assert.deepEqual(openAiTools[0].function.parameters.required, ["symbol", "pnlUsd"]);
+
+  const anthropicTools = convertDeclarationsToAnthropicTools(decls);
+  assert.equal(anthropicTools.length, 1);
+  assert.equal(anthropicTools[0].name, "record_wallet_trade");
+  assert.equal(anthropicTools[0].input_schema.type, "object");
+  assert.deepEqual(anthropicTools[0].input_schema.required, ["symbol", "pnlUsd"]);
+});
+
+test("isFailoverWorthyError detects quota, credits, auth, and transient server errors, while skipping client input errors", () => {
+  const err429: ProviderHttpError = Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 429 });
+  const err402: ProviderHttpError = Object.assign(new Error("Insufficient credits"), { status: 402 });
+  const err503: ProviderHttpError = Object.assign(new Error("Model experiencing high demand"), { status: 503 });
+  const err401: ProviderHttpError = Object.assign(new Error("Invalid API key"), { status: 401 });
+  const errTimeout = new Error("Request aborted due to ETIMEDOUT");
+  const errValidation = new Error("Invalid chart symbol provided by user.");
+
+  assert.equal(isFailoverWorthyError(err429), true);
+  assert.equal(isFailoverWorthyError(err402), true);
+  assert.equal(isFailoverWorthyError(err503), true);
+  assert.equal(isFailoverWorthyError(err401), true);
+  assert.equal(isFailoverWorthyError(errTimeout), true);
+  assert.equal(isFailoverWorthyError(errValidation), false);
+});
+
+test("buildActiveProviderQueue respects priority order, enabled toggles, and Groq/OpenRouter vision routing", () => {
+  const routing = makeRouting({
+    priorityOrder: ["groq", "openrouter", "gemini", "openai", "xai", "anthropic"],
+    enabledProviders: {
+      gemini: false,
+      openrouter: true,
+      groq: true,
+      openai: true,
+      xai: false,
+      anthropic: true,
+    },
+    modelOverrides: {
+      openrouter: "openrouter/free",
+    },
+  });
+
+  const configured = new Set<AiProviderId>(["gemini", "groq", "openrouter", "openai"]);
+  const textQueue = buildActiveProviderQueue(routing, (id) => configured.has(id), false);
+  assert.deepEqual(
+    textQueue.map((c) => c.id),
+    ["groq", "openrouter", "openai"]
+  );
+  assert.equal(textQueue[0].model, "llama-3.3-70b-versatile");
+  assert.equal(textQueue[0].visionModel, "meta-llama/llama-4-scout-17b-16e-instruct");
+  assert.equal(textQueue[1].model, "openrouter/free");
+  assert.equal(textQueue[1].visionModel, "openai/gpt-4o");
+
+  assert.throws(
+    () => buildActiveProviderQueue(routing, () => false, false),
+    /No enabled AI provider has a configured API key/
+  );
+});
+
+test("runWithProviderFailover switches from exhausted #1 provider to #2 when autoFailover is enabled, and stops when disabled", async () => {
+  const routing = makeRouting({
+    priorityOrder: ["gemini", "groq", "openai", "openrouter", "xai", "anthropic"],
+  });
+  const queue = buildActiveProviderQueue(
+    routing,
+    (id) => id === "gemini" || id === "groq" || id === "openai",
+    false
+  );
+
+  const triedAuto: string[] = [];
+  const res = await runWithProviderFailover(queue, true, async (candidate) => {
+    triedAuto.push(candidate.id);
+    if (candidate.id === "gemini") {
+      throw Object.assign(new Error("429 RESOURCE_EXHAUSTED quota exceeded"), { status: 429 });
+    }
+    return { result: { ok: true }, actualModel: candidate.model };
+  });
+
+  assert.deepEqual(triedAuto, ["gemini", "groq"]);
+  assert.equal(res.providerMeta.providerId, "groq");
+  assert.equal(res.providerMeta.failoverNotes?.length, 1);
+  assert.match(res.providerMeta.failoverNotes![0], /Google Gemini failed \(quota\/rate limit \(429\)\) -> switched to Groq/);
+
+  const triedStrict: string[] = [];
+  await assert.rejects(
+    () =>
+      runWithProviderFailover(queue, false, async (candidate) => {
+        triedStrict.push(candidate.id);
+        throw Object.assign(new Error("429 RESOURCE_EXHAUSTED quota exceeded"), { status: 429 });
+      }),
+    /RESOURCE_EXHAUSTED/
+  );
+  assert.deepEqual(triedStrict, ["gemini"]);
+});
+
+test("safeParseProviderJson strips markdown fences and parses embedded JSON cleanly", () => {
+  const fenced = "```json\n{\"bias\":\"bullish\",\"score\":82}\n```";
+  const parsed1 = safeParseProviderJson<{ bias: string; score: number }>(fenced, "OpenRouter");
+  assert.deepEqual(parsed1, { bias: "bullish", score: 82 });
+
+  const noisy = "Here is the analysis:\n{\"bias\":\"neutral\"}\nLet me know if you need more.";
+  const parsed2 = safeParseProviderJson<{ bias: string }>(noisy, "Groq");
+  assert.deepEqual(parsed2, { bias: "neutral" });
+});

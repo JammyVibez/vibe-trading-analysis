@@ -1,0 +1,708 @@
+import { Type } from "@google/genai";
+import { ProviderExecutionMeta, runProviderStructuredJson } from "./aiProviders.js";
+import {
+  AnalysisMode,
+  calculatePositionSize,
+  IctAnalysisReport,
+  IctBias,
+  IctTradeAction,
+  IctTradeSetup,
+  roundPrice,
+  runLiveIctAnalysis,
+} from "./ictEngine.js";
+import { normalizeSymbol, normalizeTimeframe, Timeframe } from "./marketData.js";
+
+export type ChartPlatform = "TradingView" | "Exness" | "MetaTrader" | "Mobile" | "Auto";
+export type ScreenshotAnalysisMode =
+  | "ict"
+  | "traditional"
+  | "combined"
+  | "ict_only"
+  | "smc_only"
+  | "ict_smc"
+  | "all_combined";
+
+export interface VisualAnnotation {
+  id: string;
+  category:
+    | "support_resistance"
+    | "liquidity_pool"
+    | "order_block"
+    | "supply_demand"
+    | "fvg"
+    | "structure_events"
+    | "premium_discount"
+    | "entry_zone"
+    | "sl_tp";
+  shape: "box" | "line" | "marker";
+  label: string;
+  priceText: string;
+  priceOrigin: "visually_estimated" | "verified_ohlc";
+  direction: "bullish" | "bearish" | "neutral";
+  x1Pct: number;
+  y1Pct: number;
+  x2Pct: number;
+  y2Pct: number;
+  confidence: number;
+  reason: string;
+}
+
+export interface ScreenshotLevelItem {
+  label: string;
+  priceText: string;
+  origin: "visually_estimated" | "verified_ohlc";
+  direction: "bullish" | "bearish" | "neutral";
+  reason: string;
+  confidence: number;
+}
+
+export interface ScreenshotFeedDiscrepancy {
+  hasDiscrepancy: boolean;
+  priceDriftPct: number | null;
+  staleScreenshotWarning: string;
+  timestampComparison: string;
+}
+
+export interface ScreenshotAnalysisReport {
+  id: string;
+  createdAt: string;
+  platform: ChartPlatform;
+  analysisMode: ScreenshotAnalysisMode;
+  instrument: string;
+  timeframe: Timeframe;
+  isClear: boolean;
+  clarityWarning: string;
+  priceVerificationMode: "verified_ohlcv_fused" | "visually_estimated_only" | "unclear_screenshot";
+  priceVerificationNote: string;
+  visibleScaleDetected: string;
+  candlestickFormations: string[];
+  marketBehavior: string;
+  overallDirection: IctBias;
+  identifiedIctConcepts: string[];
+  identifiedSmcConcepts: string[];
+  traditionalSignals: string[];
+  liquidityLevels: ScreenshotLevelItem[];
+  orderBlocks: ScreenshotLevelItem[];
+  supplyDemandZones: ScreenshotLevelItem[];
+  fairValueGaps: ScreenshotLevelItem[];
+  supportAndResistance: ScreenshotLevelItem[];
+  premiumDiscountSummary: string;
+  potentialReversalAreas: string[];
+  bullishScenario: string;
+  bullishInvalidation: string;
+  bearishScenario: string;
+  bearishInvalidation: string;
+  setupExists: boolean;
+  setup: IctTradeSetup;
+  visualAnnotations: VisualAnnotation[];
+  verifiedLiveIct: IctAnalysisReport | null;
+  screenshotObservations: string[];
+  liveMarketObservations: string[];
+  aiInterpretations: string[];
+  unverifiedAssumptions: string[];
+  feedDiscrepancies: ScreenshotFeedDiscrepancy;
+  beginnerSummary: {
+    headline: string;
+    whatYouSee: string;
+    whatToDo: string;
+  };
+  providerMeta: ProviderExecutionMeta;
+}
+
+const SCREENSHOT_VISION_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    isClear: { type: Type.BOOLEAN },
+    clarityWarning: { type: Type.STRING },
+    detectedPlatform: { type: Type.STRING },
+    detectedSymbol: { type: Type.STRING },
+    detectedTimeframe: { type: Type.STRING },
+    visibleScaleDetected: { type: Type.STRING },
+    estimatedLastPrice: { type: Type.NUMBER },
+    estimatedEntryLow: { type: Type.NUMBER },
+    estimatedEntryHigh: { type: Type.NUMBER },
+    estimatedStopLoss: { type: Type.NUMBER },
+    estimatedTakeProfit1: { type: Type.NUMBER },
+    overallDirection: { type: Type.STRING, enum: ["Bullish", "Bearish", "Neutral"] },
+    candlestickFormations: { type: Type.ARRAY, items: { type: Type.STRING } },
+    marketBehavior: { type: Type.STRING },
+    identifiedIctConcepts: { type: Type.ARRAY, items: { type: Type.STRING } },
+    identifiedSmcConcepts: { type: Type.ARRAY, items: { type: Type.STRING } },
+    traditionalSignals: { type: Type.ARRAY, items: { type: Type.STRING } },
+    screenshotObservations: { type: Type.ARRAY, items: { type: Type.STRING } },
+    aiInterpretations: { type: Type.ARRAY, items: { type: Type.STRING } },
+    unverifiedAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
+    supplyDemandZones: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          priceText: { type: Type.STRING },
+          direction: { type: Type.STRING, enum: ["bullish", "bearish", "neutral"] },
+          reason: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+        },
+        required: ["label", "priceText", "direction", "reason", "confidence"],
+      },
+    },
+    liquidityLevels: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          priceText: { type: Type.STRING },
+          direction: { type: Type.STRING, enum: ["bullish", "bearish", "neutral"] },
+          reason: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+        },
+        required: ["label", "priceText", "direction", "reason", "confidence"],
+      },
+    },
+    orderBlocks: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          priceText: { type: Type.STRING },
+          direction: { type: Type.STRING, enum: ["bullish", "bearish", "neutral"] },
+          reason: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+        },
+        required: ["label", "priceText", "direction", "reason", "confidence"],
+      },
+    },
+    fairValueGaps: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          priceText: { type: Type.STRING },
+          direction: { type: Type.STRING, enum: ["bullish", "bearish", "neutral"] },
+          reason: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+        },
+        required: ["label", "priceText", "direction", "reason", "confidence"],
+      },
+    },
+    supportAndResistance: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          priceText: { type: Type.STRING },
+          direction: { type: Type.STRING, enum: ["bullish", "bearish", "neutral"] },
+          reason: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+        },
+        required: ["label", "priceText", "direction", "reason", "confidence"],
+      },
+    },
+    premiumDiscountSummary: { type: Type.STRING },
+    potentialReversalAreas: { type: Type.ARRAY, items: { type: Type.STRING } },
+    bullishScenario: { type: Type.STRING },
+    bullishInvalidation: { type: Type.STRING },
+    bearishScenario: { type: Type.STRING },
+    bearishInvalidation: { type: Type.STRING },
+    suggestedAction: { type: Type.STRING, enum: ["BUY", "SELL", "NO TRADE"] },
+    setupType: { type: Type.STRING },
+    confidenceScore: { type: Type.NUMBER },
+    reasonsFor: { type: Type.ARRAY, items: { type: Type.STRING } },
+    reasonsAgainst: { type: Type.ARRAY, items: { type: Type.STRING } },
+    visualAnnotations: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          category: {
+            type: Type.STRING,
+            enum: [
+              "support_resistance",
+              "liquidity_pool",
+              "order_block",
+              "supply_demand",
+              "fvg",
+              "structure_events",
+              "premium_discount",
+              "entry_zone",
+              "sl_tp",
+            ],
+          },
+          shape: { type: Type.STRING, enum: ["box", "line", "marker"] },
+          label: { type: Type.STRING },
+          priceText: { type: Type.STRING },
+          direction: { type: Type.STRING, enum: ["bullish", "bearish", "neutral"] },
+          x1Pct: { type: Type.NUMBER },
+          y1Pct: { type: Type.NUMBER },
+          x2Pct: { type: Type.NUMBER },
+          y2Pct: { type: Type.NUMBER },
+          confidence: { type: Type.NUMBER },
+          reason: { type: Type.STRING },
+        },
+        required: [
+          "category",
+          "shape",
+          "label",
+          "priceText",
+          "direction",
+          "x1Pct",
+          "y1Pct",
+          "x2Pct",
+          "y2Pct",
+          "confidence",
+          "reason",
+        ],
+      },
+    },
+  },
+  required: [
+    "isClear",
+    "clarityWarning",
+    "detectedPlatform",
+    "detectedSymbol",
+    "detectedTimeframe",
+    "visibleScaleDetected",
+    "overallDirection",
+    "candlestickFormations",
+    "marketBehavior",
+    "identifiedIctConcepts",
+    "traditionalSignals",
+    "liquidityLevels",
+    "orderBlocks",
+    "fairValueGaps",
+    "supportAndResistance",
+    "premiumDiscountSummary",
+    "potentialReversalAreas",
+    "bullishScenario",
+    "bullishInvalidation",
+    "bearishScenario",
+    "bearishInvalidation",
+    "suggestedAction",
+    "setupType",
+    "confidenceScore",
+    "reasonsFor",
+    "reasonsAgainst",
+    "visualAnnotations",
+  ],
+};
+
+export function evaluateScreenshotLiveDiscrepancy(params: {
+  screenshotLastPrice?: number | null;
+  liveReport: IctAnalysisReport | null;
+  visibleScaleDetected?: string;
+}): ScreenshotFeedDiscrepancy {
+  const { screenshotLastPrice, liveReport, visibleScaleDetected } = params;
+  if (!liveReport) {
+    return {
+      hasDiscrepancy: false,
+      priceDriftPct: null,
+      staleScreenshotWarning:
+        "No live market feed was matched for this screenshot; treat levels strictly as historical/visual estimates.",
+      timestampComparison: "Live feed unavailable for cross-check.",
+    };
+  }
+
+  const livePx = liveReport.lastPrice;
+  const est = typeof screenshotLastPrice === "number" && Number.isFinite(screenshotLastPrice) && screenshotLastPrice > 0
+    ? screenshotLastPrice
+    : null;
+
+  if (!est || livePx <= 0) {
+    return {
+      hasDiscrepancy: false,
+      priceDriftPct: null,
+      staleScreenshotWarning: "",
+      timestampComparison: `Live ${liveReport.symbol} (${liveReport.source}) last price is ${livePx}. Could not confirm exact final candle timestamp on image (${visibleScaleDetected || "scale unclear"}).`,
+    };
+  }
+
+  const driftPct = Number((((livePx - est) / est) * 100).toFixed(2));
+  const absDrift = Math.abs(driftPct);
+  const hasDiscrepancy = absDrift >= 0.8;
+
+  return {
+    hasDiscrepancy,
+    priceDriftPct: driftPct,
+    staleScreenshotWarning: hasDiscrepancy
+      ? `Price discrepancy detected: Screenshot shows ~${est}, while live ${liveReport.source} price is ${livePx} (${driftPct >= 0 ? "+" : ""}${driftPct}% drift). This screenshot may be outdated or from a different contract/feed — do NOT execute based solely on the old image.`
+      : "",
+    timestampComparison: `Screenshot est. last price ${est} vs live ${liveReport.source} price ${livePx} (${driftPct >= 0 ? "+" : ""}${driftPct}% delta).`,
+  };
+}
+
+function mapScreenshotModeToEngineMode(mode: ScreenshotAnalysisMode): AnalysisMode {
+  if (mode === "ict" || mode === "ict_only") return "ict_only";
+  if (mode === "smc_only") return "smc_only";
+  if (mode === "traditional") return "existing";
+  if (mode === "all_combined") return "all_combined";
+  return "ict_smc";
+}
+
+function clampPct(n: unknown, fallback = 50): number {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(2, Math.min(98, Number(num.toFixed(1))));
+}
+
+export async function analyzeChartScreenshot(params: {
+  imageBase64: string;
+  imageMimeType: string;
+  symbolInput?: string;
+  timeframeInput?: string;
+  platform?: ChartPlatform;
+  analysisMode?: ScreenshotAnalysisMode;
+  visibleScaleHint?: string;
+  contextNote?: string;
+  accountBalance?: number;
+  riskPct?: number;
+  accountCurrency?: string;
+}): Promise<ScreenshotAnalysisReport> {
+  const platform = params.platform ?? "Auto";
+  const analysisMode = params.analysisMode ?? "ict_smc";
+  const engineMode = mapScreenshotModeToEngineMode(analysisMode);
+  const cleanSymbolInput = (params.symbolInput || "").trim();
+  const cleanTfInput = (params.timeframeInput || "").trim();
+  const accountBalance = Number(params.accountBalance) > 0 ? Number(params.accountBalance) : 10000;
+  const riskPct = Number(params.riskPct) > 0 ? Number(params.riskPct) : 1.0;
+  const accountCurrency = (params.accountCurrency || "USD").toUpperCase();
+
+  // Attempt live OHLCV verification upfront if the user explicitly specified an instrument
+  let verifiedLiveIct: IctAnalysisReport | null = null;
+  if (cleanSymbolInput) {
+    try {
+      verifiedLiveIct = await runLiveIctAnalysis({
+        symbol: cleanSymbolInput,
+        timeframe: cleanTfInput || "4h",
+        accountBalance,
+        riskPct,
+        accountCurrency,
+        includeSmt: true,
+        analysisMode: engineMode,
+      });
+    } catch {
+      verifiedLiveIct = null;
+    }
+  }
+
+  const verifiedContextBlock = verifiedLiveIct
+    ? `\nVERIFIED LIVE MARKET DATA (${verifiedLiveIct.symbol} ${verifiedLiveIct.timeframe.toUpperCase()} via ${verifiedLiveIct.source}):
+- Last Verified Price: ${verifiedLiveIct.lastPrice} | ATR14: ${verifiedLiveIct.atr14}
+- HTF Bias (${verifiedLiveIct.htfTimeframe.toUpperCase()}): ${verifiedLiveIct.htfBias} | Daily Bias: ${verifiedLiveIct.dailyBias} | Weekly Bias: ${verifiedLiveIct.weeklyBias}
+- ICT Structure: ${verifiedLiveIct.marketStructure.trend} (${verifiedLiveIct.marketStructure.latestEvent})
+- SMC Structure: External ${verifiedLiveIct.smcAnalysis?.externalTrend ?? "Range"} / Internal ${verifiedLiveIct.smcAnalysis?.internalTrend ?? "Range"}
+- Fresh SMC Supply: ${verifiedLiveIct.smcAnalysis?.supplyZones.map((s) => `${s.low}-${s.high}`).join(", ") || "None"} | Fresh Demand: ${verifiedLiveIct.smcAnalysis?.demandZones.map((d) => `${d.low}-${d.high}`).join(", ") || "None"}
+- PDH: ${verifiedLiveIct.liquidity.pdh ?? "N/A"} | PDL: ${verifiedLiveIct.liquidity.pdl ?? "N/A"} | PWH: ${verifiedLiveIct.liquidity.pwh ?? "N/A"} | PWL: ${verifiedLiveIct.liquidity.pwl ?? "N/A"}
+- Active FVGs: ${verifiedLiveIct.imbalances.fvgs.map((f) => `${f.direction} ${f.low}-${f.high}`).join(", ") || "None"}
+- Active Order Blocks: ${verifiedLiveIct.institutionalZones.orderBlocks.map((o) => `${o.direction} ${o.low}-${o.high}`).join(", ") || "None"}
+- Dealing Range: ${verifiedLiveIct.premiumDiscount.dealingRangeLow}–${verifiedLiveIct.premiumDiscount.dealingRangeHigh} (EQ50: ${verifiedLiveIct.premiumDiscount.equilibrium50}, Current Zone: ${verifiedLiveIct.premiumDiscount.currentZone})
+Compare the screenshot carefully against these live conditions. If the image appears older or shifted in price, never pretend the screenshot equals live market state.`
+    : `\nNo verified live OHLCV symbol was matched yet — treat all price levels read from the image strictly as VISUALLY ESTIMATED and never pretend exact precision if the axis is cropped or blurry.`;
+
+  const systemInstruction = `You are a senior institutional ICT (Inner Circle Trader), Smart Money Concepts (SMC), and classical technical chart vision analyst.
+Analyze uploaded screenshots from TradingView, Exness, MetaTrader 4/5, or mobile chart captures with complete intellectual honesty.
+Rules:
+1. NEVER force ICT or SMC concepts onto a chart if clear visual evidence does not exist.
+2. Strictly separate:
+   - screenshotObservations: objective facts directly visible in the uploaded image pixels.
+   - aiInterpretations: your combined ICT + SMC interpretation (liquidity, FVG, OB, Supply/Demand, BOS/CHOCH).
+   - unverifiedAssumptions: any uncertainty (missing scale, unknown HTF trend, spread/feed differences, unconfirmed LTF triggers).
+3. Distinguish visually estimated prices vs verified live prices. If unclear/cropped, set isClear=false and warn clearly.
+4. Focus on mode="${analysisMode}":
+   - "ict" / "ict_only": Emphasize liquidity sweeps, MSS, FVG/IFVG, Order/Breaker Blocks, OTE, Kill Zones.
+   - "smc_only": Emphasize Internal & External Structure, BOS/CHOCH, Supply & Demand zones, EQH/EQL, Inducement.
+   - "traditional": Emphasize candlesticks, S/R, breakouts/breakdowns, patterns, MAs/oscillators.
+   - "combined" / "ict_smc" / "all_combined": Unify ICT + SMC (+ traditional indicators in all_combined). Note disagreements openly rather than forcing trades.
+5. For visualAnnotations, provide up to 10 normalized coordinates (x1Pct, y1Pct, x2Pct, y2Pct in 0..100) aligned directly over structures visible in the image.`;
+
+  const userPrompt = `Platform hint: ${platform}
+User-specified Instrument: ${cleanSymbolInput || "Not specified — detect from chart"}
+User-specified Timeframe: ${cleanTfInput || "Not specified — detect from chart"}
+Analysis Mode: ${analysisMode}
+Visible Price Scale Hint: ${params.visibleScaleHint?.trim() || "None provided"}
+Additional Context: ${params.contextNote?.trim() || "None"}
+${verifiedContextBlock}
+
+Examine the attached chart screenshot carefully and produce the complete structured report and visual overlay annotations.`;
+
+  const { data: vision, providerMeta } = await runProviderStructuredJson<any>({
+    label: "Screenshot Chart Vision Analyzer",
+    systemInstruction,
+    userPrompt,
+    geminiSchema: SCREENSHOT_VISION_SCHEMA,
+    imageBase64: params.imageBase64,
+    imageMimeType: params.imageMimeType,
+  });
+
+  const resolvedSymbol = cleanSymbolInput || String(vision.detectedSymbol || "").trim() || "UNKNOWN";
+  const resolvedTf = normalizeTimeframe(cleanTfInput || String(vision.detectedTimeframe || "4h"));
+
+  // Second chance to fetch verified live OHLCV if vision detected a symbol that wasn't passed explicitly
+  if (!verifiedLiveIct && resolvedSymbol !== "UNKNOWN") {
+    try {
+      verifiedLiveIct = await runLiveIctAnalysis({
+        symbol: resolvedSymbol,
+        timeframe: resolvedTf,
+        accountBalance,
+        riskPct,
+        accountCurrency,
+        includeSmt: true,
+        analysisMode: engineMode,
+      });
+    } catch {
+      verifiedLiveIct = null;
+    }
+  }
+
+  const priceOriginDefault: "visually_estimated" | "verified_ohlc" = verifiedLiveIct
+    ? "verified_ohlc"
+    : "visually_estimated";
+
+  const mapLevelList = (rawArr: any): ScreenshotLevelItem[] => {
+    if (!Array.isArray(rawArr)) return [];
+    return rawArr.slice(0, 8).map((item: any) => ({
+      label: String(item?.label || "Zone"),
+      priceText: String(item?.priceText || "Visually estimated"),
+      origin:
+        verifiedLiveIct && /\d/.test(String(item?.priceText || ""))
+          ? "visually_estimated"
+          : "visually_estimated",
+      direction:
+        item?.direction === "bullish" || item?.direction === "bearish"
+          ? item.direction
+          : "neutral",
+      reason: String(item?.reason || ""),
+      confidence: Math.max(10, Math.min(95, Number(item?.confidence) || 65)),
+    }));
+  };
+
+  const annotations: VisualAnnotation[] = Array.isArray(vision.visualAnnotations)
+    ? vision.visualAnnotations.slice(0, 12).map((a: any, idx: number) => ({
+        id: `vann_${idx}`,
+        category: a?.category || "support_resistance",
+        shape: a?.shape === "box" || a?.shape === "marker" ? a.shape : "line",
+        label: String(a?.label || "Zone"),
+        priceText: String(a?.priceText || ""),
+        priceOrigin: "visually_estimated",
+        direction:
+          a?.direction === "bullish" || a?.direction === "bearish" ? a.direction : "neutral",
+        x1Pct: clampPct(a?.x1Pct, 10),
+        y1Pct: clampPct(a?.y1Pct, 30 + idx * 5),
+        x2Pct: clampPct(a?.x2Pct, 88),
+        y2Pct: clampPct(a?.y2Pct, 35 + idx * 5),
+        confidence: Math.max(10, Math.min(95, Number(a?.confidence) || 68)),
+        reason: String(a?.reason || ""),
+      }))
+    : [];
+
+  const isClear = Boolean(vision.isClear);
+  const priceVerificationMode: ScreenshotAnalysisReport["priceVerificationMode"] = !isClear
+    ? "unclear_screenshot"
+    : verifiedLiveIct
+      ? "verified_ohlcv_fused"
+      : "visually_estimated_only";
+
+  const priceVerificationNote =
+    priceVerificationMode === "verified_ohlcv_fused"
+      ? `Screenshot levels are visually estimated from the image, paired against verified live OHLCV data for ${verifiedLiveIct!.symbol} (${verifiedLiveIct!.timeframe.toUpperCase()}, Last: ${verifiedLiveIct!.lastPrice} via ${verifiedLiveIct!.source}).`
+      : priceVerificationMode === "visually_estimated_only"
+        ? "All price levels below are VISUALLY ESTIMATED from the screenshot image only (no live OHLCV verification feed matched). Verify exact bid/ask quotes on your broker before placing orders."
+        : `Screenshot clarity warning: ${vision.clarityWarning || "Price scale or candlesticks are partially unclear."} Provide instrument, timeframe, and clear price axis for verified pricing.`;
+
+  const suggestedActionRaw = String(vision.suggestedAction || "NO TRADE").toUpperCase();
+  let action: IctTradeAction =
+    !isClear || suggestedActionRaw === "NO TRADE"
+      ? "NO TRADE"
+      : suggestedActionRaw === "BUY"
+        ? "BUY"
+        : suggestedActionRaw === "SELL"
+          ? "SELL"
+          : "NO TRADE";
+
+  // Build position sizing if clear Entry & SL numbers exist (preferring verifiedLiveIct setup if aligned, or vision estimates)
+  const estEntryLow = Number(vision.estimatedEntryLow);
+  const estEntryHigh = Number(vision.estimatedEntryHigh);
+  const estLast = Number(vision.estimatedLastPrice);
+  const estSl = Number(vision.estimatedStopLoss);
+  const estTp1 = Number(vision.estimatedTakeProfit1);
+
+  const entryTrigger =
+    Number.isFinite(estEntryLow) && Number.isFinite(estEntryHigh) && estEntryLow > 0 && estEntryHigh > 0
+      ? roundPrice((estEntryLow + estEntryHigh) / 2)
+      : Number.isFinite(estLast) && estLast > 0
+        ? roundPrice(estLast)
+        : verifiedLiveIct?.lastPrice ?? null;
+
+  const stopLoss = Number.isFinite(estSl) && estSl > 0 ? roundPrice(estSl) : verifiedLiveIct?.setup.stopLoss ?? null;
+  const takeProfit1 =
+    Number.isFinite(estTp1) && estTp1 > 0 ? roundPrice(estTp1) : verifiedLiveIct?.setup.takeProfit1 ?? null;
+
+  let riskRewardRatio: number | null = null;
+  if (entryTrigger && stopLoss && takeProfit1) {
+    const riskDist = Math.abs(entryTrigger - stopLoss);
+    const rewDist = Math.abs(takeProfit1 - entryTrigger);
+    if (riskDist > 0) riskRewardRatio = Number((rewDist / riskDist).toFixed(2));
+  }
+
+  if (action !== "NO TRADE" && riskRewardRatio !== null && riskRewardRatio < 1.5) {
+    action = "NO TRADE";
+  }
+
+  const instrumentSpec = normalizeSymbol(verifiedLiveIct?.symbol || resolvedSymbol);
+  const positionSizing =
+    action !== "NO TRADE" && entryTrigger && stopLoss && entryTrigger !== stopLoss
+      ? calculatePositionSize({
+          instrument: instrumentSpec,
+          accountBalance,
+          accountCurrency,
+          riskPct,
+          entryPrice: entryTrigger,
+          stopLossPrice: stopLoss,
+        })
+      : null;
+
+  const direction: IctBias =
+    vision.overallDirection === "Bullish" || vision.overallDirection === "Bearish"
+      ? vision.overallDirection
+      : "Neutral";
+
+  const setup: IctTradeSetup = {
+    instrument: verifiedLiveIct?.symbol || resolvedSymbol,
+    action,
+    marketDirection: direction,
+    higherTimeframeBias: verifiedLiveIct?.htfBias ?? direction,
+    setupType: String(vision.setupType || (action === "NO TRADE" ? "No Valid Setup (Wait)" : "Screenshot Technical + ICT Setup")),
+    entryZone: {
+      low: Number.isFinite(estEntryLow) && estEntryLow > 0 ? roundPrice(estEntryLow) : entryTrigger ?? 0,
+      high: Number.isFinite(estEntryHigh) && estEntryHigh > 0 ? roundPrice(estEntryHigh) : entryTrigger ?? 0,
+      triggerPrice: entryTrigger,
+    },
+    entryConfirmationConditions:
+      action === "NO TRADE"
+        ? ["Do not enter yet — wait for price to tap a clear POI with displacement + structural confirmation."]
+        : [
+            `Confirm reaction inside entry zone (${priceOriginDefault === "verified_ohlc" ? "cross-check live quote" : "visually estimated"})`,
+            "Wait for lower-timeframe MSS/engulfing confirmation before execution",
+          ],
+    stopLoss,
+    takeProfit1,
+    takeProfit2: verifiedLiveIct?.setup.takeProfit2 ?? null,
+    riskRewardRatio,
+    positionSizing,
+    keyInvalidationLevel: stopLoss,
+    supportingConcepts: Array.isArray(vision.identifiedIctConcepts) ? vision.identifiedIctConcepts : [],
+    reasonsFor: Array.isArray(vision.reasonsFor) ? vision.reasonsFor : [],
+    reasonsAgainst: [
+      ...(Array.isArray(vision.reasonsAgainst) ? vision.reasonsAgainst : []),
+      ...(priceVerificationMode !== "verified_ohlcv_fused"
+        ? ["Screenshot-only prices are visually estimated — verify live bid/ask & spread on broker."]
+        : []),
+    ],
+    confidenceScore: Math.max(15, Math.min(95, Number(vision.confidenceScore) || (isClear ? 65 : 30))),
+    timeframe: resolvedTf,
+    timestamp: new Date().toISOString(),
+  };
+
+  const feedDiscrepancies = evaluateScreenshotLiveDiscrepancy({
+    screenshotLastPrice: Number.isFinite(estLast) ? estLast : null,
+    liveReport: verifiedLiveIct,
+    visibleScaleDetected: String(vision.visibleScaleDetected || ""),
+  });
+
+  const screenshotObservations: string[] =
+    Array.isArray(vision.screenshotObservations) && vision.screenshotObservations.length > 0
+      ? vision.screenshotObservations.map((x: unknown) => String(x))
+      : [
+          `Platform detected: ${(vision.detectedPlatform as string) || platform} · Visible scale: ${vision.visibleScaleDetected || "Unclear"}`,
+          `Candlesticks & behavior: ${String(vision.marketBehavior || "Visual structure scanned.")}`,
+          ...(Array.isArray(vision.candlestickFormations) ? vision.candlestickFormations.map((f: unknown) => `Formation: ${String(f)}`) : []),
+        ];
+
+  const liveMarketObservations: string[] = verifiedLiveIct
+    ? [
+        `Live feed (${verifiedLiveIct.source}): ${verifiedLiveIct.symbol} last verified price is ${verifiedLiveIct.lastPrice} (${verifiedLiveIct.timeframe.toUpperCase()}).`,
+        `HTF (${verifiedLiveIct.htfTimeframe.toUpperCase()}): ${verifiedLiveIct.htfBias} · SMC External: ${verifiedLiveIct.smcAnalysis?.externalTrend ?? "Range"} / Internal: ${verifiedLiveIct.smcAnalysis?.internalTrend ?? "Range"}.`,
+        `PDH ${verifiedLiveIct.liquidity.pdh ?? "—"} / PDL ${verifiedLiveIct.liquidity.pdl ?? "—"} · Zone: ${verifiedLiveIct.premiumDiscount.currentZone}.`,
+        ...(feedDiscrepancies.staleScreenshotWarning ? [feedDiscrepancies.staleScreenshotWarning] : []),
+      ]
+    : ["No verified live exchange/market feed matched — live price cross-check unavailable."];
+
+  const aiInterpretations: string[] =
+    Array.isArray(vision.aiInterpretations) && vision.aiInterpretations.length > 0
+      ? vision.aiInterpretations.map((x: unknown) => String(x))
+      : [
+          `Directional read: ${direction} (${setup.setupType})`,
+          ...(Array.isArray(vision.identifiedIctConcepts) ? vision.identifiedIctConcepts.map((c: unknown) => `ICT: ${String(c)}`) : []),
+          ...(Array.isArray(vision.identifiedSmcConcepts) ? vision.identifiedSmcConcepts.map((c: unknown) => `SMC: ${String(c)}`) : []),
+        ];
+
+  const unverifiedAssumptions: string[] = [
+    ...(Array.isArray(vision.unverifiedAssumptions) ? vision.unverifiedAssumptions.map((x: unknown) => String(x)) : []),
+    ...(!cleanSymbolInput ? ["Instrument was auto-detected from screenshot pixels rather than explicitly entered by user."] : []),
+    ...(!cleanTfInput ? ["Timeframe was inferred from the screenshot rather than manually confirmed."] : []),
+    ...(priceVerificationMode !== "verified_ohlcv_fused"
+      ? ["Chart levels are visually estimated — live broker spread, slippage, and exact candle close are not verified."]
+      : []),
+  ];
+
+  const beginnerSummary = {
+    headline:
+      action === "BUY"
+        ? "Chart Looks Bullish — Look For Pullback Confirmation"
+        : action === "SELL"
+          ? "Chart Looks Bearish — Watch Overhead Supply/Resistance"
+          : "No Clear Trade Yet — Wait For Better Confirmation",
+    whatYouSee: String(vision.marketBehavior || "Price structure and institutional zones mapped from your screenshot."),
+    whatToDo:
+      action === "NO TRADE"
+        ? "Wait patiently. Do not guess entries from an unclear or conflicted chart."
+        : `Wait for price near ${setup.entryZone.low}–${setup.entryZone.high}, verify live broker price matches${feedDiscrepancies.hasDiscrepancy ? " (WARNING: live price shifted since screenshot)" : ""}, and protect with Stop Loss ${stopLoss ?? "below swing"}.`,
+  };
+
+  return {
+    id: `scr_${Date.now().toString(36)}`,
+    createdAt: new Date().toISOString(),
+    platform: (vision.detectedPlatform as ChartPlatform) || platform,
+    analysisMode,
+    instrument: verifiedLiveIct?.symbol || resolvedSymbol,
+    timeframe: resolvedTf,
+    isClear,
+    clarityWarning: String(vision.clarityWarning || ""),
+    priceVerificationMode,
+    priceVerificationNote,
+    visibleScaleDetected: String(vision.visibleScaleDetected || "Not clearly legible"),
+    candlestickFormations: Array.isArray(vision.candlestickFormations) ? vision.candlestickFormations : [],
+    marketBehavior: String(vision.marketBehavior || ""),
+    overallDirection: direction,
+    identifiedIctConcepts: Array.isArray(vision.identifiedIctConcepts) ? vision.identifiedIctConcepts : [],
+    identifiedSmcConcepts: Array.isArray(vision.identifiedSmcConcepts)
+      ? vision.identifiedSmcConcepts
+      : verifiedLiveIct?.smcAnalysis?.evidence.slice(0, 3) ?? [],
+    traditionalSignals: Array.isArray(vision.traditionalSignals) ? vision.traditionalSignals : [],
+    liquidityLevels: mapLevelList(vision.liquidityLevels),
+    orderBlocks: mapLevelList(vision.orderBlocks),
+    supplyDemandZones: mapLevelList(vision.supplyDemandZones),
+    fairValueGaps: mapLevelList(vision.fairValueGaps),
+    supportAndResistance: mapLevelList(vision.supportAndResistance),
+    premiumDiscountSummary: String(vision.premiumDiscountSummary || ""),
+    potentialReversalAreas: Array.isArray(vision.potentialReversalAreas) ? vision.potentialReversalAreas : [],
+    bullishScenario: String(vision.bullishScenario || ""),
+    bullishInvalidation: String(vision.bullishInvalidation || ""),
+    bearishScenario: String(vision.bearishScenario || ""),
+    bearishInvalidation: String(vision.bearishInvalidation || ""),
+    setupExists: action !== "NO TRADE",
+    setup,
+    visualAnnotations: annotations,
+    verifiedLiveIct,
+    screenshotObservations,
+    liveMarketObservations,
+    aiInterpretations,
+    unverifiedAssumptions,
+    feedDiscrepancies,
+    beginnerSummary,
+    providerMeta,
+  };
+}

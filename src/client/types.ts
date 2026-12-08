@@ -1,0 +1,1034 @@
+export type Bias = "Bullish" | "Bearish" | "Neutral";
+export type Confidence = "Low" | "Medium" | "High";
+export type SuggestedAction = "Buy" | "Sell" | "Wait";
+export type JournalOutcome = "OPEN" | "WON" | "LOST" | "BREAKEVEN" | "EXPIRED" | "SAVED_BY_WAIT";
+export type StrategyId =
+  | "ema_crossover"
+  | "rsi_pullback"
+  | "atr_breakout"
+  | "trend_discount"
+  | "ict_fvg_sweep"
+  | "ict_ob_ote"
+  | "ict_combined";
+
+export interface VisionExtraction {
+  isClear: boolean;
+  clarityIssues: string;
+  detectedSymbol: string;
+  detectedTimeframe: string;
+  visualBias: Bias;
+  visualReason: string;
+  visualStructure: string;
+  visibleTools: string;
+  visibleLevels: string;
+}
+
+export interface FVGZone {
+  type: "bullish" | "bearish";
+  low: number;
+  high: number;
+  barDate: string;
+}
+
+export interface OrderBlockZone {
+  type: "bullish" | "bearish";
+  low: number;
+  high: number;
+  barDate: string;
+}
+
+export interface ChartSeriesPoint {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  ema20: number;
+  ema50: number;
+}
+
+export interface ConfluenceReport {
+  symbol: string;
+  timeframe: string;
+  source: string;
+  barsCount: number;
+  lastDate: string;
+  lastPrice: number;
+  prevClose: number;
+  changePct: number;
+  indicators: {
+    ema20: number;
+    ema50: number;
+    sma200: number | null;
+    ema20Slope: "rising" | "falling" | "flat";
+    rsi14: number;
+    macd: { macd: number; signal: number; histogram: number; momentum: "bullish" | "bearish" };
+    atr14: number;
+    atrPct: number;
+    stretchFromEma20Atr: number;
+    overextended: boolean;
+    bollinger: { upper: number; middle: number; lower: number; widthPct: number; position: string };
+    adx14: { adx: number; plusDI: number; minusDI: number; regime: "trending" | "weak_trend" | "ranging" };
+    obvTrend: "rising" | "falling" | "flat";
+    volumeRatio20: number | null;
+    vwap: number | null;
+  };
+  structure: {
+    trend: string;
+    lastEvent: string;
+    recentSwingHigh: number;
+    recentSwingLow: number;
+    equilibrium50: number;
+    priceZone: string;
+    fibLevels: {
+      fib382: number;
+      fib500: number;
+      fib618: number;
+      fib786: number;
+      ext1272: number;
+      ext1618: number;
+    };
+  };
+  institutional: {
+    pdh: number | null;
+    pdl: number | null;
+    pwh: number | null;
+    pwl: number | null;
+    liquiditySweep: string;
+    nearestBullishFvg: FVGZone | null;
+    nearestBearishFvg: FVGZone | null;
+    nearestBullishOb: OrderBlockZone | null;
+    nearestBearishOb: OrderBlockZone | null;
+    volumeProfilePoc: number | null;
+    highVolumeNodes: number[];
+  };
+  quantBias: Bias;
+  pillarVotes: {
+    structure: Bias;
+    trendStrength: Bias;
+    momentum: Bias;
+    volumeFlow: Bias;
+    liquidityPosition: string;
+  };
+  seriesForChart: ChartSeriesPoint[];
+}
+
+export interface HybridBrief {
+  symbolAndTimeframe: string;
+  higherTimeframeContext: string;
+  visualBias: { bias: Bias; reason: string };
+  quantitativeBias: { bias: Bias; reason: string };
+  combinedBias: Bias;
+  confidence: Confidence;
+  suggestedAction: SuggestedAction;
+  structureAndInstitutionalMap: {
+    marketStructure: string;
+    liquidityAndZones: string;
+    volumeAndTrendStrength: string;
+  };
+  toolsSkillChecklist?: {
+    marketStructure: string;
+    institutionalSmc: string;
+    technicalIndicators: string;
+    volumeProfileAndFlow: string;
+    fibAndMeasurement: string;
+    higherTimeframeAndRisk: string;
+  };
+  howAnalysisWasDone?: string[];
+  whyPriceMayMoveThisWay?: string;
+  riskRewardCheck: {
+    estimatedRisk: string;
+    estimatedReward: string;
+    ratio: string;
+    acceptable: boolean;
+  };
+  howToPlaceTrade: {
+    orderType: string;
+    entryZone: string;
+    stopLossOrder: string;
+    takeProfitOrder: string;
+    positionSizingRule: string;
+    recommendedUnits: string;
+  };
+  platformExecutionGuides?: {
+    metaTrader5: {
+      symbolFormat: string;
+      orderType: string;
+      lotSizeTip: string;
+      steps: string[];
+    };
+    bybit: {
+      marketAndMode: string;
+      orderType: string;
+      quantityAndTpSl: string;
+      steps: string[];
+    };
+    exness: {
+      instrumentAndAccount: string;
+      orderType: string;
+      lotSizeTip: string;
+      steps: string[];
+    };
+    otherApps: {
+      universalTicket: string;
+      steps: string[];
+    };
+  };
+  holdingPeriod: {
+    type: "Scalp" | "Intraday" | "Swing" | "Position" | "None";
+    approximateDuration: string;
+    reasoningAndExample: string;
+  };
+  keyLevels: {
+    support: string;
+    resistance: string;
+    invalidation: string;
+  };
+  exitLogic: {
+    takeProfitIdea: string;
+    stopInvalidationIdea: string;
+    timeBasedExit: string;
+  };
+  riskNotes: string;
+  teachingNote: string;
+  summary: string;
+}
+
+export interface WatchlistScanItem {
+  symbol: string;
+  timeframe: string;
+  source: string;
+  lastPrice: number;
+  changePct: number;
+  quantBias: Bias;
+  trend: string;
+  lastEvent: string;
+  rsi14: number;
+  adx14: number;
+  priceZone: string;
+  stretchAtr: number;
+  overextended: boolean;
+  pdh: number | null;
+  pdl: number | null;
+  score: number;
+}
+
+export interface GroundedSource {
+  title: string;
+  uri: string;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+  hasImage?: boolean;
+  previewUrl?: string;
+  brief?: HybridBrief;
+  quant?: ConfluenceReport;
+  htfQuant?: ConfluenceReport;
+  scanResults?: WatchlistScanItem[];
+  backtest?: BacktestOutput;
+  sources?: GroundedSource[];
+  walletUpdate?: WalletUpdateSummary;
+  toolsUsed?: string[];
+  providerMeta?: {
+    providerId: string;
+    providerLabel: string;
+    model: string;
+    failoverNotes?: string[];
+  };
+}
+
+export interface AgentSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  turns: ChatTurn[];
+}
+
+export interface JournalEntry {
+  id: string;
+  createdAt: string;
+  symbol: string;
+  timeframe: string;
+  action: SuggestedAction;
+  confidence: Confidence;
+  visualBias: string;
+  quantBias: string;
+  aligned: boolean;
+  entryZone: string;
+  stopLoss: string;
+  takeProfit: string;
+  holdingPeriod: string;
+  riskUsd: number;
+  outcome: JournalOutcome;
+  pnlPct: number;
+  notes: string;
+}
+
+export interface JournalStats {
+  totalLogged: number;
+  openTrades: number;
+  closedTrades: number;
+  winRate: number;
+  expectancyPct: number;
+  alignedWinRate: number;
+  totalWaits: number;
+  savedByWait: number;
+}
+
+export type BacktestDirection = "both" | "long" | "short";
+export type BacktestExitReason = "TAKE_PROFIT" | "STOP_LOSS" | "SIGNAL" | "END_OF_TEST";
+
+export interface BacktestOutput {
+  run_id: string;
+  symbol: string;
+  timeframe: string;
+  source: string;
+  strategy: StrategyId;
+  direction?: BacktestDirection;
+  bars_tested: number;
+  start_date: string;
+  end_date: string;
+  config?: {
+    fee_bps: number;
+    slippage_bps: number;
+    stop_loss_atr: number;
+    take_profit_rr: number;
+  };
+  metrics: {
+    initial_capital: number;
+    final_value: number;
+    total_return: number;
+    benchmark_return: number;
+    annual_return: number;
+    max_drawdown: number;
+    sharpe: number;
+    win_rate: number;
+    profit_factor?: number;
+    trade_count: number;
+    long_trades?: number;
+    short_trades?: number;
+    avg_win_pct?: number;
+    avg_loss_pct?: number;
+    avg_rr_achieved?: number;
+    setup_frequency_pct?: number;
+    false_positives?: number;
+    false_positive_rate?: number;
+    total_costs_usd?: number;
+  };
+  backtest_only_notice?: string;
+  equity_curve: Array<{ date: string; equity: number; benchmark: number }>;
+  trade_log: Array<{
+    entry_date: string;
+    exit_date: string;
+    side: "LONG" | "SHORT";
+    entry_price: number;
+    exit_price: number;
+    stop_loss?: number | null;
+    take_profit?: number | null;
+    exit_reason?: BacktestExitReason;
+    return_pct: number;
+    pnl: number;
+  }>;
+}
+
+export interface StrategyComparisonRow {
+  category: "ICT Only" | "Traditional Only" | "Combined (ICT + Traditional)";
+  strategy: StrategyId;
+  label: string;
+  metrics: BacktestOutput["metrics"];
+}
+
+export interface StrategyComparisonOutput {
+  symbol: string;
+  timeframe: string;
+  source: string;
+  bars_tested: number;
+  start_date: string;
+  end_date: string;
+  backtest_only_notice: string;
+  rows: StrategyComparisonRow[];
+  bestByReturn: StrategyId;
+  bestByProfitFactor: StrategyId;
+}
+
+export type MemoryCategory =
+  | "mistake_lesson"
+  | "winning_pattern"
+  | "user_preference"
+  | "market_insight";
+
+export interface TradingMemory {
+  id: string;
+  createdAt: string;
+  category: MemoryCategory;
+  symbol: string;
+  timeframe: string;
+  title: string;
+  lesson: string;
+  mistakeTag?: string;
+  sourceType: "journal_review" | "chat_memory" | "manual";
+  sourceRefId?: string;
+  importance: number;
+}
+
+export interface MemoryStorageStatus {
+  backend: "convex" | "local-durable-disk";
+  convexUrlConfigured: boolean;
+  convexSynced: boolean;
+  convexWalletReady?: boolean;
+  dataFile?: string;
+  lastConvexError: string | null;
+  sessionCount: number;
+  journalCount: number;
+  memoryCount: number;
+}
+
+export type WalletTxType = "profit" | "loss" | "deposit" | "withdrawal" | "reset" | "adjustment";
+
+export interface PaperWalletTransaction {
+  id: string;
+  createdAt: string;
+  type: WalletTxType;
+  amountUsd: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  symbol?: string;
+  timeframe?: string;
+  journalEntryId?: string;
+  externalRef?: string;
+  note: string;
+  source: "ai_chat" | "journal" | "manual" | "broker_csv" | "broker_api" | "auto_tracker";
+}
+
+export interface PaperWalletState {
+  walletId: string;
+  startingBalance: number;
+  balance: number;
+  peakBalance: number;
+  totalRealizedProfitUsd: number;
+  totalRealizedLossUsd: number;
+  netPnlUsd: number;
+  netReturnPct: number;
+  profitFactor: number | null;
+  maxDrawdownPct: number;
+  currentDrawdownPct: number;
+  consecutiveLosses: number;
+  tradeCount: number;
+  updatedAt: string;
+  transactions: PaperWalletTransaction[];
+}
+
+export interface LiveReadinessCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  actual: string;
+  target: string;
+}
+
+export interface LiveReadinessReport {
+  verdict: "NOT_READY" | "CAUTION" | "READY_FOR_SMALL_LIVE";
+  score: number;
+  headline: string;
+  recommendedLiveRiskPct: number;
+  checks: LiveReadinessCheck[];
+  blockers: string[];
+  guidance: string;
+}
+
+export interface WalletUpdateSummary {
+  transaction: PaperWalletTransaction;
+  wallet: PaperWalletState;
+  liveReadiness: LiveReadinessReport;
+}
+
+export type AiProviderId = "gemini" | "openrouter" | "groq" | "openai" | "xai" | "anthropic";
+
+export interface AiProviderPublicStatus {
+  id: AiProviderId;
+  label: string;
+  envVar: string;
+  docsUrl: string;
+  defaultModel: string;
+  visionModel?: string;
+  presetModels: string[];
+  capabilities: {
+    vision: boolean;
+    tools: boolean;
+    structuredJson: boolean;
+    webSearch: boolean;
+  };
+  notes: string;
+  configured: boolean;
+  enabled: boolean;
+  priority: number;
+  selectedModel: string;
+}
+
+export interface AiProviderRoutingConfig {
+  priorityOrder: AiProviderId[];
+  enabledProviders: Record<AiProviderId, boolean>;
+  modelOverrides: Partial<Record<AiProviderId, string>>;
+  autoFailover: boolean;
+  updatedAt: string;
+}
+
+export interface AiProviderStatusResponse {
+  routing: AiProviderRoutingConfig;
+  providers: AiProviderPublicStatus[];
+  configuredCount: number;
+}
+
+// --- ICT, Multi-Timeframe, Screenshot & Historical Report Types ---
+
+export type IctTradeAction = "BUY" | "SELL" | "NO TRADE";
+export type AnalysisMode = "ict_only" | "smc_only" | "ict_smc" | "existing" | "all_combined";
+export type DrawingMethodology = "ICT" | "SMC" | "SHARED" | "EXISTING";
+export type MarketDataFreshness =
+  | "live_ws"
+  | "live_rest"
+  | "delayed"
+  | "historical_cache"
+  | "unavailable";
+
+export interface MarketFeedStatus {
+  provider: string;
+  dataFreshness: MarketDataFreshness;
+  lastUpdatedAt: string;
+  wsSupported: boolean;
+  warning?: string;
+}
+
+export interface LiveMicrostructureSnapshot {
+  symbol: string;
+  assetClass: "crypto" | "forex" | "commodity" | "equity";
+  provider: string;
+  dataFreshness: MarketDataFreshness;
+  fetchedAt: string;
+  lastPrice: number | null;
+  bestBid: number | null;
+  bestAsk: number | null;
+  spreadBps: number | null;
+  bidVolumeTop10: number;
+  askVolumeTop10: number;
+  orderBookImbalancePct: number | null;
+  bids: Array<{ price: number; size: number }>;
+  asks: Array<{ price: number; size: number }>;
+  recentTrades: Array<{ id: string; price: number; qty: number; side: "buy" | "sell"; time: string }>;
+  volume24h: number | null;
+  fundingRatePct: number | null;
+  nextFundingTime: string | null;
+  openInterest: number | null;
+  derivativesNote: string;
+  note?: string;
+}
+
+export interface SmcSupplyDemandZone {
+  id: string;
+  kind: "Supply Zone" | "Demand Zone";
+  direction: "bullish" | "bearish";
+  low: number;
+  high: number;
+  midpoint: number;
+  time: number;
+  date: string;
+  impulseAtrMultiple: number;
+  mitigated: boolean;
+  fresh: boolean;
+  confidence: number;
+  reason: string;
+  plainEnglish: string;
+}
+
+export interface SmcAnalysisOutput {
+  bias: Bias;
+  confidence: number;
+  externalTrend: "Bullish" | "Bearish" | "Range";
+  internalTrend: "Bullish" | "Bearish" | "Range";
+  externalRangeHigh: number;
+  externalRangeLow: number;
+  premiumDiscountState: "Premium" | "Discount" | "Equilibrium";
+  structureBreaks: Array<{
+    idx: number;
+    time: number;
+    date: string;
+    scope: "external" | "internal";
+    kind: "BOS" | "CHOCH";
+    direction: "bullish" | "bearish";
+    levelBroken: number;
+    closePrice: number;
+    reason: string;
+    plainEnglish: string;
+  }>;
+  supplyZones: SmcSupplyDemandZone[];
+  demandZones: SmcSupplyDemandZone[];
+  evidence: string[];
+  riskWarnings: string[];
+  beginnerSummary: string;
+}
+
+export type DrawingCategory =
+  | "support_resistance"
+  | "liquidity_pool"
+  | "order_block"
+  | "supply_demand"
+  | "fvg"
+  | "pdh_pdl"
+  | "pwh_pwl"
+  | "fibonacci"
+  | "premium_discount"
+  | "entry_zone"
+  | "sl_tp"
+  | "structure_events"
+  | "sessions";
+
+export interface OHLCVBar {
+  time: number;
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface IctSwingPoint {
+  idx: number;
+  time: number;
+  date: string;
+  type: "high" | "low";
+  price: number;
+  tag: "HH" | "HL" | "LH" | "LL" | "SH" | "SL";
+}
+
+export interface IctStructureEvent {
+  idx: number;
+  time: number;
+  date: string;
+  kind: "BOS" | "MSS" | "CHOCH";
+  direction: "bullish" | "bearish";
+  brokenPrice: number;
+  closePrice: number;
+  hasDisplacement: boolean;
+  confidence: number;
+  reason: string;
+}
+
+export interface IctLiquidityPool {
+  id: string;
+  kind: "BSL" | "SSL" | "EQH" | "EQL" | "PDH" | "PDL" | "PWH" | "PWL" | "ASIAN_H" | "ASIAN_L";
+  scope: "external" | "internal";
+  side: "buy_side" | "sell_side";
+  price: number;
+  time: number;
+  date: string;
+  swept: boolean;
+  sweptDate?: string;
+  confidence: number;
+  reason: string;
+}
+
+export interface IctLiquiditySweep {
+  idx: number;
+  time: number;
+  date: string;
+  direction: "bullish" | "bearish";
+  poolKind: string;
+  sweptLevel: number;
+  wickExtreme: number;
+  closePrice: number;
+  confidence: number;
+  reason: string;
+}
+
+export interface IctFvgZone {
+  id: string;
+  kind: "FVG" | "IFVG" | "VOLUME_IMBALANCE";
+  direction: "bullish" | "bearish";
+  low: number;
+  high: number;
+  midpoint: number;
+  startTime: number;
+  startDate: string;
+  endTime: number;
+  mitigated: boolean;
+  inverted: boolean;
+  confidence: number;
+  reason: string;
+}
+
+export interface IctDisplacementMove {
+  idx: number;
+  time: number;
+  date: string;
+  direction: "bullish" | "bearish";
+  atrMultiple: number;
+  bodyRatio: number;
+  low: number;
+  high: number;
+  reason: string;
+}
+
+export interface IctInstitutionalBlock {
+  id: string;
+  kind: "Order Block" | "Breaker Block" | "Mitigation Block" | "Rejection Block";
+  direction: "bullish" | "bearish";
+  low: number;
+  high: number;
+  midpoint: number;
+  time: number;
+  date: string;
+  mitigated: boolean;
+  confidence: number;
+  reason: string;
+}
+
+export interface IctSessionWindow {
+  session: "Asian" | "London" | "New York" | "London Kill Zone" | "New York Kill Zone";
+  startTime: number;
+  endTime: number;
+  high: number;
+  low: number;
+  active: boolean;
+}
+
+export interface IctSmtDivergence {
+  checkedWith: string;
+  detected: boolean;
+  direction: Bias;
+  summary: string;
+}
+
+export interface IctDrawing {
+  id: string;
+  category: DrawingCategory;
+  methodology?: DrawingMethodology;
+  shape: "line" | "zone" | "marker" | "session_band";
+  label: string;
+  price?: number;
+  priceLow?: number;
+  priceHigh?: number;
+  startTime?: number;
+  endTime?: number;
+  direction: "bullish" | "bearish" | "neutral";
+  reason: string;
+  plainEnglishHelp?: string;
+  editable?: boolean;
+  confidence: number;
+  timeframe: string;
+  color: string;
+  lineStyle?: "solid" | "dashed" | "dotted";
+}
+
+export interface InstrumentSpecs {
+  assetClass: string;
+  contractSize: number;
+  pipSize: number;
+  unitLabel: string;
+  estimatedSpreadBps: number;
+  commissionPerRoundTurnPct: number;
+}
+
+export interface PositionSizingResult {
+  accountBalance: number;
+  accountCurrency: string;
+  riskPct: number;
+  riskUsd: number;
+  entryPrice: number;
+  stopLossPrice: number;
+  stopDistance: number;
+  stopDistancePct: number;
+  stopDistancePipsOrPoints: number;
+  recommendedQuantity: number;
+  recommendedLotsOrUnitsText: string;
+  estimatedSpreadCostUsd: number;
+  estimatedCommissionUsd: number;
+  totalEstimatedCostUsd: number;
+  netRiskAfterCostsUsd: number;
+  specs: InstrumentSpecs;
+}
+
+export interface IctTradeSetup {
+  instrument: string;
+  action: IctTradeAction;
+  marketDirection: Bias;
+  higherTimeframeBias: Bias;
+  setupType: string;
+  entryZone: { low: number; high: number; triggerPrice: number | null };
+  entryConfirmationConditions: string[];
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  takeProfit2: number | null;
+  riskRewardRatio: number | null;
+  positionSizing: PositionSizingResult | null;
+  keyInvalidationLevel: number | null;
+  supportingConcepts: string[];
+  reasonsFor: string[];
+  reasonsAgainst: string[];
+  confidenceScore: number;
+  timeframe: string;
+  timestamp: string;
+}
+
+export interface IctSequentialStep {
+  step: number;
+  title: string;
+  status: "bullish" | "bearish" | "neutral" | "absent";
+  finding: string;
+}
+
+export interface IctAnalysisReport {
+  id: string;
+  createdAt: string;
+  symbol: string;
+  timeframe: string;
+  source: string;
+  lastPrice: number;
+  atr14: number;
+  dailyBias: Bias;
+  weeklyBias: Bias;
+  htfBias: Bias;
+  htfTimeframe: string;
+  marketStructure: {
+    trend: "Bullish (HH/HL)" | "Bearish (LH/LL)" | "Consolidation / Transition";
+    swings: IctSwingPoint[];
+    events: IctStructureEvent[];
+    latestEvent: string;
+  };
+  liquidity: {
+    pools: IctLiquidityPool[];
+    sweeps: IctLiquiditySweep[];
+    nearestBsl: IctLiquidityPool | null;
+    nearestSsl: IctLiquidityPool | null;
+    pdh: number | null;
+    pdl: number | null;
+    pwh: number | null;
+    pwl: number | null;
+    nearestTarget: string;
+  };
+  imbalances: {
+    fvgs: IctFvgZone[];
+    ifvgs: IctFvgZone[];
+    volumeImbalances: IctFvgZone[];
+    displacements: IctDisplacementMove[];
+  };
+  institutionalZones: {
+    orderBlocks: IctInstitutionalBlock[];
+    breakerBlocks: IctInstitutionalBlock[];
+    mitigationBlocks: IctInstitutionalBlock[];
+    rejectionBlocks: IctInstitutionalBlock[];
+  };
+  premiumDiscount: {
+    dealingRangeHigh: number;
+    dealingRangeLow: number;
+    equilibrium50: number;
+    currentZone: "Premium" | "Discount" | "Equilibrium";
+    inOteZone: boolean;
+    oteLow: number;
+    oteHigh: number;
+    oteSweetSpot705: number;
+    fibLevels: Array<{ ratio: string; price: number; label: string }>;
+  };
+  advanced: {
+    amdPhase: "Accumulation" | "Manipulation" | "Distribution" | "Unclear";
+    amdDetail: string;
+    judasSwing: string;
+    inducement: string;
+    turtleSoup: string;
+    smtDivergence: IctSmtDivergence | null;
+  };
+  sessions: {
+    currentUtcHour: number;
+    activeSessions: string[];
+    inKillZone: boolean;
+    windows: IctSessionWindow[];
+    asianRange: { high: number; low: number } | null;
+  };
+  sequenceSteps: IctSequentialStep[];
+  drawings: IctDrawing[];
+  setup: IctTradeSetup;
+  bars: OHLCVBar[];
+  quant: ConfluenceReport;
+  pineScript: string;
+  analysisMode?: AnalysisMode;
+  smcAnalysis?: SmcAnalysisOutput;
+  feedStatus?: MarketFeedStatus;
+  microstructure?: LiveMicrostructureSnapshot;
+  methodologyComparison?: {
+    ictBias: Bias;
+    smcBias: Bias;
+    existingBias: Bias;
+    confluenceScore: number;
+    agreements: string[];
+    disagreements: string[];
+    ictEvidence: string[];
+    smcEvidence: string[];
+    existingEvidence: string[];
+  };
+  beginnerSummary?: {
+    headline: string;
+    marketStory: string;
+    actionGuidance: string;
+    keyZoneToWatch: string;
+    riskRule: string;
+  };
+}
+
+export interface MultiTimeframeRow {
+  timeframe: string;
+  source: string;
+  lastPrice: number;
+  bias: Bias;
+  structureTrend: string;
+  latestEvent: string;
+  zone: string;
+  nearestTarget: string;
+  activeFvgCount: number;
+  activeObCount: number;
+  recentSweep: string;
+  killZoneContext: string;
+  confidenceScore: number;
+}
+
+export interface MultiTimeframeAnalysisResult {
+  symbol: string;
+  createdAt: string;
+  selectedTimeframes: string[];
+  rows: MultiTimeframeRow[];
+  overallBias: Bias;
+  htfToLtfAlignmentScore: number;
+  alignmentSummary: string;
+  executionSummary: string;
+  primarySetup: IctTradeSetup | null;
+  smtDivergence: IctSmtDivergence | null;
+}
+
+export type ChartPlatform = "TradingView" | "Exness" | "MetaTrader" | "Mobile" | "Auto";
+export type ScreenshotAnalysisMode =
+  | "ict"
+  | "traditional"
+  | "combined"
+  | "ict_only"
+  | "smc_only"
+  | "ict_smc"
+  | "all_combined";
+
+export interface VisualAnnotation {
+  id: string;
+  category:
+    | "support_resistance"
+    | "liquidity_pool"
+    | "order_block"
+    | "supply_demand"
+    | "fvg"
+    | "structure_events"
+    | "premium_discount"
+    | "entry_zone"
+    | "sl_tp";
+  shape: "box" | "line" | "marker";
+  label: string;
+  priceText: string;
+  priceOrigin: "visually_estimated" | "verified_ohlc";
+  direction: "bullish" | "bearish" | "neutral";
+  x1Pct: number;
+  y1Pct: number;
+  x2Pct: number;
+  y2Pct: number;
+  confidence: number;
+  reason: string;
+}
+
+export interface ScreenshotLevelItem {
+  label: string;
+  priceText: string;
+  origin: "visually_estimated" | "verified_ohlc";
+  direction: "bullish" | "bearish" | "neutral";
+  reason: string;
+  confidence: number;
+}
+
+export interface ScreenshotAnalysisReport {
+  id: string;
+  createdAt: string;
+  platform: ChartPlatform;
+  analysisMode: ScreenshotAnalysisMode;
+  instrument: string;
+  timeframe: string;
+  isClear: boolean;
+  clarityWarning: string;
+  priceVerificationMode: "verified_ohlcv_fused" | "visually_estimated_only" | "unclear_screenshot";
+  priceVerificationNote: string;
+  visibleScaleDetected: string;
+  candlestickFormations: string[];
+  marketBehavior: string;
+  overallDirection: Bias;
+  identifiedIctConcepts: string[];
+  identifiedSmcConcepts?: string[];
+  traditionalSignals: string[];
+  liquidityLevels: ScreenshotLevelItem[];
+  orderBlocks: ScreenshotLevelItem[];
+  supplyDemandZones?: ScreenshotLevelItem[];
+  fairValueGaps: ScreenshotLevelItem[];
+  supportAndResistance: ScreenshotLevelItem[];
+  premiumDiscountSummary: string;
+  potentialReversalAreas: string[];
+  bullishScenario: string;
+  bullishInvalidation: string;
+  bearishScenario: string;
+  bearishInvalidation: string;
+  setupExists: boolean;
+  setup: IctTradeSetup;
+  visualAnnotations: VisualAnnotation[];
+  verifiedLiveIct: IctAnalysisReport | null;
+  screenshotObservations?: string[];
+  liveMarketObservations?: string[];
+  aiInterpretations?: string[];
+  unverifiedAssumptions?: string[];
+  feedDiscrepancies?: {
+    hasDiscrepancy: boolean;
+    priceDriftPct: number | null;
+    staleScreenshotWarning: string;
+    timestampComparison: string;
+  };
+  beginnerSummary?: {
+    headline: string;
+    whatYouSee: string;
+    whatToDo: string;
+  };
+  providerMeta: {
+    providerId: string;
+    providerLabel: string;
+    model: string;
+    failoverNotes?: string[];
+  };
+}
+
+export interface HistoricalAnalysisReport {
+  id: string;
+  createdAt: string;
+  kind: "ict_market" | "screenshot";
+  symbol: string;
+  timeframe: string;
+  platform?: string;
+  analysisMode?:
+    | "ict"
+    | "traditional"
+    | "combined"
+    | "ict_only"
+    | "smc_only"
+    | "ict_smc"
+    | "existing"
+    | "all_combined";
+  direction: Bias;
+  action: IctTradeAction;
+  confidenceScore: number;
+  summary: string;
+  payload: any;
+  imageDataUrl?: string;
+}
