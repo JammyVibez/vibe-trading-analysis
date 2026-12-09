@@ -7,6 +7,8 @@ import {
   convertDeclarationsToOpenAiTools,
   convertGeminiSchemaToJsonSchema,
   isFailoverWorthyError,
+  isModelNotFoundError,
+  normalizeProviderModel,
   ProviderHttpError,
   runWithProviderFailover,
   safeParseProviderJson,
@@ -136,7 +138,7 @@ test("buildActiveProviderQueue respects priority order, enabled toggles, and Gro
     textQueue.map((c) => c.id),
     ["groq", "openrouter", "openai"]
   );
-  assert.equal(textQueue[0].model, "llama-3.3-70b-versatile");
+  assert.equal(textQueue[0].model, "openai/gpt-oss-120b");
   assert.equal(textQueue[0].visionModel, "meta-llama/llama-4-scout-17b-16e-instruct");
   assert.equal(textQueue[1].model, "openrouter/free");
   assert.equal(textQueue[1].visionModel, "openai/gpt-4o");
@@ -191,4 +193,17 @@ test("safeParseProviderJson strips markdown fences and parses embedded JSON clea
   const noisy = "Here is the analysis:\n{\"bias\":\"neutral\"}\nLet me know if you need more.";
   const parsed2 = safeParseProviderJson<{ bias: string }>(noisy, "Groq");
   assert.deepEqual(parsed2, { bias: "neutral" });
+});
+
+test("normalizeProviderModel migrates deprecated Groq model overrides and detects 404 model-not-found errors", () => {
+  assert.equal(normalizeProviderModel("groq", "llama-3.3-70b-versatile"), "openai/gpt-oss-120b");
+  assert.equal(normalizeProviderModel("groq", "llama-3.1-8b-instant"), "openai/gpt-oss-20b");
+  assert.equal(normalizeProviderModel("groq", ""), "openai/gpt-oss-120b");
+
+  const err404: ProviderHttpError = Object.assign(
+    new Error("Groq HTTP 404: The model `llama-3.3-70b-versatile` does not exist or you do not have access to it."),
+    { status: 404, providerId: "groq" as const }
+  );
+  assert.equal(isModelNotFoundError(err404), true);
+  assert.equal(isFailoverWorthyError(err404), true);
 });

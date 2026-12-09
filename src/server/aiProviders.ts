@@ -84,15 +84,16 @@ export const PROVIDER_CATALOG: Record<AiProviderId, AiProviderMetadata> = {
     label: "Groq",
     envVar: "GROQ_API_KEY",
     docsUrl: "https://console.groq.com/keys",
-    defaultModel: "llama-3.3-70b-versatile",
+    defaultModel: "openai/gpt-oss-120b",
     visionModel: "meta-llama/llama-4-scout-17b-16e-instruct",
     presetModels: [
-      "llama-3.3-70b-versatile",
+      "openai/gpt-oss-120b",
+      "openai/gpt-oss-20b",
       "meta-llama/llama-4-scout-17b-16e-instruct",
       "meta-llama/llama-4-maverick-17b-128e-instruct",
     ],
     capabilities: { vision: true, tools: true, structuredJson: true, webSearch: false },
-    notes: "Ultra-fast LPU inference; auto-routes chart screenshots to Llama 4 Scout vision.",
+    notes: "Ultra-fast LPU inference; uses GPT-OSS 120B for text/tools and auto-routes chart screenshots to Llama 4 Vision.",
   },
   openai: {
     id: "openai",
@@ -138,6 +139,27 @@ export function isProviderConfigured(providerId: AiProviderId): boolean {
   return getProviderApiKey(providerId).length > 0;
 }
 
+const DEPRECATED_GROQ_MODEL_MAP: Record<string, string> = {
+  "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+  "llama-3.1-70b-versatile": "openai/gpt-oss-120b",
+  "llama3-70b-8192": "openai/gpt-oss-120b",
+  "llama-3.1-8b-instant": "openai/gpt-oss-20b",
+  "llama3-8b-8192": "openai/gpt-oss-20b",
+  "mixtral-8x7b-32768": "openai/gpt-oss-120b",
+  "gemma2-9b-it": "openai/gpt-oss-20b",
+};
+
+export function normalizeProviderModel(providerId: AiProviderId, model?: string): string {
+  const meta = PROVIDER_CATALOG[providerId];
+  const raw = (model || "").trim();
+  if (!raw) return meta.defaultModel;
+  if (providerId === "groq") {
+    const mapped = DEPRECATED_GROQ_MODEL_MAP[raw.toLowerCase()];
+    if (mapped) return mapped;
+  }
+  return raw;
+}
+
 export function listAiProvidersStatus(
   routing: AiProviderRoutingConfig = getAiProviderRoutingConfig()
 ): {
@@ -147,13 +169,13 @@ export function listAiProvidersStatus(
 } {
   const providers: AiProviderPublicStatus[] = routing.priorityOrder.map((id, idx) => {
     const meta = PROVIDER_CATALOG[id];
-    const override = routing.modelOverrides[id]?.trim();
+    const selectedModel = normalizeProviderModel(id, routing.modelOverrides[id]);
     return {
       ...meta,
       configured: isProviderConfigured(id),
       enabled: routing.enabledProviders[id] !== false,
       priority: idx + 1,
-      selectedModel: override || meta.defaultModel,
+      selectedModel,
     };
   });
   return {
@@ -178,6 +200,16 @@ export function isFailoverWorthyError(err: unknown): boolean {
     return true;
   }
   return false;
+}
+
+export function isModelNotFoundError(err: unknown): boolean {
+  const e = err as ProviderHttpError | undefined;
+  const status = typeof e?.status === "number" ? e.status : Number(e?.code);
+  const msg = err instanceof Error ? err.message : String(err);
+  if (status === 404) return true;
+  return /model[_ ]not[_ ]found|does not exist|decommissioned|no longer supported|not found.*model/i.test(
+    msg
+  );
 }
 
 function isTransientStatusOrMsg(err: unknown): boolean {
@@ -320,9 +352,9 @@ export function buildActiveProviderQueue(
     const meta = PROVIDER_CATALOG[id];
     if (requireVision && !meta.capabilities.vision) continue;
     const override = routing.modelOverrides[id]?.trim();
-    const model = override || meta.defaultModel;
-    let visionModel = override || meta.visionModel || meta.defaultModel;
-    // Groq's llama-3.3-70b-versatile is text-only; auto-route chart screenshots to Llama 4 Vision per Groq docs
+    const model = normalizeProviderModel(id, override);
+    let visionModel = override ? normalizeProviderModel(id, override) : meta.visionModel || meta.defaultModel;
+    // Groq text models (gpt-oss / legacy llama) don't accept images; auto-route chart screenshots to Llama 4 Vision
     if (id === "groq" && !/llama-4/i.test(visionModel)) {
       visionModel = meta.visionModel || "meta-llama/llama-4-scout-17b-16e-instruct";
     }
@@ -379,11 +411,13 @@ export async function runWithProviderFailover<T>(
           ? "quota/rate limit (429)"
           : /\b402\b|credit|billing/i.test(errMsg)
             ? "insufficient credits (402)"
-            : /\b503\b|UNAVAILABLE|high demand/i.test(errMsg)
-              ? "high demand (503)"
-              : /\b(401|403)\b|invalid|permission/i.test(errMsg)
-                ? "auth/key rejected"
-                : errMsg.slice(0, 70);
+            : /\b404\b|does not exist|decommissioned|model[_ ]not[_ ]found/i.test(errMsg)
+              ? "model unavailable (404)"
+              : /\b503\b|UNAVAILABLE|high demand/i.test(errMsg)
+                ? "high demand (503)"
+                : /\b(401|403)\b|invalid|permission/i.test(errMsg)
+                  ? "auth/key rejected"
+                  : errMsg.slice(0, 70);
         const note = `${candidate.label} failed (${shortReason}) -> switched to ${next.label}`;
         failoverNotes.push(note);
         console.warn(`[AI Failover] ${note}`);
@@ -509,7 +543,53 @@ function extractOpenAiMessageText(content: unknown): string {
   return "";
 }
 
-async function callOpenAiCompatChatCompletions(
+function payloadHasImageUrl(payload: Record<string, any>): boolean {
+  if (!Array.isArray(payload.messages)) return false;
+  return payload.messages.some(
+    (m: any) =>
+      Array.isArray(m?.content) &&
+      m.content.some((part: any) => part && typeof part === "object" && part.type === "image_url")
+  );
+}
+
+async function discoverActiveGroqModels(apiKey: string, requireVision: boolean): Promise<string[]> {
+  try {
+    const resp = await fetch("https://api.groq.com/openai/v1/models", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as { data?: Array<{ id?: string; active?: boolean }> };
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const usable = rows
+      .filter((r) => r?.active !== false && typeof r?.id === "string" && r.id.trim().length > 0)
+      .map((r) => r.id!.trim())
+      .filter((id) => !/whisper|tts|playai|guard|safeguard|embed/i.test(id));
+    if (requireVision) {
+      return usable.filter((id) => /llama-4|vision/i.test(id));
+    }
+    const preferredOrder = [
+      "openai/gpt-oss-120b",
+      "openai/gpt-oss-20b",
+      "qwen/qwen3-32b",
+      "meta-llama/llama-4-scout-17b-16e-instruct",
+      "meta-llama/llama-4-maverick-17b-128e-instruct",
+    ];
+    const ranked: string[] = [];
+    for (const p of preferredOrder) {
+      if (usable.includes(p)) ranked.push(p);
+    }
+    for (const id of usable) {
+      if (!ranked.includes(id)) ranked.push(id);
+    }
+    return ranked;
+  } catch {
+    return [];
+  }
+}
+
+async function singleOpenAiCompatChatCompletions(
   providerId: AiProviderId,
   apiKey: string,
   payload: Record<string, any>
@@ -526,6 +606,70 @@ async function callOpenAiCompatChatCompletions(
     throw makeHttpError(providerId, resp.status, text);
   }
   return JSON.parse(text);
+}
+
+async function callOpenAiCompatChatCompletions(
+  providerId: AiProviderId,
+  apiKey: string,
+  payload: Record<string, any>
+): Promise<any> {
+  try {
+    return await singleOpenAiCompatChatCompletions(providerId, apiKey, payload);
+  } catch (err) {
+    if (providerId !== "groq" || !isModelNotFoundError(err)) {
+      throw err;
+    }
+
+    const failedModel = String(payload.model || "");
+    const hasVision = payloadHasImageUrl(payload);
+    const staticFallbacks = hasVision
+      ? [
+          "meta-llama/llama-4-scout-17b-16e-instruct",
+          "meta-llama/llama-4-maverick-17b-128e-instruct",
+        ]
+      : [
+          "openai/gpt-oss-120b",
+          "openai/gpt-oss-20b",
+          "qwen/qwen3-32b",
+          "meta-llama/llama-4-scout-17b-16e-instruct",
+        ];
+
+    const tried = new Set<string>([failedModel]);
+    let lastErr: unknown = err;
+
+    for (const candidateModel of staticFallbacks) {
+      if (tried.has(candidateModel)) continue;
+      tried.add(candidateModel);
+      try {
+        console.warn(`[Groq] Model "${failedModel}" unavailable (404); retrying with "${candidateModel}"`);
+        return await singleOpenAiCompatChatCompletions(providerId, apiKey, {
+          ...payload,
+          model: candidateModel,
+        });
+      } catch (retryErr) {
+        lastErr = retryErr;
+        if (!isModelNotFoundError(retryErr)) throw retryErr;
+      }
+    }
+
+    const discovered = await discoverActiveGroqModels(apiKey, hasVision);
+    for (const discoveredModel of discovered) {
+      if (tried.has(discoveredModel)) continue;
+      tried.add(discoveredModel);
+      try {
+        console.warn(`[Groq] Retrying with discovered active model "${discoveredModel}"`);
+        return await singleOpenAiCompatChatCompletions(providerId, apiKey, {
+          ...payload,
+          model: discoveredModel,
+        });
+      } catch (retryErr) {
+        lastErr = retryErr;
+        if (!isModelNotFoundError(retryErr)) throw retryErr;
+      }
+    }
+
+    throw lastErr;
+  }
 }
 
 // --- Anthropic Messages API Caller (https://api.anthropic.com/v1/messages) ---
@@ -945,7 +1089,7 @@ export async function pingAiProvider(providerId: AiProviderId): Promise<{
 }> {
   const meta = PROVIDER_CATALOG[providerId];
   const routing = getAiProviderRoutingConfig();
-  const model = routing.modelOverrides[providerId]?.trim() || meta.defaultModel;
+  const model = normalizeProviderModel(providerId, routing.modelOverrides[providerId]);
   const apiKey = getProviderApiKey(providerId);
   const start = Date.now();
 
