@@ -15,6 +15,13 @@ import {
   runWithProviderFailover,
   safeParseProviderJson,
 } from "./aiProviders.js";
+import {
+  decodeAiProviderRoutingCookieValue,
+  encodeAiProviderRoutingCookieValue,
+  getAiProviderRoutingConfig,
+  reconcileAiProviderRouting,
+  updateAiProviderRoutingConfig,
+} from "./journalStore.js";
 import type { AiProviderId, AiProviderRoutingConfig } from "./journalStore.js";
 
 function makeRouting(
@@ -173,7 +180,10 @@ test("runWithProviderFailover switches from exhausted #1 provider to #2 when aut
   assert.deepEqual(triedAuto, ["gemini", "groq"]);
   assert.equal(res.providerMeta.providerId, "groq");
   assert.equal(res.providerMeta.failoverNotes?.length, 1);
-  assert.match(res.providerMeta.failoverNotes![0], /Google Gemini failed \(quota\/rate limit \(429\)\) -> switched to Groq/);
+  assert.match(
+    res.providerMeta.failoverNotes![0],
+    /Google Gemini \(gemini-4-hydrogen\) failed \(quota\/rate limit \(429\)\) -> switched to Groq/
+  );
 
   const triedStrict: string[] = [];
   await assert.rejects(
@@ -182,7 +192,7 @@ test("runWithProviderFailover switches from exhausted #1 provider to #2 when aut
         triedStrict.push(candidate.id);
         throw Object.assign(new Error("429 RESOURCE_EXHAUSTED quota exceeded"), { status: 429 });
       }),
-    /RESOURCE_EXHAUSTED/
+    /\[Google Gemini · gemini-4-hydrogen\].*RESOURCE_EXHAUSTED/
   );
   assert.deepEqual(triedStrict, ["gemini"]);
 });
@@ -214,4 +224,64 @@ test("normalizeProviderModel migrates deprecated Groq model overrides and detect
   );
   assert.equal(isQuotaOrRateLimitError(raw429), true);
   assert.match(formatProviderErrorMessage(raw429), /^HTTP 429: You exceeded your current quota/);
+});
+
+test("reconcileAiProviderRouting and signed routing cookies persist priority and model overrides by timestamp", () => {
+  const prev = getAiProviderRoutingConfig();
+  const baseTs = new Date(Date.now() - 10_000).toISOString();
+  const newerTs = new Date(Date.now() - 2_000).toISOString();
+  const futureTs = new Date(Date.now() + 3_600_000).toISOString();
+
+  // Apply an older baseline update
+  const appliedBase = reconcileAiProviderRouting({
+    priorityOrder: ["gemini", "openrouter", "groq", "openai", "xai", "anthropic"],
+    modelOverrides: { gemini: "gemini-4-hydrogen" },
+    autoFailover: true,
+    updatedAt: baseTs,
+  });
+  // Apply newer update moving groq first and gemini to gemini-3.1-flash-lite
+  const appliedNewer = reconcileAiProviderRouting({
+    priorityOrder: ["groq", "gemini", "openrouter", "openai", "xai", "anthropic"],
+    modelOverrides: { gemini: "gemini-3.1-flash-lite", groq: "openai/gpt-oss-120b" },
+    autoFailover: true,
+    updatedAt: newerTs,
+  });
+  assert.equal(appliedNewer, true);
+  const current = getAiProviderRoutingConfig();
+  assert.equal(current.priorityOrder[0], "groq");
+  assert.equal(current.modelOverrides.gemini, "gemini-3.1-flash-lite");
+
+  // Reject stale timestamp and future spoofed timestamp
+  assert.equal(
+    reconcileAiProviderRouting({
+      priorityOrder: ["openai"],
+      updatedAt: baseTs,
+    }),
+    false
+  );
+  assert.equal(
+    reconcileAiProviderRouting({
+      priorityOrder: ["openai"],
+      updatedAt: futureTs,
+    }),
+    false
+  );
+
+  // Verify signed cookie round-trip
+  const cookieVal = encodeAiProviderRoutingCookieValue(current);
+  const decoded = decodeAiProviderRoutingCookieValue(cookieVal) as AiProviderRoutingConfig | null;
+  assert.ok(decoded);
+  assert.equal(decoded!.priorityOrder[0], "groq");
+  assert.equal(decoded!.modelOverrides.gemini, "gemini-3.1-flash-lite");
+  assert.equal(decodeAiProviderRoutingCookieValue(`${cookieVal}tampered`), null);
+
+  // Restore original config snapshot cleanly
+  if (appliedBase || prev.updatedAt) {
+    updateAiProviderRoutingConfig({
+      priorityOrder: prev.priorityOrder,
+      enabledProviders: prev.enabledProviders,
+      modelOverrides: prev.modelOverrides,
+      autoFailover: prev.autoFailover,
+    });
+  }
 });

@@ -56,11 +56,13 @@ import {
   computeJournalStats,
   computeLiveReadiness,
   createAgentSession,
+  decodeAiProviderRoutingCookieValue,
   deleteAgentSession,
   deleteAnalysisReport,
   deleteJournalEntry,
   deleteMemory,
   deleteNotification,
+  encodeAiProviderRoutingCookieValue,
   exportFullState,
   flushConvexWrites,
   getAdminOverviewForAdmin,
@@ -86,6 +88,8 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   MemoryCategory,
+  parseAiProviderRoutingHeader,
+  reconcileAiProviderRouting,
   recordWalletTradePnl,
   registerUser,
   renameAgentSession,
@@ -179,9 +183,12 @@ function mapApiError(err: unknown): { status: number; detail: string } {
     };
   }
   if (/\b429\b|RESOURCE_EXHAUSTED|quota/i.test(rawMsg)) {
+    const statusInfo = listAiProvidersStatus();
+    const activeFirst = statusInfo.providers.find((p) => p.enabled && p.configured);
+    const activeLabel = activeFirst ? `${activeFirst.label} (${activeFirst.selectedModel})` : "AI provider";
     return {
       status: 429,
-      detail: `AI Quota / Rate Limit (429): ${cleanMsg} Wait ~60s, select a billing-enabled GEMINI_API_KEY in Settings > Secrets, switch Gemini to gemini-3.1-flash-lite, or place Groq/OpenRouter first in AI Routing.`,
+      detail: `AI Quota / Rate Limit (429) on ${activeLabel}: ${cleanMsg} Wait ~60s, add another provider key (GROQ_API_KEY / OPENROUTER_API_KEY) in Vercel/Settings > Secrets, or switch provider/model in AI Routing.`,
     };
   }
   if (/401|402|403|API_KEY_INVALID|PERMISSION_DENIED|API key/i.test(rawMsg)) {
@@ -238,6 +245,24 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       return;
     }
     await waitForInit();
+    // Reconcile non-secret AI routing preferences carried across serverless Lambdas via cookie or header
+    const rawCookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+    if (rawCookieHeader) {
+      const match = /(?:^|;\s*)dpx_ai_routing=([^;]+)/.exec(rawCookieHeader);
+      if (match?.[1]) {
+        try {
+          const decoded = decodeAiProviderRoutingCookieValue(decodeURIComponent(match[1]));
+          if (decoded) reconcileAiProviderRouting(decoded);
+        } catch {
+          // ignore malformed cookie
+        }
+      }
+    }
+    const rawRoutingHeader = req.headers["x-dpx-ai-routing"];
+    if (typeof rawRoutingHeader === "string" && rawRoutingHeader.trim()) {
+      const parsed = parseAiProviderRoutingHeader(rawRoutingHeader.trim());
+      if (parsed) reconcileAiProviderRouting(parsed);
+    }
     next();
   });
 
@@ -1935,12 +1960,22 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
           : undefined;
       const autoFailover = typeof body.autoFailover === "boolean" ? body.autoFailover : undefined;
 
-      updateAiProviderRoutingConfig({
+      const updatedRouting = updateAiProviderRoutingConfig({
         priorityOrder,
         enabledProviders,
         modelOverrides,
         autoFailover,
       });
+      const isHttps =
+        req.secure ||
+        String(req.headers["x-forwarded-proto"] || "")
+          .split(",")[0]
+          .trim() === "https";
+      const cookieVal = encodeURIComponent(encodeAiProviderRoutingCookieValue(updatedRouting));
+      res.setHeader(
+        "Set-Cookie",
+        `dpx_ai_routing=${cookieVal}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}`
+      );
       await flushIfServerless();
       res.json(listAiProvidersStatus());
     } catch (err) {
@@ -1962,7 +1997,9 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       res.status(400).json({ detail: "Invalid providerId" });
       return;
     }
-    const result = await pingAiProvider(rawId);
+    const optionalModel =
+      typeof req.body?.model === "string" && req.body.model.trim() ? req.body.model.trim() : undefined;
+    const result = await pingAiProvider(rawId, optionalModel);
     res.json(result);
   });
 

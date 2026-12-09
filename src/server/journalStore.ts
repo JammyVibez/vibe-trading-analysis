@@ -358,7 +358,7 @@ const aiProviderRouting: AiProviderRoutingConfig = {
   },
   modelOverrides: {},
   autoFailover: true,
-  updatedAt: new Date().toISOString(),
+  updatedAt: "",
 };
 
 const CONVEX_URL = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || "").trim();
@@ -584,6 +584,15 @@ function verifyTokenSignature(rawToken: string): string | null {
 
 const AVATAR_PALETTE = ["#10B981", "#059669", "#14B8A6", "#22C55E", "#16A34A", "#34D399"];
 
+const SAFE_MODEL_SLUG_RE = /^[a-zA-Z0-9._:/-]{1,120}$/;
+
+function sanitizeModelOverride(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim().slice(0, 120);
+  if (!trimmed || !SAFE_MODEL_SLUG_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
 function applyLoadedProviderRouting(raw: any): void {
   if (!raw || typeof raw !== "object") return;
   if (Array.isArray(raw.priorityOrder)) {
@@ -603,9 +612,9 @@ function applyLoadedProviderRouting(raw: any): void {
   if (raw.modelOverrides && typeof raw.modelOverrides === "object") {
     const clean: Partial<Record<AiProviderId, string>> = {};
     for (const id of VALID_PROVIDER_IDS) {
-      const val = raw.modelOverrides[id];
-      if (typeof val === "string" && val.trim()) {
-        clean[id] = val.trim().slice(0, 120);
+      const safeModel = sanitizeModelOverride(raw.modelOverrides[id]);
+      if (safeModel) {
+        clean[id] = safeModel;
       }
     }
     aiProviderRouting.modelOverrides = clean;
@@ -616,6 +625,78 @@ function applyLoadedProviderRouting(raw: any): void {
   if (typeof raw.updatedAt === "string") {
     aiProviderRouting.updatedAt = raw.updatedAt;
   }
+}
+
+export function reconcileAiProviderRouting(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const candidate = raw as Record<string, any>;
+  const incomingTs =
+    typeof candidate.updatedAt === "string" && candidate.updatedAt.trim()
+      ? Date.parse(candidate.updatedAt)
+      : NaN;
+  if (!Number.isFinite(incomingTs) || incomingTs > Date.now() + 60_000) {
+    return false;
+  }
+  const currentTs = aiProviderRouting.updatedAt ? Date.parse(aiProviderRouting.updatedAt) : NaN;
+  if (Number.isFinite(currentTs) && incomingTs <= currentTs) {
+    return false;
+  }
+  applyLoadedProviderRouting(candidate);
+  return true;
+}
+
+export function parseAiProviderRoutingHeader(rawHeader: string | undefined): unknown | null {
+  if (!rawHeader || rawHeader.length > 4096) return null;
+  try {
+    return JSON.parse(rawHeader);
+  } catch {
+    return null;
+  }
+}
+
+export function encodeAiProviderRoutingCookieValue(
+  config: AiProviderRoutingConfig = getAiProviderRoutingConfig()
+): string {
+  const payload = Buffer.from(JSON.stringify(config), "utf-8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", tokenSigningSecret)
+    .update(payload)
+    .digest("hex")
+    .slice(0, 24);
+  return `${payload}.${sig}`;
+}
+
+export function decodeAiProviderRoutingCookieValue(rawCookie: string | undefined): unknown | null {
+  if (!rawCookie || rawCookie.length > 4096) return null;
+  const dotIdx = rawCookie.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const payload = rawCookie.slice(0, dotIdx);
+  const sig = rawCookie.slice(dotIdx + 1);
+  const expected = crypto
+    .createHmac("sha256", tokenSigningSecret)
+    .update(payload)
+    .digest("hex")
+    .slice(0, 24);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, "base64url").toString("utf-8"));
+  } catch {
+    return null;
+  }
+}
+
+function syncAiProviderRoutingToConvex(config: AiProviderRoutingConfig): void {
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.upsertAiRoutingConfig, {
+      priorityOrder: [...config.priorityOrder],
+      enabledProvidersJson: JSON.stringify(config.enabledProviders),
+      modelOverridesJson: JSON.stringify(config.modelOverrides),
+      autoFailover: config.autoFailover,
+      updatedAt: config.updatedAt,
+    })
+  );
 }
 
 function applyLoadedWalletState(target: InternalWalletState, rawWallet: any): void {
@@ -1066,6 +1147,35 @@ export async function initMemoryStore(): Promise<void> {
             };
           }
         }
+      }
+    } catch {
+      // older schema deployments gracefully ignored
+    }
+
+    try {
+      const remoteRouting = (await convexClient
+        .query(anyApi.tradingMemory.getAiRoutingConfig, {})
+        .catch(() => null)) as {
+        priorityOrder?: string[];
+        enabledProvidersJson?: string;
+        modelOverridesJson?: string;
+        autoFailover?: boolean;
+        updatedAt?: string;
+      } | null;
+      if (remoteRouting && remoteRouting.updatedAt) {
+        const parsedEnabled = remoteRouting.enabledProvidersJson
+          ? JSON.parse(remoteRouting.enabledProvidersJson)
+          : undefined;
+        const parsedOverrides = remoteRouting.modelOverridesJson
+          ? JSON.parse(remoteRouting.modelOverridesJson)
+          : undefined;
+        reconcileAiProviderRouting({
+          priorityOrder: remoteRouting.priorityOrder,
+          enabledProviders: parsedEnabled,
+          modelOverrides: parsedOverrides,
+          autoFailover: remoteRouting.autoFailover,
+          updatedAt: remoteRouting.updatedAt,
+        });
       }
     } catch {
       // older schema deployments gracefully ignored
@@ -1848,9 +1958,9 @@ export function updateAiProviderRoutingConfig(patch: {
   if (patch.modelOverrides && typeof patch.modelOverrides === "object") {
     for (const id of VALID_PROVIDER_IDS) {
       if (id in patch.modelOverrides) {
-        const val = patch.modelOverrides[id];
-        if (typeof val === "string" && val.trim()) {
-          aiProviderRouting.modelOverrides[id] = val.trim().slice(0, 120);
+        const safeModel = sanitizeModelOverride(patch.modelOverrides[id]);
+        if (safeModel) {
+          aiProviderRouting.modelOverrides[id] = safeModel;
         } else {
           delete aiProviderRouting.modelOverrides[id];
         }
@@ -1862,7 +1972,9 @@ export function updateAiProviderRoutingConfig(patch: {
   }
   aiProviderRouting.updatedAt = new Date().toISOString();
   saveLocalState();
-  return getAiProviderRoutingConfig();
+  const snapshot = getAiProviderRoutingConfig();
+  syncAiProviderRoutingToConvex(snapshot);
+  return snapshot;
 }
 
 export function exportFullState() {

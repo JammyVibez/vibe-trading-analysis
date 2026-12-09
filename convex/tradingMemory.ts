@@ -952,3 +952,57 @@ export const upsertAlertPreferences = mutation({
   },
 });
 
+export const getAiRoutingConfig = query({
+  args: {},
+  handler: async (ctx) => {
+    const doc = await ctx.db
+      .query("aiRoutingConfigs")
+      .withIndex("by_config_key", (q) => q.eq("configKey", "global"))
+      .first();
+    if (!doc) return null;
+    return {
+      priorityOrder: doc.priorityOrder,
+      enabledProvidersJson: doc.enabledProvidersJson,
+      modelOverridesJson: doc.modelOverridesJson,
+      autoFailover: doc.autoFailover,
+      updatedAt: doc.updatedAt,
+    };
+  },
+});
+
+export const upsertAiRoutingConfig = mutation({
+  args: {
+    priorityOrder: v.array(v.string()),
+    enabledProvidersJson: v.string(),
+    modelOverridesJson: v.string(),
+    autoFailover: v.boolean(),
+    updatedAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("aiRoutingConfigs")
+      .withIndex("by_config_key", (q) => q.eq("configKey", "global"))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        priorityOrder: args.priorityOrder,
+        enabledProvidersJson: args.enabledProvidersJson,
+        modelOverridesJson: args.modelOverridesJson,
+        autoFailover: args.autoFailover,
+        updatedAt: args.updatedAt,
+      });
+    } else {
+      await ctx.db.insert("aiRoutingConfigs", {
+        configKey: "global",
+        priorityOrder: args.priorityOrder,
+        enabledProvidersJson: args.enabledProvidersJson,
+        modelOverridesJson: args.modelOverridesJson,
+        autoFailover: args.autoFailover,
+        updatedAt: args.updatedAt,
+      });
+    }
+    return true;
+  },
+});
+
+

@@ -451,12 +451,21 @@ export async function runWithProviderFailover<T>(
                 : /\b(401|403)\b|invalid|permission/i.test(errMsg)
                   ? "auth/key rejected"
                   : errMsg.slice(0, 70);
-        const note = `${candidate.label} failed (${shortReason}) -> switched to ${next.label}`;
+        const note = `${candidate.label} (${candidate.model}) failed (${shortReason}) -> switched to ${next.label}`;
         failoverNotes.push(note);
         console.warn(`[AI Failover] ${note}`);
         continue;
       }
-      throw err;
+      const cleanLast = formatProviderErrorMessage(err);
+      const tagged = new Error(
+        `[${candidate.label} · ${candidate.model}] ${cleanLast}${
+          failoverNotes.length > 0 ? ` (Previous attempts: ${failoverNotes.join("; ")})` : ""
+        }`
+      ) as ProviderHttpError;
+      tagged.status = (err as ProviderHttpError | undefined)?.status;
+      tagged.code = (err as ProviderHttpError | undefined)?.code;
+      tagged.providerId = candidate.id;
+      throw tagged;
     }
   }
 
@@ -508,6 +517,14 @@ async function geminiGenerateWithTransientRetry(
       const msg = fbErr instanceof Error ? fbErr.message : String(fbErr);
       if (/\b400\b|INVALID_ARGUMENT|not supported/i.test(msg)) {
         throw lastError;
+      }
+      if (isQuotaOrRateLimitError(fbErr)) {
+        const err = new Error(
+          `Both ${GEMINI_MODEL} and ${GEMINI_FALLBACK_MODEL} hit HTTP 429 quota/rate limits: ${formatProviderErrorMessage(fbErr)}`
+        ) as ProviderHttpError;
+        err.status = 429;
+        err.providerId = "gemini";
+        throw err;
       }
       throw fbErr;
     }
@@ -1121,7 +1138,10 @@ export async function runProviderChatWithTools(params: {
   };
 }
 
-export async function pingAiProvider(providerId: AiProviderId): Promise<{
+export async function pingAiProvider(
+  providerId: AiProviderId,
+  modelOverride?: string
+): Promise<{
   ok: boolean;
   providerId: AiProviderId;
   label: string;
@@ -1131,7 +1151,12 @@ export async function pingAiProvider(providerId: AiProviderId): Promise<{
 }> {
   const meta = PROVIDER_CATALOG[providerId];
   const routing = getAiProviderRoutingConfig();
-  const model = normalizeProviderModel(providerId, routing.modelOverrides[providerId]);
+  const model = normalizeProviderModel(
+    providerId,
+    typeof modelOverride === "string" && modelOverride.trim()
+      ? modelOverride.trim()
+      : routing.modelOverrides[providerId]
+  );
   const apiKey = getProviderApiKey(providerId);
   const start = Date.now();
 
@@ -1197,13 +1222,21 @@ export async function pingAiProvider(providerId: AiProviderId): Promise<{
       detail: `Connected (${data?.model || model})`,
     };
   } catch (err) {
+    const clean = formatProviderErrorMessage(err);
+    const detail = isQuotaOrRateLimitError(err)
+      ? `${meta.label} (${model}) rate/quota limit: ${clean}${
+          providerId === "gemini"
+            ? " (Your GEMINI_API_KEY free-tier quota for this model may be exhausted or set to 0 in Google AI Studio — enable billing, try another provider key like GROQ_API_KEY / OPENROUTER_API_KEY, or test gemini-3.1-flash-lite.)"
+            : ""
+        }`
+      : `${meta.label} (${model}) failed: ${clean}`;
     return {
       ok: false,
       providerId,
       label: meta.label,
       model,
       latencyMs: Date.now() - start,
-      detail: err instanceof Error ? err.message : String(err),
+      detail,
     };
   }
 }

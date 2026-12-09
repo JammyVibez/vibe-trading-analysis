@@ -1,6 +1,5 @@
 import { Type } from "@google/genai";
 import {
-  isQuotaOrRateLimitError,
   listAiProvidersStatus,
   runProviderStructuredJson,
 } from "./aiProviders.js";
@@ -46,7 +45,6 @@ export interface RadarStatusSnapshot {
 const lastStatusByUser = new Map<string, RadarStatusSnapshot>();
 const activeUserScans = new Set<string>();
 let globalSweepRunning = false;
-let radarAiQuotaCooldownUntil = 0;
 
 function formatPriceClean(n: number | null | undefined): string {
   if (typeof n !== "number" || !Number.isFinite(n)) return "—";
@@ -303,8 +301,9 @@ export async function runAutonomousAiMarketScanForUser(
     >();
 
     const aiStatus = listAiProvidersStatus();
-    const inBackgroundCooldown = !options?.manual && Date.now() < radarAiQuotaCooldownUntil;
-    if (candidates.length > 0 && aiStatus.configuredCount > 0 && !inBackgroundCooldown) {
+    // Background automatic sweeps run strictly deterministically so idle servers never consume free-tier AI quota;
+    // explicit user-triggered scans ("Scan Markets Now") run full AI Market Radar verification.
+    if (options?.manual === true && candidates.length > 0 && aiStatus.configuredCount > 0) {
       try {
         const candidateBriefs = candidates.map((c) => {
           const r = c.report;
@@ -369,9 +368,6 @@ export async function runAutonomousAiMarketScanForUser(
           }
         }
       } catch (err) {
-        if (isQuotaOrRateLimitError(err)) {
-          radarAiQuotaCooldownUntil = Date.now() + 30 * 60_000;
-        }
         console.warn(
           "[AI Market Radar] AI review fallback to deterministic ICT+Quant:",
           err instanceof Error ? err.message : String(err)

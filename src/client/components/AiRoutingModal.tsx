@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
@@ -9,7 +10,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { fetchJsonWithWarmup } from "../apiClient";
+import { fetchJsonWithWarmup, setStoredAiRouting } from "../apiClient";
 import { AiProviderId, AiProviderPublicStatus, AiProviderStatusResponse } from "../types";
 
 interface AiRoutingModalProps {
@@ -33,22 +34,40 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
 }) => {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<AiProviderId | null>(null);
   const [pingResults, setPingResults] = useState<Partial<Record<AiProviderId, PingResult>>>({});
   const [draftModels, setDraftModels] = useState<Partial<Record<AiProviderId, string>>>({});
 
+  useEffect(() => {
+    if (!open) {
+      setSavedNotice(null);
+      setErrorMsg(null);
+      setDraftModels({});
+    }
+  }, [open]);
+
   if (!open || !status) return null;
 
   const { providers, routing, configuredCount } = status;
+  const activePrimary = providers.find((p) => p.enabled && p.configured) ?? null;
+  const topEnabled = providers.find((p) => p.enabled) ?? null;
+  const topSkippedReason =
+    topEnabled && !topEnabled.configured
+      ? `${topEnabled.label} is #1 in priority, but ${topEnabled.envVar} is not configured in Vercel/Settings Secrets — requests fall through to ${
+          activePrimary ? `${activePrimary.label} (${activePrimary.selectedModel})` : "no ready provider"
+        }.`
+      : null;
 
   const persistUpdate = async (patch: {
     priorityOrder?: AiProviderId[];
     enabledProviders?: Partial<Record<AiProviderId, boolean>>;
     modelOverrides?: Partial<Record<AiProviderId, string>>;
     autoFailover?: boolean;
-  }) => {
+  }): Promise<AiProviderStatusResponse | null> => {
     setSaving(true);
     setErrorMsg(null);
+    setSavedNotice(null);
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/ai-providers", {
         method: "PUT",
@@ -58,9 +77,25 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
       if (!ok) {
         throw new Error(data.detail || "Failed to update AI provider routing");
       }
-      onUpdated(data as AiProviderStatusResponse);
+      const next = data as AiProviderStatusResponse;
+      if (next.routing) {
+        setStoredAiRouting(next.routing);
+      }
+      if (patch.modelOverrides) {
+        setDraftModels((prev) => {
+          const copy = { ...prev };
+          for (const key of Object.keys(patch.modelOverrides || {}) as AiProviderId[]) {
+            delete copy[key];
+          }
+          return copy;
+        });
+      }
+      onUpdated(next);
+      setSavedNotice("Routing preference saved & synced");
+      return next;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
+      return null;
     } finally {
       setSaving(false);
     }
@@ -89,26 +124,31 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
     });
   };
 
-  const handleModelChange = (providerId: AiProviderId, modelId: string) => {
-    setDraftModels((prev) => ({ ...prev, [providerId]: modelId }));
-    void persistUpdate({
-      modelOverrides: { [providerId]: modelId.trim() },
+  const handleModelChange = async (providerId: AiProviderId, modelId: string) => {
+    const trimmed = modelId.trim();
+    setDraftModels((prev) => ({ ...prev, [providerId]: trimmed }));
+    await persistUpdate({
+      modelOverrides: { [providerId]: trimmed },
     });
   };
 
-  const handlePing = async (providerId: AiProviderId) => {
-    setTestingId(providerId);
+  const handlePing = async (provider: AiProviderPublicStatus) => {
+    setTestingId(provider.id);
     setErrorMsg(null);
+    const pendingModel = (draftModels[provider.id] ?? provider.selectedModel).trim();
+    if (pendingModel && pendingModel !== provider.selectedModel) {
+      await persistUpdate({ modelOverrides: { [provider.id]: pendingModel } });
+    }
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/ai-providers/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerId }),
+        body: JSON.stringify({ providerId: provider.id, model: pendingModel }),
       });
       if (!ok) throw new Error(data.detail || "Connection check failed");
       setPingResults((prev) => ({
         ...prev,
-        [providerId]: {
+        [provider.id]: {
           ok: Boolean(data.ok),
           latencyMs: Number(data.latencyMs) || 0,
           detail: String(data.detail || ""),
@@ -117,7 +157,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
     } catch (err) {
       setPingResults((prev) => ({
         ...prev,
-        [providerId]: {
+        [provider.id]: {
           ok: false,
           latencyMs: 0,
           detail: err instanceof Error ? err.message : String(err),
@@ -169,7 +209,13 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                 <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <div className="text-xs">
                   <div className="font-semibold text-neutral-900 dark:text-neutral-100">
-                    Automatic Quota &amp; Error Failover ({configuredCount} provider{configuredCount === 1 ? "" : "s"} ready)
+                    Active Route:{" "}
+                    <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                      {activePrimary
+                        ? `${activePrimary.label} · ${activePrimary.selectedModel}`
+                        : "None configured"}
+                    </span>{" "}
+                    ({configuredCount} provider{configuredCount === 1 ? "" : "s"} ready)
                   </div>
                   <div className="text-neutral-500 dark:text-neutral-400">
                     If #1 hits rate/token limits, credits run out, or returns 503, execution switches seamlessly to #2.
@@ -189,10 +235,24 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
               </label>
             </div>
 
+            {topSkippedReason && (
+              <div className="px-3 py-2 rounded-lg border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+                <span>{topSkippedReason}</span>
+              </div>
+            )}
+
             <div className="text-[11px] text-neutral-600 dark:text-neutral-400 pt-1 border-t border-neutral-200/80 dark:border-neutral-800">
-              API keys are stored exclusively on the server in <strong>Settings &gt; Secrets</strong> (or <code className="font-mono">.env</code>) — never stored in browser storage. Add <code className="font-mono">OPENROUTER_API_KEY</code>, <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">OPENAI_API_KEY</code>, <code className="font-mono">XAI_API_KEY</code>, or <code className="font-mono">ANTHROPIC_API_KEY</code> in Secrets to enable additional failover providers.
+              API keys are stored exclusively on the server in <strong>Settings &gt; Secrets</strong> (or Vercel Environment Variables) — never stored in browser storage. Add <code className="font-mono">OPENROUTER_API_KEY</code>, <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">OPENAI_API_KEY</code>, <code className="font-mono">XAI_API_KEY</code>, or <code className="font-mono">ANTHROPIC_API_KEY</code> to enable additional failover providers.
             </div>
           </div>
+
+          {savedNotice && (
+            <div className="px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{savedNotice}</span>
+            </div>
+          )}
 
           {errorMsg && (
             <div className="px-3.5 py-2.5 rounded-xl border border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-200">
@@ -205,13 +265,18 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
             {providers.map((provider, idx) => {
               const ping = pingResults[provider.id];
               const modelVal = draftModels[provider.id] ?? provider.selectedModel;
+              const hasUnsavedModelDraft =
+                draftModels[provider.id] !== undefined &&
+                modelVal.trim() !== "" &&
+                modelVal.trim() !== provider.selectedModel;
               const isPreset = provider.presetModels.includes(modelVal);
+              const isActivePrimary = activePrimary?.id === provider.id;
 
               return (
                 <div
                   key={provider.id}
                   className={`rounded-xl border p-3.5 space-y-2.5 transition ${
-                    idx === 0 && provider.enabled
+                    isActivePrimary
                       ? "border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/15"
                       : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]"
                   }`}
@@ -226,6 +291,11 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                           <span className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
                             {provider.label}
                           </span>
+                          {isActivePrimary && (
+                            <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                              Active Primary
+                            </span>
+                          )}
                           <span
                             className={`text-[11px] font-mono font-semibold ${
                               provider.configured
@@ -291,9 +361,10 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                     <div className="sm:col-span-5">
                       <select
                         value={isPreset ? modelVal : "__custom__"}
+                        disabled={saving}
                         onChange={(e) => {
                           if (e.target.value !== "__custom__") {
-                            handleModelChange(provider.id, e.target.value);
+                            void handleModelChange(provider.id, e.target.value);
                           }
                         }}
                         aria-label={`${provider.label} preset model`}
@@ -315,22 +386,38 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                         onChange={(e) =>
                           setDraftModels((prev) => ({ ...prev, [provider.id]: e.target.value }))
                         }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && modelVal.trim()) {
+                            e.preventDefault();
+                            void handleModelChange(provider.id, modelVal);
+                          }
+                        }}
                         onBlur={() => {
                           if (modelVal.trim() && modelVal.trim() !== provider.selectedModel) {
-                            handleModelChange(provider.id, modelVal);
+                            void handleModelChange(provider.id, modelVal);
                           }
                         }}
                         placeholder={provider.defaultModel}
                         aria-label={`${provider.label} model slug`}
                         className="w-full min-h-[38px] px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-xs font-mono text-neutral-900 dark:text-neutral-100"
                       />
+                      {hasUnsavedModelDraft && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleModelChange(provider.id, modelVal)}
+                          className="min-h-[38px] px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:opacity-90 cursor-pointer shrink-0"
+                        >
+                          Apply
+                        </button>
+                      )}
                     </div>
 
                     <div className="sm:col-span-2 flex justify-end">
                       <button
                         type="button"
                         disabled={testingId === provider.id}
-                        onClick={() => void handlePing(provider.id)}
+                        onClick={() => void handlePing(provider)}
                         className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
                       >
                         {testingId === provider.id ? (
@@ -345,14 +432,14 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
 
                   {ping && (
                     <div
-                      className={`text-[11px] font-mono flex items-center gap-1.5 ${
+                      className={`text-[11px] font-mono flex items-start gap-1.5 ${
                         ping.ok
                           ? "text-emerald-600 dark:text-emerald-400"
                           : "text-rose-600 dark:text-rose-400"
                       }`}
                     >
-                      {ping.ok && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
-                      <span>
+                      {ping.ok && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                      <span className="break-words">
                         {ping.detail}
                         {ping.latencyMs > 0 ? ` · ${ping.latencyMs}ms` : ""}
                       </span>

@@ -21,7 +21,13 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { clearAuthToken, fetchJsonWithWarmup, getAuthToken, setAuthToken } from "./apiClient";
+import {
+  clearAuthToken,
+  fetchJsonWithWarmup,
+  getAuthToken,
+  setAuthToken,
+  setStoredAiRouting,
+} from "./apiClient";
 import { AdminView } from "./components/AdminView";
 import { AiRoutingModal } from "./components/AiRoutingModal";
 import { AuthView } from "./components/AuthView";
@@ -305,7 +311,11 @@ export const App: React.FC = () => {
         if (wRes.data.liveReadiness) setLiveReadiness(wRes.data.liveReadiness);
       }
       if (aiRes.ok && aiRes.data?.providers) {
-        setAiProvidersStatus(aiRes.data as AiProviderStatusResponse);
+        const aiData = aiRes.data as AiProviderStatusResponse;
+        setAiProvidersStatus(aiData);
+        if (aiData.routing) {
+          setStoredAiRouting(aiData.routing);
+        }
       }
       if (nRes.ok) {
         setNotifications(nRes.data.notifications || []);
@@ -1032,22 +1042,33 @@ export const App: React.FC = () => {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setAiModalOpen(true)}
-              className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
-              aria-label="Configure AI provider priority"
-            >
-              <Cpu className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="hidden sm:inline">AI:</span>
-              <span className="max-w-[56px] sm:max-w-none truncate">
-                {aiProvidersStatus?.providers
-                  .find((p) => p.enabled)
-                  ?.label.replace("Google ", "")
+            {(() => {
+              const activeAi =
+                aiProvidersStatus?.providers.find((p) => p.enabled && p.configured) ||
+                aiProvidersStatus?.providers.find((p) => p.enabled);
+              const shortLabel =
+                activeAi?.label
+                  .replace("Google ", "")
                   .replace(" (Grok)", "")
-                  .replace(" (Claude)", "") || "Gemini"}
-              </span>
-            </button>
+                  .replace(" (Claude)", "") || "Gemini";
+              return (
+                <button
+                  type="button"
+                  onClick={() => setAiModalOpen(true)}
+                  className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Configure AI provider priority"
+                  title={
+                    activeAi
+                      ? `Active AI: ${activeAi.label} (${activeAi.selectedModel})`
+                      : "Configure AI provider priority"
+                  }
+                >
+                  <Cpu className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span className="hidden sm:inline">AI:</span>
+                  <span className="max-w-[56px] sm:max-w-none truncate">{shortLabel}</span>
+                </button>
+              );
+            })()}
 
             <button
               type="button"
@@ -1075,7 +1096,10 @@ export const App: React.FC = () => {
           open={aiModalOpen}
           status={aiProvidersStatus}
           onClose={() => setAiModalOpen(false)}
-          onUpdated={(next) => setAiProvidersStatus(next)}
+          onUpdated={(next) => {
+            setAiProvidersStatus(next);
+            if (next.routing) setStoredAiRouting(next.routing);
+          }}
         />
 
         <NotificationCenter

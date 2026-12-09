@@ -255,4 +255,13 @@ export default defineSchema({
     lastScanAt: v.optional(v.string()),
     updatedAt: v.string(),
   }).index("by_user_id", ["userId"]),
+
+  aiRoutingConfigs: defineTable({
+    configKey: v.string(),
+    priorityOrder: v.array(v.string()),
+    enabledProvidersJson: v.string(),
+    modelOverridesJson: v.string(),
+    autoFailover: v.boolean(),
+    updatedAt: v.string(),
+  }).index("by_config_key", ["configKey"]),
 });

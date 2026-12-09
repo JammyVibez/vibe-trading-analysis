@@ -1,4 +1,5 @@
 const AUTH_TOKEN_KEY = "dpx_auth_token";
+const AI_ROUTING_KEY = "dpx_ai_routing";
 
 export function getAuthToken(): string {
   try {
@@ -19,6 +20,25 @@ export function setAuthToken(token: string): void {
 
 export function clearAuthToken(): void {
   setAuthToken("");
+}
+
+export function getStoredAiRoutingRaw(): string {
+  try {
+    return localStorage.getItem(AI_ROUTING_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredAiRouting(routing: unknown): void {
+  try {
+    if (!routing || typeof routing !== "object") return;
+    const obj = routing as { updatedAt?: string };
+    if (typeof obj.updatedAt !== "string" || !obj.updatedAt.trim()) return;
+    localStorage.setItem(AI_ROUTING_KEY, JSON.stringify(routing));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export interface FetchJsonOptions extends RequestInit {
@@ -77,6 +97,12 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
   const token = getAuthToken();
   if (token && !mergedHeaders.has("X-DPX-Session")) {
     mergedHeaders.set("X-DPX-Session", token);
+  }
+  if (url.startsWith("/api/") && !mergedHeaders.has("X-DPX-AI-Routing")) {
+    const storedRouting = getStoredAiRoutingRaw();
+    if (storedRouting) {
+      mergedHeaders.set("X-DPX-AI-Routing", storedRouting);
+    }
   }
 
   let waitedForHealth = false;
