@@ -106,6 +106,7 @@ interface CandidateSetup {
 }
 
 function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: number): CandidateSetup | null {
+  const effectiveMin = Math.max(80, minConfidence || 80);
   const s = report.setup;
   const q = report.quant;
   const direction =
@@ -119,24 +120,30 @@ function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: num
 
   if (!direction) return null;
 
-  // Case 1: Explicit actionable BUY or SELL setup meeting user's confidence threshold
-  if ((s.action === "BUY" || s.action === "SELL") && s.confidenceScore >= minConfidence) {
+  // Case 1: Explicit actionable BUY or SELL setup meeting strict 80%+ institutional threshold
+  if (
+    (s.action === "BUY" || s.action === "SELL") &&
+    s.confidenceScore >= effectiveMin &&
+    (s.riskRewardRatio ?? 0) >= 2.0 &&
+    !q.indicators.overextended
+  ) {
     return {
       report,
       direction,
       action: s.action,
       kind: "trade_signal",
-      score: s.confidenceScore + (s.riskRewardRatio && s.riskRewardRatio >= 2 ? 8 : 0),
+      score: s.confidenceScore + (s.riskRewardRatio && s.riskRewardRatio >= 2.5 ? 6 : 0),
       summaryLine: `${report.symbol} ${report.timeframe} ${s.action} (${s.confidenceScore}%): ${s.setupType} at ${formatPriceClean(report.lastPrice)}`,
     };
   }
 
-  // Case 2: Strong Bullish or Bearish live market opportunity (momentum + HTF + structure/sweep alignment)
+  // Case 2: High-conviction directional alignment watch (only when >= 80% and HTF + Quant + Structure agree)
   const directionalScore =
-    s.confidenceScore >= Math.max(58, minConfidence - 8) &&
+    s.confidenceScore >= effectiveMin &&
     report.htfBias === direction &&
     q.quantBias === direction &&
-    report.quant.indicators.adx14.adx >= 18;
+    !q.indicators.overextended &&
+    report.quant.indicators.adx14.adx >= 20;
 
   if (directionalScore) {
     return {
@@ -144,8 +151,8 @@ function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: num
       direction,
       action: s.action === "BUY" || s.action === "SELL" ? s.action : "WAIT",
       kind: "market_opportunity",
-      score: s.confidenceScore - 4,
-      summaryLine: `${report.symbol} ${report.timeframe} ${direction} momentum watch (${s.confidenceScore}%): ${report.marketStructure.latestEvent}`,
+      score: s.confidenceScore - 3,
+      summaryLine: `${report.symbol} ${report.timeframe} ${direction} high-conviction watch (${s.confidenceScore}%): ${report.marketStructure.latestEvent}`,
     };
   }
 
@@ -273,7 +280,7 @@ export async function runAutonomousAiMarketScanForUser(
     }
 
     const candidates = analyzedReports
-      .map((r) => evaluateReportAsCandidate(r, prefs.minConfidence))
+      .map((r) => evaluateReportAsCandidate(r, Math.max(80, prefs.minConfidence || 80)))
       .filter((c): c is CandidateSetup => c !== null)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
@@ -282,8 +289,8 @@ export async function runAutonomousAiMarketScanForUser(
     let aiProviderLabel: string | undefined;
     let marketOverview =
       candidates.length > 0
-        ? `Scanned ${analyzedReports.length} live charts; detected ${candidates.length} high-conviction setup(s).`
-        : `Scanned ${analyzedReports.length} live charts; markets are consolidating or below ${prefs.minConfidence}% confidence.`;
+        ? `Scanned ${analyzedReports.length} live charts; detected ${candidates.length} 80%+ institutional setup(s).`
+        : `Scanned ${analyzedReports.length} live charts; NO TRADE — no pairs met strict ${Math.max(80, prefs.minConfidence || 80)}%+ confluence.`;
 
     const aiDecisionsByKey = new Map<
       string,
@@ -326,8 +333,8 @@ export async function runAutonomousAiMarketScanForUser(
 
         const prompt = [
           `You are DPX Autonomous AI Market Radar inspecting LIVE market data for a trader with $${balance.toFixed(2)} ${currency} capital (${riskPct}% risk/trade).`,
-          `Review these ${candidates.length} real-time ICT+SMC+Quant candidates computed from live OHLCV bars and decide independently which ones truly deserve an alert notification right now.`,
-          `Avoid forcing weak or overextended setups. Keep headlines punchy (<80 chars) and reasoning crisp (1-2 sentences citing actual price levels).`,
+          `Strict 80–100% Quality Standard: Review these ${candidates.length} real-time ICT+SMC+Quant candidates computed from live OHLCV bars and set notify=true ONLY if the setup is truly institutional-grade (>=80% structural alignment, >=2.0:1 R:R, clean HTF support, and NOT chasing extended candles).`,
+          `If a candidate looks risky, conflicted, choppy, or unlikely to work out cleanly, firmly set notify=false so the trader stays in cash! Keep headlines punchy (<80 chars) and reasoning crisp (1-2 sentences citing actual price levels).`,
           `Trader AI Memories:\n${memoryNote}`,
           `Live Candidates JSON:\n${JSON.stringify(candidateBriefs)}`,
         ].join("\n\n");

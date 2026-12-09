@@ -44,6 +44,7 @@ export const listUsers = query({
       hasPassword: u.hasPassword ?? Boolean(u.passwordHash),
       googleSub: u.googleSub,
       avatarUrl: u.avatarUrl,
+      role: u.role === "admin" ? "admin" : "member",
       createdAt: u.createdAt,
       updatedAt: u.updatedAt,
     }));
@@ -72,6 +73,7 @@ export const upsertUser = mutation({
     hasPassword: v.optional(v.boolean()),
     googleSub: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
+    role: v.optional(v.union(v.literal("admin"), v.literal("member"))),
     createdAt: v.string(),
     updatedAt: v.string(),
   },
@@ -101,6 +103,7 @@ export const upsertUser = mutation({
         hasPassword: args.hasPassword,
         googleSub: args.googleSub,
         avatarUrl: args.avatarUrl,
+        role: args.role,
         updatedAt: args.updatedAt,
       });
     } else {

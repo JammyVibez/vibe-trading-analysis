@@ -178,6 +178,8 @@ export interface HistoricalAnalysisReport {
   imageDataUrl?: string;
 }
 
+export type UserRole = "admin" | "member";
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -185,6 +187,7 @@ export interface UserProfile {
   handle: string;
   bio: string;
   avatarColor: string;
+  role: UserRole;
   experienceLevel: "Beginner" | "Intermediate" | "Systematic";
   tradingStyle: "Scalp" | "Intraday" | "Swing" | "Position";
   preferredMarkets: string[];
@@ -335,7 +338,7 @@ function defaultAlertPreferences(userId: string, markets?: string[]): AutoAlertP
     userId,
     enabled: true,
     intervalMinutes: 12,
-    minConfidence: 65,
+    minConfidence: 80,
     markets: markets && markets.length > 0 ? markets : ["Crypto", "Forex", "Stocks"],
     timeframes: ["15m", "1h", "4h"],
     browserPushEnabled: true,
@@ -425,6 +428,7 @@ function sanitizeUser(rec: StoredUserRecord): UserProfile {
     handle: rec.handle,
     bio: rec.bio,
     avatarColor: rec.avatarColor,
+    role: rec.role === "admin" ? "admin" : "member",
     experienceLevel: rec.experienceLevel,
     tradingStyle: rec.tradingStyle,
     preferredMarkets: [...rec.preferredMarkets],
@@ -572,6 +576,7 @@ function loadLocalState(): void {
         if (u?.id && u?.email) {
           usersById.set(u.id, {
             ...u,
+            role: u.role === "admin" ? "admin" : "member",
             passwordHash: typeof u.passwordHash === "string" ? u.passwordHash : "",
             authProvider: u.authProvider ?? (u.passwordHash ? "password" : "google"),
             hasPassword: u.hasPassword ?? Boolean(u.passwordHash),
@@ -619,9 +624,13 @@ function loadLocalState(): void {
           ws.notifications.push(...rawWs.notifications.slice(0, 120));
         }
         if (rawWs.alertPreferences && typeof rawWs.alertPreferences === "object") {
+          const loadedMinConf = Number(rawWs.alertPreferences.minConfidence);
           ws.alertPreferences = {
             ...ws.alertPreferences,
             ...rawWs.alertPreferences,
+            minConfidence: Number.isFinite(loadedMinConf)
+              ? Math.max(80, Math.min(95, Math.round(loadedMinConf)))
+              : 80,
             userId: uid,
           };
         }
@@ -651,6 +660,7 @@ function loadLocalState(): void {
     }
 
     applyLoadedProviderRouting(raw.aiProviderRouting);
+    ensureInitialAdminAssigned(false);
     if (fileToLoad === LEGACY_TMP_STATE_FILE) {
       saveLocalState();
     }
@@ -725,6 +735,7 @@ function syncUserToConvex(user: StoredUserRecord): void {
       handle: user.handle,
       bio: user.bio,
       avatarColor: user.avatarColor,
+      role: user.role === "admin" ? "admin" : "member",
       experienceLevel: user.experienceLevel,
       tradingStyle: user.tradingStyle,
       preferredMarkets: user.preferredMarkets,
@@ -770,10 +781,14 @@ export async function initMemoryStore(): Promise<void> {
     if (Array.isArray(remoteUsers)) {
       for (const u of remoteUsers) {
         if (u?.id && u?.email) {
-          usersById.set(u.id, u);
+          usersById.set(u.id, {
+            ...u,
+            role: u.role === "admin" ? "admin" : "member",
+          });
           userIdByEmail.set(u.email.toLowerCase(), u.id);
         }
       }
+      ensureInitialAdminAssigned(true);
     }
     if (Array.isArray(remoteAuthSessions)) {
       for (const s of remoteAuthSessions) {
@@ -927,9 +942,13 @@ export async function initMemoryStore(): Promise<void> {
         for (const p of remoteAlertPrefs) {
           if (p?.userId) {
             const ws = getWorkspace(p.userId);
+            const remoteMin = Number(p.minConfidence);
             ws.alertPreferences = {
               ...ws.alertPreferences,
               ...p,
+              minConfidence: Number.isFinite(remoteMin)
+                ? Math.max(80, Math.min(95, Math.round(remoteMin)))
+                : 80,
             };
           }
         }
@@ -986,6 +1005,7 @@ export function registerUser(params: {
     .slice(0, 16);
   const handle = `${rawHandle || "trader"}${Math.floor(100 + Math.random() * 899)}`;
   const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
+  const isFirstUser = getRealUsers().length === 0;
 
   const userRec: StoredUserRecord = {
     id: userId,
@@ -995,6 +1015,7 @@ export function registerUser(params: {
     handle,
     bio: "Precision market analyst on DPX Trading Signals.",
     avatarColor,
+    role: isFirstUser ? "admin" : "member",
     experienceLevel: "Intermediate",
     tradingStyle: "Intraday",
     preferredMarkets: ["Crypto", "Forex"],
@@ -1156,6 +1177,7 @@ export function loginOrRegisterGoogleUser(params: {
       .slice(0, 16);
     const handle = `${rawHandle || "trader"}${Math.floor(100 + Math.random() * 899)}`;
     const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
+    const isFirstUser = getRealUsers().length === 0;
 
     rec = {
       id: userId,
@@ -1169,6 +1191,7 @@ export function loginOrRegisterGoogleUser(params: {
       handle,
       bio: "Precision market analyst on DPX Trading Signals.",
       avatarColor,
+      role: isFirstUser ? "admin" : "member",
       experienceLevel: "Intermediate",
       tradingStyle: "Intraday",
       preferredMarkets: ["Crypto", "Forex"],
@@ -2894,7 +2917,7 @@ export function updateAlertPreferences(
     prefs.intervalMinutes = Math.max(5, Math.min(60, Math.round(patch.intervalMinutes)));
   }
   if (typeof patch.minConfidence === "number" && Number.isFinite(patch.minConfidence)) {
-    prefs.minConfidence = Math.max(45, Math.min(95, Math.round(patch.minConfidence)));
+    prefs.minConfidence = Math.max(80, Math.min(95, Math.round(patch.minConfidence)));
   }
   if (Array.isArray(patch.markets) && patch.markets.length > 0) {
     prefs.markets = patch.markets.map((m) => String(m).trim()).filter(Boolean).slice(0, 6);
@@ -2932,4 +2955,189 @@ export function updateAlertPreferences(
 
   return { ...prefs };
 }
+
+// --- Admin Role Governance & Directory Overview ---
+
+function getRealUsers(): StoredUserRecord[] {
+  return Array.from(usersById.values()).filter((u) => u.id !== DEFAULT_USER_ID);
+}
+
+export function ensureInitialAdminAssigned(syncChanged = true): StoredUserRecord | null {
+  const realUsers = getRealUsers();
+  if (realUsers.length === 0) return null;
+  for (const u of realUsers) {
+    if (u.role !== "admin" && u.role !== "member") {
+      u.role = "member";
+    }
+  }
+  const existingAdmin = realUsers.find((u) => u.role === "admin");
+  if (existingAdmin) return existingAdmin;
+
+  const sorted = [...realUsers].sort(
+    (a, b) => Date.parse(a.createdAt || "9999") - Date.parse(b.createdAt || "9999")
+  );
+  const firstUser = sorted[0];
+  if (firstUser) {
+    firstUser.role = "admin";
+    firstUser.updatedAt = new Date().toISOString();
+    if (syncChanged) {
+      saveLocalState();
+      syncUserToConvex(firstUser);
+    }
+  }
+  return firstUser ?? null;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  authProvider: "password" | "google" | "both";
+  avatarColor: string;
+  avatarUrl?: string;
+  onboardingCompleted: boolean;
+  experienceLevel: UserProfile["experienceLevel"];
+  tradingStyle: UserProfile["tradingStyle"];
+  preferredPlatform: UserProfile["preferredPlatform"];
+  walletBalanceUsd: number;
+  startingCapitalUsd: number;
+  netPnlUsd: number;
+  journalCount: number;
+  sessionCount: number;
+  notificationCount: number;
+  radarEnabled: boolean;
+  lastScanAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminOverviewData {
+  stats: {
+    totalUsers: number;
+    adminCount: number;
+    memberCount: number;
+    onboardedCount: number;
+    totalCapitalManagedUsd: number;
+    totalJournalTrades: number;
+    totalChatSessions: number;
+    activeRadars: number;
+  };
+  users: AdminUserSummary[];
+}
+
+export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewData {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || actor.role !== "admin") {
+    throw new Error("Admin privileges required.");
+  }
+  ensureInitialAdminAssigned(false);
+  const realUsers = getRealUsers().sort(
+    (a, b) => Date.parse(a.createdAt || "0") - Date.parse(b.createdAt || "0")
+  );
+
+  let totalCapitalManagedUsd = 0;
+  let totalJournalTrades = 0;
+  let totalChatSessions = 0;
+  let activeRadars = 0;
+
+  const users: AdminUserSummary[] = realUsers.map((u) => {
+    const ws = getWorkspace(u.id);
+    const walletBalanceUsd = Number((ws.walletState.balance || 0).toFixed(2));
+    const startingCapitalUsd = Number(
+      (ws.walletState.startingBalance || u.startingCapitalUsd || 0).toFixed(2)
+    );
+    const netPnlUsd = Number(
+      (ws.walletState.totalRealizedProfitUsd - ws.walletState.totalRealizedLossUsd).toFixed(2)
+    );
+    const journalCount = ws.journalEntries.length;
+    const sessionCount = ws.sessions.size;
+    const notificationCount = ws.notifications.length;
+    const radarEnabled = Boolean(ws.alertPreferences?.enabled);
+
+    totalCapitalManagedUsd += walletBalanceUsd;
+    totalJournalTrades += journalCount;
+    totalChatSessions += sessionCount;
+    if (radarEnabled) activeRadars++;
+
+    return {
+      id: u.id,
+      email: u.email,
+      displayName: u.displayName,
+      handle: u.handle,
+      role: u.role === "admin" ? "admin" : "member",
+      authProvider: u.authProvider ?? (u.passwordHash ? "password" : "google"),
+      avatarColor: u.avatarColor,
+      avatarUrl: u.avatarUrl,
+      onboardingCompleted: u.onboardingCompleted,
+      experienceLevel: u.experienceLevel,
+      tradingStyle: u.tradingStyle,
+      preferredPlatform: u.preferredPlatform,
+      walletBalanceUsd,
+      startingCapitalUsd,
+      netPnlUsd,
+      journalCount,
+      sessionCount,
+      notificationCount,
+      radarEnabled,
+      lastScanAt: ws.alertPreferences?.lastScanAt,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+    };
+  });
+
+  const adminCount = users.filter((u) => u.role === "admin").length;
+  return {
+    stats: {
+      totalUsers: users.length,
+      adminCount,
+      memberCount: users.length - adminCount,
+      onboardedCount: users.filter((u) => u.onboardingCompleted).length,
+      totalCapitalManagedUsd: Number(totalCapitalManagedUsd.toFixed(2)),
+      totalJournalTrades,
+      totalChatSessions,
+      activeRadars,
+    },
+    users,
+  };
+}
+
+export function setUserRoleByAdmin(
+  actingAdminId: string,
+  targetUserId: string,
+  nextRole: UserRole
+): { user: UserProfile; overview: AdminOverviewData } {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || actor.role !== "admin") {
+    throw new Error("Admin privileges required.");
+  }
+  if (nextRole !== "admin" && nextRole !== "member") {
+    throw new Error("Role must be 'admin' or 'member'.");
+  }
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) {
+    throw new Error("Target user account was not found.");
+  }
+  if (target.id === actor.id && nextRole !== "admin") {
+    throw new Error("You cannot revoke your own admin privileges while signed in.");
+  }
+  if (target.role === "admin" && nextRole === "member") {
+    const adminCount = getRealUsers().filter((u) => u.role === "admin").length;
+    if (adminCount <= 1) {
+      throw new Error("At least one admin must remain on DPX Trading Signals.");
+    }
+  }
+
+  target.role = nextRole;
+  target.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(target);
+
+  return {
+    user: sanitizeUser(target),
+    overview: getAdminOverviewForAdmin(actingAdminId),
+  };
+}
+
 

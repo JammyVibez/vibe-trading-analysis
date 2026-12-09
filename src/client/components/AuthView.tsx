@@ -37,6 +37,7 @@ interface AuthViewProps {
 }
 
 const DEFAULT_REDIRECT_URIS = [
+  "https://dpx-trading-signals.vercel.app/auth/google/callback",
   "https://ais-dev-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback",
   "https://ais-pre-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback",
 ];
@@ -483,11 +484,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       {oauthHelpOpen && (
                         <div className="mt-2.5 pt-2.5 border-t border-neutral-200 dark:border-neutral-800 space-y-2 leading-relaxed">
                           <div>
-                            1. In Google Cloud Console &rarr; APIs &amp; Services &rarr; Credentials, create a{" "}
+                            1. In Google Cloud Console &rarr; APIs &amp; Services &rarr; Credentials, open your{" "}
                             <span className="font-semibold text-neutral-900 dark:text-neutral-200">
                               Web application
                             </span>{" "}
-                            OAuth Client and add these Authorized redirect URIs:
+                            OAuth Client and add Authorized JavaScript origins (<span className="font-mono">https://dpx-trading-signals.vercel.app</span>) plus these Authorized redirect URIs:
                           </div>
                           <div className="space-y-1.5">
                             {redirectUris.map((uri) => (

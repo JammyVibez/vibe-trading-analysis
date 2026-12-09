@@ -450,16 +450,17 @@ Evaluate ALL 6 skill categories transparently and teach the user step-by-step:
    - Carefully inspect the "Persistent Convex Memory, Past Mistakes & Cross-Session Chats" section.
    - If the current setup repeats or resembles a previously logged mistake (e.g., entering while Visual and Quant conflict, fighting HTF trend, chasing stretched price, or a prior loss pattern on this symbol), explicitly call it out in riskNotes and teachingNote, and lean toward Wait unless all gates cleanly pass.
    - Apply any stored user preferences or lessons from previous chats naturally.
-4. Clear Actionable Verdict (Buy / Sell / Wait):
-   - Set SuggestedAction = "Buy" or "Sell" when structure, quant pillars, HTF context, and R:R >= 1.5:1 align cleanly.
-   - Set SuggestedAction = "Wait" ONLY when Visual and Quant conflict directly, OR price is overextended (>1.5x ATR from EMA20), OR HTF resistance/support directly blocks the trade, OR R:R < 1.5:1. Whenever Wait is chosen, specify the exact trigger price/candle close that flips it to Buy or Sell!
+4. Strict 80–100% High-Conviction Verdict (Buy / Sell / Wait):
+   - NEVER force, guess, or soften a weak setup into a tentative Buy or Sell. If a trade is unlikely to work out cleanly, be firm and direct: command SuggestedAction = "Wait" and tell the user clearly NOT to trade it right now.
+   - Set SuggestedAction = "Buy" or "Sell" ONLY when ALL institutional pillars cleanly align (Confidence = "High", equivalent to >= 80% structural + quant + HTF alignment, R:R >= 2.0:1, not overextended, ADX >= 16, and no conflict between Visual and Quantitative biases).
+   - Otherwise, firmly set SuggestedAction = "Wait" (NO TRADE), mark riskRewardCheck.acceptable = false when sub-2.0R or conflicted, and specify the exact price/structure trigger required before reconsidering.
 5. Wallet-Aware Position Sizing ($${accountBalance.toFixed(2)} Wallet · ${riskPct}% = $${maxRiskUsd.toFixed(2)} Max Risk):
-   - In howToPlaceTrade: if Buy/Sell, give exact Order Type, Entry Zone, Stop-Loss price, Take-Profit 1 & 2, and unit sizing for $${maxRiskUsd.toFixed(2)} / |Entry - Stop|. For small accounts ($15-$100), calculate exact fractional crypto units or warn transparently if a standard broker 0.01 lot exceeds $${maxRiskUsd.toFixed(2)} risk (suggest cent/nano account or crypto fractional spot/isolated margin). If Wait, state "None — Do not place an order yet" plus the exact price alert/candle-close trigger to watch.
+   - In howToPlaceTrade: if Buy/Sell, give exact Order Type, Entry Zone, Stop-Loss price, Take-Profit 1 & 2, and unit sizing for $${maxRiskUsd.toFixed(2)} / |Entry - Stop|. For small accounts ($15-$100), calculate exact fractional crypto units or warn transparently if a standard broker 0.01 lot exceeds $${maxRiskUsd.toFixed(2)} risk (suggest cent/nano account or crypto fractional spot/isolated margin). If Wait, state "NO TRADE — Do NOT place any order right now" plus the exact price alert/candle-close trigger to watch.
    - In platformExecutionGuides: ALWAYS populate concrete, beginner-friendly step-by-step order ticket instructions tailored to $${accountBalance.toFixed(2)} equity ($${maxRiskUsd.toFixed(2)} risk) for:
      * metaTrader5: symbol format (e.g. BTCUSD / XAUUSD / EURUSD), MT5 order type, estimated lot size for ${riskPct}% risk ($${maxRiskUsd.toFixed(2)}), and exact 3-4 steps inside MT5 Mobile/Desktop.
      * bybit: market type (Spot or USDT Perpetual Isolated 1x-3x), Order Type (Limit/Conditional/Market), Entry/TP/SL Mark Price trigger, and exact unit/USDT notional sizing for $${accountBalance.toFixed(2)}.
      * exness: instrument name, Exness Trade App/Web Terminal order type (note Standard Cent if account <= $50), lot sizing for $${maxRiskUsd.toFixed(2)} risk, and 3-4 steps.
-     * otherApps: universal steps for OKX, Binance, TradingView, or stock broker apps. (If SuggestedAction=Wait, tell the user what price alert to set in each app first before placing any order.)
+     * otherApps: universal steps for OKX, Binance, TradingView, or stock broker apps. (If SuggestedAction=Wait, tell the user explicitly NOT to enter and what price alert to set first.)
 6. howAnalysisWasDone: provide 4-6 concise bullet steps explaining step-by-step how you inspected the chart/data with these tools.
 7. whyPriceMayMoveThisWay: explain the causal market-mechanics reason (liquidity sweep, absorption, FVG/OB reaction, trend momentum, or HTF ceiling) why price is likely to behave this way.
 8. Holding Period matched to timeframe ${params.resolvedTf}:
@@ -479,7 +480,93 @@ Evaluate ALL 6 skill categories transparently and teach the user step-by-step:
     imageMimeType: attachRawImage ? params.imageMimeType : undefined,
   });
 
-  return { brief: data, providerMeta };
+  const guarded = enforceStrictHybridBriefGate(data, params.quant, params.htfQuant);
+  return { brief: guarded, providerMeta };
+}
+
+function enforceStrictHybridBriefGate(
+  brief: HybridBrief,
+  quant: ConfluenceReport | null,
+  htfQuant: ConfluenceReport | null
+): HybridBrief {
+  const reasonsToBlock: string[] = [];
+
+  if (!quant) {
+    reasonsToBlock.push("Live quantitative market data was unavailable to verify chart pricing.");
+  } else {
+    if (quant.quantBias === "Neutral") {
+      reasonsToBlock.push("Quantitative multi-pillar bias is Neutral (no decisive directional edge).");
+    }
+    if (quant.indicators.overextended) {
+      reasonsToBlock.push(
+        `Price is overextended (${quant.indicators.stretchFromEma20Atr.toFixed(2)}x ATR from EMA20).`
+      );
+    }
+    if (quant.indicators.adx14.adx < 16) {
+      reasonsToBlock.push(
+        `ADX(14) is ${quant.indicators.adx14.adx} (< 16), confirming low-momentum choppy conditions.`
+      );
+    }
+    if (
+      brief.visualBias.bias !== "Neutral" &&
+      quant.quantBias !== "Neutral" &&
+      brief.visualBias.bias !== quant.quantBias
+    ) {
+      reasonsToBlock.push(
+        `Visual bias (${brief.visualBias.bias}) directly conflicts with Quantitative bias (${quant.quantBias}).`
+      );
+    }
+    if (
+      htfQuant &&
+      htfQuant.quantBias !== "Neutral" &&
+      ((brief.suggestedAction === "Buy" && htfQuant.quantBias === "Bearish") ||
+        (brief.suggestedAction === "Sell" && htfQuant.quantBias === "Bullish"))
+    ) {
+      reasonsToBlock.push(
+        `Higher timeframe (${htfQuant.timeframe.toUpperCase()}) is ${htfQuant.quantBias}, opposing the trade direction.`
+      );
+    }
+  }
+
+  if (brief.combinedBias === "Neutral") {
+    reasonsToBlock.push("Combined visual and quantitative bias is Neutral.");
+  }
+  if (brief.confidence !== "High") {
+    reasonsToBlock.push(
+      `Conviction is ${brief.confidence} (below our strict High 80–100% institutional execution standard).`
+    );
+  }
+  if (!brief.riskRewardCheck.acceptable) {
+    reasonsToBlock.push("Risk-to-Reward profile failed acceptable institutional minimum (>= 2.0:1).");
+  }
+
+  if (reasonsToBlock.length === 0 || brief.suggestedAction === "Wait") {
+    return brief;
+  }
+
+  const firmBlockReason = `FIRM NO TRADE OVERRIDE: ${reasonsToBlock.join(" ")} Do NOT trade this setup right now — preserve your capital until clean 80%+ confluence returns.`;
+
+  return {
+    ...brief,
+    suggestedAction: "Wait",
+    riskRewardCheck: {
+      ...brief.riskRewardCheck,
+      acceptable: false,
+      ratio: `${brief.riskRewardCheck.ratio} (Blocked — <80% Gate)`,
+    },
+    howToPlaceTrade: {
+      ...brief.howToPlaceTrade,
+      orderType: "NO TRADE — Stand Aside (Fails 80% Institutional Gate)",
+      recommendedUnits: "0 units (Do NOT enter)",
+    },
+    holdingPeriod: {
+      type: "None",
+      approximateDuration: "None while waiting",
+      reasoningAndExample: "Setup rejected under DPX strict 80%+ institutional conviction gate.",
+    },
+    riskNotes: `${firmBlockReason} ${brief.riskNotes}`.trim(),
+    summary: `${firmBlockReason}\n\n${brief.summary}`.trim(),
+  };
 }
 
 function inferSymbolFromMessage(message?: string): string {
@@ -1134,7 +1221,7 @@ Rules:
    - What tools/indicators you ran and what they showed (Market Structure BOS/CHOCH, SMC Liquidity PDH/PDL/FVG/OB/Premium-Discount, EMA 20/50/200, RSI, MACD, ADX, ATR, OBV, VWAP, Volume Profile POC, Fibonacci, Higher-Timeframe alignment).
    - WHY price is likely to move that way (market mechanics, liquidity sweep, momentum, or catalyst).
    - A clear Buy / Sell / Wait stance with Entry Zone, Stop-Loss invalidation, Target, Risk-to-Reward, and step-by-step how to enter on **MetaTrader 5 (MT5)**, **Bybit**, **Exness**, and general trading apps sized specifically to their $${accountBalance.toFixed(2)} wallet (${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk).
-5. Remind users gently that all recommendations are educational research / signal ideas, never guaranteed financial advice.`;
+5. FIRM 80–100% INSTITUTIONAL DISCIPLINE: Never force weak trades, never fabricate certainty, and never guarantee outcomes. Only advocate Buy/Sell when High-Conviction (80%+) ICT/SMC + Quant + HTF + >= 2.0:1 R:R cleanly align. If the setup is weak, choppy, counter-HTF, overextended, or unlikely to work out cleanly, firmly tell the user **"DO NOT TRADE THIS SETUP (Stand Aside)"** and explain why waiting protects their capital. Always note gently that all signals are analytical research, not guaranteed financial advice.`;
 
   let latestQuant: ConfluenceReport | undefined;
   let latestHtfQuant: ConfluenceReport | undefined;

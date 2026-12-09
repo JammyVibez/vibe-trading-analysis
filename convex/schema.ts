@@ -23,6 +23,7 @@ export default defineSchema({
     hasPassword: v.optional(v.boolean()),
     googleSub: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
+    role: v.optional(v.union(v.literal("admin"), v.literal("member"))),
     createdAt: v.string(),
     updatedAt: v.string(),
   })

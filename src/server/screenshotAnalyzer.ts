@@ -418,7 +418,8 @@ Rules:
    - "traditional": Emphasize candlesticks, S/R, breakouts/breakdowns, patterns, MAs/oscillators.
    - "combined" / "ict_smc" / "all_combined": Unify ICT + SMC (+ traditional indicators in all_combined). Note disagreements openly rather than forcing trades.
 5. For visualAnnotations, provide up to 10 normalized coordinates (x1Pct, y1Pct, x2Pct, y2Pct in 0..100) aligned directly over structures visible in the image.
-6. Respect the trader's $${accountBalance.toFixed(2)} wallet balance (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss per trade). Mention small-account micro/cent/fractional considerations in reasonsAgainst or beginnerSummary.whatToDo if relevant.`;
+6. Respect the trader's $${accountBalance.toFixed(2)} wallet balance (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss per trade). Mention small-account micro/cent/fractional considerations in reasonsAgainst or beginnerSummary.whatToDo if relevant.
+7. STRICT 80-100% CONVICTION DISCIPLINE: NEVER force, guess, or fabricate a BUY/SELL trade. Only output setupExists=true and BUY/SELL if confluence confidence >= 80, R:R >= 2.0:1, and price is clearly at an unmitigated institutional level. Otherwise firmly output action="NO TRADE" (setupExists=false) and tell the user clearly DO NOT TRADE and why.`;
 
   const userPrompt = `Platform hint: ${platform}
 User-specified Instrument: ${cleanSymbolInput || "Not specified — detect from chart"}
@@ -525,6 +526,14 @@ Examine the attached chart screenshot carefully and produce the complete structu
           ? "SELL"
           : "NO TRADE";
 
+  const direction: IctBias =
+    vision.overallDirection === "Bullish" || vision.overallDirection === "Bearish"
+      ? vision.overallDirection
+      : "Neutral";
+
+  let rawConfidence = Math.max(15, Math.min(96, Number(vision.confidenceScore) || (isClear ? 65 : 30)));
+  const extraRejectReasons: string[] = [];
+
   // Build position sizing if clear Entry & SL numbers exist (preferring verifiedLiveIct setup if aligned, or vision estimates)
   const estEntryLow = Number(vision.estimatedEntryLow);
   const estEntryHigh = Number(vision.estimatedEntryHigh);
@@ -550,8 +559,48 @@ Examine the attached chart screenshot carefully and produce the complete structu
     if (riskDist > 0) riskRewardRatio = Number((rewDist / riskDist).toFixed(2));
   }
 
-  if (action !== "NO TRADE" && riskRewardRatio !== null && riskRewardRatio < 1.5) {
-    action = "NO TRADE";
+  const feedDiscrepancies = evaluateScreenshotLiveDiscrepancy({
+    screenshotLastPrice: Number.isFinite(estLast) ? estLast : null,
+    liveReport: verifiedLiveIct,
+    visibleScaleDetected: String(vision.visibleScaleDetected || ""),
+  });
+
+  if (verifiedLiveIct && direction !== "Neutral") {
+    const liveDir = verifiedLiveIct.setup.marketDirection;
+    if (liveDir !== "Neutral" && liveDir !== direction) {
+      rawConfidence = Math.min(rawConfidence, 48);
+      extraRejectReasons.push(
+        `FIRM NO TRADE: Live OHLCV market direction (${liveDir}) contradicts screenshot bias (${direction}).`
+      );
+    } else if (verifiedLiveIct.htfBias !== "Neutral" && verifiedLiveIct.htfBias !== direction) {
+      rawConfidence = Math.min(rawConfidence, 58);
+      extraRejectReasons.push(
+        `FIRM NO TRADE: Higher timeframe (${verifiedLiveIct.htfTimeframe.toUpperCase()}) is ${verifiedLiveIct.htfBias}, opposing screenshot ${direction}.`
+      );
+    }
+  }
+
+  if (feedDiscrepancies.hasDiscrepancy) {
+    rawConfidence = Math.min(rawConfidence, 55);
+    extraRejectReasons.push(
+      `FIRM NO TRADE: Screenshot price differs from live market quote by ${Math.abs(feedDiscrepancies.priceDriftPct ?? 0).toFixed(2)}% — chart is stale.`
+    );
+  }
+
+  if (action !== "NO TRADE") {
+    if (rawConfidence < 80) {
+      extraRejectReasons.push(
+        `FIRM NO TRADE: Setup scored ${rawConfidence}/100 (below strict 80% institutional threshold). Stand aside.`
+      );
+      action = "NO TRADE";
+    } else if (riskRewardRatio === null || riskRewardRatio < 2.0) {
+      extraRejectReasons.push(
+        `FIRM NO TRADE: Risk-to-Reward (${riskRewardRatio ?? "unconfirmed"}:1) is below strict 2.0:1 minimum.`
+      );
+      action = "NO TRADE";
+    } else if (extraRejectReasons.length > 0) {
+      action = "NO TRADE";
+    }
   }
 
   const instrumentSpec = normalizeSymbol(verifiedLiveIct?.symbol || resolvedSymbol);
@@ -567,17 +616,15 @@ Examine the attached chart screenshot carefully and produce the complete structu
         })
       : null;
 
-  const direction: IctBias =
-    vision.overallDirection === "Bullish" || vision.overallDirection === "Bearish"
-      ? vision.overallDirection
-      : "Neutral";
-
   const setup: IctTradeSetup = {
     instrument: verifiedLiveIct?.symbol || resolvedSymbol,
     action,
     marketDirection: direction,
     higherTimeframeBias: verifiedLiveIct?.htfBias ?? direction,
-    setupType: String(vision.setupType || (action === "NO TRADE" ? "No Valid Setup (Wait)" : "Screenshot Technical + ICT Setup")),
+    setupType:
+      action === "NO TRADE"
+        ? "NO TRADE — Stand Aside (Fails 80% Institutional Gate)"
+        : String(vision.setupType || "Screenshot Technical + ICT Setup (80%+ Verified)"),
     entryZone: {
       low: Number.isFinite(estEntryLow) && estEntryLow > 0 ? roundPrice(estEntryLow) : entryTrigger ?? 0,
       high: Number.isFinite(estEntryHigh) && estEntryHigh > 0 ? roundPrice(estEntryHigh) : entryTrigger ?? 0,
@@ -585,7 +632,7 @@ Examine the attached chart screenshot carefully and produce the complete structu
     },
     entryConfirmationConditions:
       action === "NO TRADE"
-        ? ["Do not enter yet — wait for price to tap a clear POI with displacement + structural confirmation."]
+        ? ["DO NOT ENTER — setup rejected under DPX strict 80%+ confluence & live verification gate."]
         : [
             `Confirm reaction inside entry zone (${priceOriginDefault === "verified_ohlc" ? "cross-check live quote" : "visually estimated"})`,
             "Wait for lower-timeframe MSS/engulfing confirmation before execution",
@@ -599,21 +646,16 @@ Examine the attached chart screenshot carefully and produce the complete structu
     supportingConcepts: Array.isArray(vision.identifiedIctConcepts) ? vision.identifiedIctConcepts : [],
     reasonsFor: Array.isArray(vision.reasonsFor) ? vision.reasonsFor : [],
     reasonsAgainst: [
+      ...extraRejectReasons,
       ...(Array.isArray(vision.reasonsAgainst) ? vision.reasonsAgainst : []),
       ...(priceVerificationMode !== "verified_ohlcv_fused"
         ? ["Screenshot-only prices are visually estimated — verify live bid/ask & spread on broker."]
         : []),
     ],
-    confidenceScore: Math.max(15, Math.min(95, Number(vision.confidenceScore) || (isClear ? 65 : 30))),
+    confidenceScore: rawConfidence,
     timeframe: resolvedTf,
     timestamp: new Date().toISOString(),
   };
-
-  const feedDiscrepancies = evaluateScreenshotLiveDiscrepancy({
-    screenshotLastPrice: Number.isFinite(estLast) ? estLast : null,
-    liveReport: verifiedLiveIct,
-    visibleScaleDetected: String(vision.visibleScaleDetected || ""),
-  });
 
   const screenshotObservations: string[] =
     Array.isArray(vision.screenshotObservations) && vision.screenshotObservations.length > 0

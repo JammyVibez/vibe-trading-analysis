@@ -372,7 +372,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                   Min Conviction ({preferences.minConfidence}%)
                 </label>
                 <div className="grid grid-cols-3 gap-1">
-                  {[60, 65, 75].map((conf) => (
+                  {[80, 85, 90].map((conf) => (
                     <button
                       key={conf}
                       type="button"
