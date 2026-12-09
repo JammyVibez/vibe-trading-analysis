@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { ConvexHttpClient } from "convex/browser";
@@ -14,6 +16,7 @@ export type MemorySourceType = "journal_review" | "chat_memory" | "manual";
 
 export interface JournalEntry {
   id: string;
+  userId?: string;
   createdAt: string;
   symbol: string;
   timeframe: string;
@@ -45,6 +48,8 @@ export interface ChatTurn {
   backtest?: any;
   sources?: Array<{ title: string; uri: string }>;
   walletUpdate?: any;
+  screenshotReport?: any;
+  imageDataUrl?: string;
   toolsUsed?: string[];
   providerMeta?: {
     providerId: string;
@@ -66,6 +71,7 @@ export interface AiProviderRoutingConfig {
 
 export interface AgentSession {
   id: string;
+  userId?: string;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -74,6 +80,7 @@ export interface AgentSession {
 
 export interface TradingMemory {
   id: string;
+  userId?: string;
   createdAt: string;
   category: MemoryCategory;
   symbol: string;
@@ -148,6 +155,7 @@ export interface LiveReadinessReport {
 
 export interface HistoricalAnalysisReport {
   id: string;
+  userId?: string;
   createdAt: string;
   kind: "ict_market" | "screenshot";
   symbol: string;
@@ -170,15 +178,52 @@ export interface HistoricalAnalysisReport {
   imageDataUrl?: string;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), ".vibe-data");
-const STATE_FILE = path.join(DATA_DIR, "state.json");
-const LEGACY_TMP_STATE_FILE = "/tmp/vibe_trading_hybrid_state.json";
+export interface UserProfile {
+  id: string;
+  email: string;
+  displayName: string;
+  handle: string;
+  bio: string;
+  avatarColor: string;
+  experienceLevel: "Beginner" | "Intermediate" | "Systematic";
+  tradingStyle: "Scalp" | "Intraday" | "Swing" | "Position";
+  preferredMarkets: string[];
+  preferredPlatform: "TradingView" | "MetaTrader" | "Exness" | "Bybit" | "Binance";
+  preferredAnalysisMode: "ict_smc" | "ict_only" | "smc_only" | "traditional" | "all_combined";
+  defaultRiskPct: number;
+  startingCapitalUsd: number;
+  accountCurrency: string;
+  onboardingCompleted: boolean;
+  authProvider?: "password" | "google" | "both";
+  hasPassword?: boolean;
+  avatarUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
-const journalEntries: JournalEntry[] = [];
-const sessions = new Map<string, AgentSession>();
-const memories: TradingMemory[] = [];
-const analysisReports: HistoricalAnalysisReport[] = [];
-const walletState: {
+interface StoredUserRecord extends UserProfile {
+  passwordHash: string;
+  googleSub?: string;
+}
+
+interface AuthSessionRecord {
+  tokenId: string;
+  userId: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+interface PasswordResetRecord {
+  resetId: string;
+  userId: string;
+  email: string;
+  tokenHash: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt?: string;
+}
+
+interface InternalWalletState {
   walletId: string;
   startingBalance: number;
   balance: number;
@@ -190,19 +235,70 @@ const walletState: {
   updatedAt: string;
   transactions: PaperWalletTransaction[];
   importedFillRefs: string[];
-} = {
-  walletId: "default_paper_wallet",
-  startingBalance: 10000,
-  balance: 10000,
-  peakBalance: 10000,
-  totalRealizedProfitUsd: 0,
-  totalRealizedLossUsd: 0,
-  maxDrawdownPct: 0,
-  consecutiveLosses: 0,
-  updatedAt: new Date().toISOString(),
-  transactions: [],
-  importedFillRefs: [],
-};
+}
+
+export type NotificationKind = "trade_signal" | "market_opportunity" | "outcome_update" | "system";
+
+export interface TradeNotification {
+  id: string;
+  userId?: string;
+  createdAt: string;
+  kind: NotificationKind;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  action: "BUY" | "SELL" | "WAIT";
+  symbol: string;
+  timeframe: string;
+  title: string;
+  message: string;
+  confidenceScore: number;
+  entryZone?: string;
+  stopLoss?: string;
+  takeProfit?: string;
+  riskRewardRatio?: number;
+  source?: string;
+  aiReasoning?: string;
+  isRead: boolean;
+}
+
+export interface AutoAlertPreferences {
+  userId: string;
+  enabled: boolean;
+  intervalMinutes: number;
+  minConfidence: number;
+  markets: string[];
+  timeframes: string[];
+  browserPushEnabled: boolean;
+  emailAlertsEnabled: boolean;
+  lastScanAt?: string;
+  updatedAt: string;
+}
+
+interface UserWorkspaceData {
+  journalEntries: JournalEntry[];
+  sessions: Map<string, AgentSession>;
+  memories: TradingMemory[];
+  analysisReports: HistoricalAnalysisReport[];
+  walletState: InternalWalletState;
+  notifications: TradeNotification[];
+  alertPreferences: AutoAlertPreferences;
+}
+
+const notificationBus = new EventEmitter();
+notificationBus.setMaxListeners(200);
+
+const DEFAULT_USER_ID = "default_trader";
+const DATA_DIR = path.resolve(process.cwd(), ".vibe-data");
+const STATE_FILE = path.join(DATA_DIR, "state.json");
+const LEGACY_TMP_STATE_FILE = "/tmp/vibe_trading_hybrid_state.json";
+
+const userContextStorage = new AsyncLocalStorage<string>();
+
+const usersById = new Map<string, StoredUserRecord>();
+const userIdByEmail = new Map<string, string>();
+const authSessions = new Map<string, AuthSessionRecord>();
+const passwordResetsByHash = new Map<string, PasswordResetRecord>();
+const workspacesByUser = new Map<string, UserWorkspaceData>();
+let tokenSigningSecret = crypto.randomBytes(32).toString("hex");
 
 const VALID_PROVIDER_IDS: AiProviderId[] = [
   "gemini",
@@ -233,6 +329,161 @@ let convexClient: ConvexHttpClient | null = CONVEX_URL ? new ConvexHttpClient(CO
 let convexSynced = false;
 let convexWalletReady = false;
 let lastConvexError: string | null = null;
+
+function defaultAlertPreferences(userId: string, markets?: string[]): AutoAlertPreferences {
+  return {
+    userId,
+    enabled: true,
+    intervalMinutes: 12,
+    minConfidence: 65,
+    markets: markets && markets.length > 0 ? markets : ["Crypto", "Forex", "Stocks"],
+    timeframes: ["15m", "1h", "4h"],
+    browserPushEnabled: true,
+    emailAlertsEnabled: false,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function createEmptyWorkspace(userId: string, startingBalance = 100): UserWorkspaceData {
+  const now = new Date().toISOString();
+  const sessId = `sess_${userId.slice(0, 8)}_main`;
+  const sessionsMap = new Map<string, AgentSession>();
+  sessionsMap.set(sessId, {
+    id: sessId,
+    userId,
+    title: "DPX Signal Studio",
+    createdAt: now,
+    updatedAt: now,
+    turns: [],
+  });
+  return {
+    journalEntries: [],
+    sessions: sessionsMap,
+    memories: [],
+    analysisReports: [],
+    walletState: {
+      walletId: userId === DEFAULT_USER_ID ? "default_paper_wallet" : `wallet_${userId}`,
+      startingBalance,
+      balance: startingBalance,
+      peakBalance: startingBalance,
+      totalRealizedProfitUsd: 0,
+      totalRealizedLossUsd: 0,
+      maxDrawdownPct: 0,
+      consecutiveLosses: 0,
+      updatedAt: now,
+      transactions: [],
+      importedFillRefs: [],
+    },
+    notifications: [],
+    alertPreferences: defaultAlertPreferences(userId, usersById.get(userId)?.preferredMarkets),
+  };
+}
+
+function getWorkspace(userId?: string): UserWorkspaceData {
+  const uid = userId || getCurrentUserId();
+  let ws = workspacesByUser.get(uid);
+  if (!ws) {
+    const user = usersById.get(uid);
+    ws = createEmptyWorkspace(uid, user?.startingCapitalUsd ?? 100);
+    workspacesByUser.set(uid, ws);
+  }
+  if (ws.sessions.size === 0) {
+    const now = new Date().toISOString();
+    const id = `sess_${uid.slice(0, 8)}_main`;
+    ws.sessions.set(id, {
+      id,
+      userId: uid,
+      title: "DPX Signal Studio",
+      createdAt: now,
+      updatedAt: now,
+      turns: [],
+    });
+  }
+  return ws;
+}
+
+export function getCurrentUserId(): string {
+  return userContextStorage.getStore() || DEFAULT_USER_ID;
+}
+
+export function runWithUserContext<T>(userId: string, fn: () => T): T {
+  return userContextStorage.run(userId, fn);
+}
+
+export function getCurrentUserProfile(): UserProfile | null {
+  const uid = getCurrentUserId();
+  const rec = usersById.get(uid);
+  if (!rec) return null;
+  return sanitizeUser(rec);
+}
+
+function sanitizeUser(rec: StoredUserRecord): UserProfile {
+  return {
+    id: rec.id,
+    email: rec.email,
+    displayName: rec.displayName,
+    handle: rec.handle,
+    bio: rec.bio,
+    avatarColor: rec.avatarColor,
+    experienceLevel: rec.experienceLevel,
+    tradingStyle: rec.tradingStyle,
+    preferredMarkets: [...rec.preferredMarkets],
+    preferredPlatform: rec.preferredPlatform,
+    preferredAnalysisMode: rec.preferredAnalysisMode,
+    defaultRiskPct: rec.defaultRiskPct,
+    startingCapitalUsd: rec.startingCapitalUsd,
+    accountCurrency: rec.accountCurrency,
+    onboardingCompleted: rec.onboardingCompleted,
+    authProvider: rec.authProvider ?? (rec.passwordHash ? "password" : "google"),
+    hasPassword: rec.hasPassword ?? Boolean(rec.passwordHash),
+    avatarUrl: rec.avatarUrl,
+    createdAt: rec.createdAt,
+    updatedAt: rec.updatedAt,
+  };
+}
+
+function hashPassword(password: string, existingSalt?: string): string {
+  const salt = existingSalt || crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, "hex");
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+function signToken(tokenId: string): string {
+  const sig = crypto
+    .createHmac("sha256", tokenSigningSecret)
+    .update(tokenId)
+    .digest("hex")
+    .slice(0, 32);
+  return `${tokenId}.${sig}`;
+}
+
+function verifyTokenSignature(rawToken: string): string | null {
+  const dotIdx = rawToken.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const tokenId = rawToken.slice(0, dotIdx);
+  const sig = rawToken.slice(dotIdx + 1);
+  const expected = crypto
+    .createHmac("sha256", tokenSigningSecret)
+    .update(tokenId)
+    .digest("hex")
+    .slice(0, 32);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return tokenId;
+}
+
+const AVATAR_PALETTE = ["#10B981", "#059669", "#14B8A6", "#22C55E", "#16A34A", "#34D399"];
 
 function applyLoadedProviderRouting(raw: any): void {
   if (!raw || typeof raw !== "object") return;
@@ -268,37 +519,37 @@ function applyLoadedProviderRouting(raw: any): void {
   }
 }
 
-function applyLoadedWalletState(rawWallet: any): void {
+function applyLoadedWalletState(target: InternalWalletState, rawWallet: any): void {
   if (!rawWallet || typeof rawWallet !== "object") return;
   if (Number.isFinite(Number(rawWallet.startingBalance))) {
-    walletState.startingBalance = Number(rawWallet.startingBalance);
+    target.startingBalance = Number(rawWallet.startingBalance);
   }
   if (Number.isFinite(Number(rawWallet.balance))) {
-    walletState.balance = Number(rawWallet.balance);
+    target.balance = Number(rawWallet.balance);
   }
   if (Number.isFinite(Number(rawWallet.peakBalance))) {
-    walletState.peakBalance = Number(rawWallet.peakBalance);
+    target.peakBalance = Number(rawWallet.peakBalance);
   }
   if (Number.isFinite(Number(rawWallet.totalRealizedProfitUsd))) {
-    walletState.totalRealizedProfitUsd = Number(rawWallet.totalRealizedProfitUsd);
+    target.totalRealizedProfitUsd = Number(rawWallet.totalRealizedProfitUsd);
   }
   if (Number.isFinite(Number(rawWallet.totalRealizedLossUsd))) {
-    walletState.totalRealizedLossUsd = Number(rawWallet.totalRealizedLossUsd);
+    target.totalRealizedLossUsd = Number(rawWallet.totalRealizedLossUsd);
   }
   if (Number.isFinite(Number(rawWallet.maxDrawdownPct))) {
-    walletState.maxDrawdownPct = Number(rawWallet.maxDrawdownPct);
+    target.maxDrawdownPct = Number(rawWallet.maxDrawdownPct);
   }
   if (Number.isFinite(Number(rawWallet.consecutiveLosses))) {
-    walletState.consecutiveLosses = Number(rawWallet.consecutiveLosses);
+    target.consecutiveLosses = Number(rawWallet.consecutiveLosses);
   }
   if (typeof rawWallet.updatedAt === "string") {
-    walletState.updatedAt = rawWallet.updatedAt;
+    target.updatedAt = rawWallet.updatedAt;
   }
   if (Array.isArray(rawWallet.transactions)) {
-    walletState.transactions = rawWallet.transactions;
+    target.transactions = rawWallet.transactions;
   }
   if (Array.isArray(rawWallet.importedFillRefs)) {
-    walletState.importedFillRefs = rawWallet.importedFillRefs.filter((r: unknown) => typeof r === "string");
+    target.importedFillRefs = rawWallet.importedFillRefs.filter((r: unknown) => typeof r === "string");
   }
 }
 
@@ -311,21 +562,94 @@ function loadLocalState(): void {
         : null;
     if (!fileToLoad) return;
     const raw = JSON.parse(fs.readFileSync(fileToLoad, "utf-8"));
-    if (Array.isArray(raw.journalEntries)) {
-      journalEntries.push(...raw.journalEntries);
+
+    if (typeof raw.tokenSigningSecret === "string" && raw.tokenSigningSecret.length >= 16) {
+      tokenSigningSecret = raw.tokenSigningSecret;
     }
-    if (Array.isArray(raw.sessions)) {
-      for (const s of raw.sessions) {
-        if (s?.id) sessions.set(s.id, s);
+
+    if (Array.isArray(raw.users)) {
+      for (const u of raw.users) {
+        if (u?.id && u?.email) {
+          usersById.set(u.id, {
+            ...u,
+            passwordHash: typeof u.passwordHash === "string" ? u.passwordHash : "",
+            authProvider: u.authProvider ?? (u.passwordHash ? "password" : "google"),
+            hasPassword: u.hasPassword ?? Boolean(u.passwordHash),
+          });
+          userIdByEmail.set(String(u.email).toLowerCase(), u.id);
+        }
       }
     }
-    if (Array.isArray(raw.memories)) {
-      memories.push(...raw.memories);
+
+    if (Array.isArray(raw.authSessions)) {
+      for (const s of raw.authSessions) {
+        if (s?.tokenId && s?.userId) {
+          authSessions.set(s.tokenId, s);
+        }
+      }
     }
-    if (Array.isArray(raw.analysisReports)) {
-      analysisReports.push(...raw.analysisReports.slice(0, 40));
+
+    if (Array.isArray(raw.passwordResets)) {
+      for (const r of raw.passwordResets) {
+        if (r?.tokenHash && r?.userId) {
+          passwordResetsByHash.set(r.tokenHash, r);
+        }
+      }
     }
-    applyLoadedWalletState(raw.walletState);
+
+    if (raw.workspaces && typeof raw.workspaces === "object") {
+      for (const [uid, rawWs] of Object.entries(raw.workspaces as Record<string, any>)) {
+        const ws = createEmptyWorkspace(uid, 100);
+        ws.sessions.clear();
+        if (Array.isArray(rawWs.journalEntries)) {
+          ws.journalEntries.push(...rawWs.journalEntries);
+        }
+        if (Array.isArray(rawWs.sessions)) {
+          for (const s of rawWs.sessions) {
+            if (s?.id) ws.sessions.set(s.id, s);
+          }
+        }
+        if (Array.isArray(rawWs.memories)) {
+          ws.memories.push(...rawWs.memories);
+        }
+        if (Array.isArray(rawWs.analysisReports)) {
+          ws.analysisReports.push(...rawWs.analysisReports.slice(0, 40));
+        }
+        if (Array.isArray(rawWs.notifications)) {
+          ws.notifications.push(...rawWs.notifications.slice(0, 120));
+        }
+        if (rawWs.alertPreferences && typeof rawWs.alertPreferences === "object") {
+          ws.alertPreferences = {
+            ...ws.alertPreferences,
+            ...rawWs.alertPreferences,
+            userId: uid,
+          };
+        }
+        applyLoadedWalletState(ws.walletState, rawWs.walletState);
+        workspacesByUser.set(uid, ws);
+      }
+    } else {
+      // Legacy v3 single-tenant state migration -> DEFAULT_USER_ID
+      const ws = createEmptyWorkspace(DEFAULT_USER_ID, 10000);
+      ws.sessions.clear();
+      if (Array.isArray(raw.journalEntries)) {
+        ws.journalEntries.push(...raw.journalEntries);
+      }
+      if (Array.isArray(raw.sessions)) {
+        for (const s of raw.sessions) {
+          if (s?.id) ws.sessions.set(s.id, s);
+        }
+      }
+      if (Array.isArray(raw.memories)) {
+        ws.memories.push(...raw.memories);
+      }
+      if (Array.isArray(raw.analysisReports)) {
+        ws.analysisReports.push(...raw.analysisReports.slice(0, 40));
+      }
+      applyLoadedWalletState(ws.walletState, raw.walletState);
+      workspacesByUser.set(DEFAULT_USER_ID, ws);
+    }
+
     applyLoadedProviderRouting(raw.aiProviderRouting);
     if (fileToLoad === LEGACY_TMP_STATE_FILE) {
       saveLocalState();
@@ -339,17 +663,30 @@ function saveLocalState(): void {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmpFile = `${STATE_FILE}.tmp`;
+    const serializedWorkspaces: Record<string, any> = {};
+    for (const [uid, ws] of workspacesByUser.entries()) {
+      serializedWorkspaces[uid] = {
+        journalEntries: ws.journalEntries,
+        sessions: Array.from(ws.sessions.values()),
+        memories: ws.memories,
+        analysisReports: ws.analysisReports.slice(0, 40),
+        walletState: ws.walletState,
+        notifications: ws.notifications.slice(0, 120),
+        alertPreferences: ws.alertPreferences,
+      };
+    }
+
     fs.writeFileSync(
       tmpFile,
       JSON.stringify(
         {
-          version: 3,
+          version: 5,
           savedAt: new Date().toISOString(),
-          journalEntries,
-          sessions: Array.from(sessions.values()),
-          memories,
-          analysisReports: analysisReports.slice(0, 40),
-          walletState,
+          tokenSigningSecret,
+          users: Array.from(usersById.values()),
+          authSessions: Array.from(authSessions.values()),
+          passwordResets: Array.from(passwordResetsByHash.values()).slice(-200),
+          workspaces: serializedWorkspaces,
           aiProviderRouting,
         },
         null,
@@ -365,18 +702,6 @@ function saveLocalState(): void {
 
 loadLocalState();
 
-if (sessions.size === 0) {
-  const id = "sess_hybrid_default";
-  const now = new Date().toISOString();
-  sessions.set(id, {
-    id,
-    title: "Chart Analysis Workspace",
-    createdAt: now,
-    updatedAt: now,
-    turns: [],
-  });
-}
-
 function fireConvexWrite(op: () => Promise<unknown>): void {
   if (!convexClient) return;
   void op()
@@ -390,6 +715,35 @@ function fireConvexWrite(op: () => Promise<unknown>): void {
     });
 }
 
+function syncUserToConvex(user: StoredUserRecord): void {
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.upsertUser, {
+      userId: user.id,
+      email: user.email,
+      passwordHash: user.passwordHash,
+      displayName: user.displayName,
+      handle: user.handle,
+      bio: user.bio,
+      avatarColor: user.avatarColor,
+      experienceLevel: user.experienceLevel,
+      tradingStyle: user.tradingStyle,
+      preferredMarkets: user.preferredMarkets,
+      preferredPlatform: user.preferredPlatform,
+      preferredAnalysisMode: user.preferredAnalysisMode,
+      defaultRiskPct: user.defaultRiskPct,
+      startingCapitalUsd: user.startingCapitalUsd,
+      accountCurrency: user.accountCurrency,
+      onboardingCompleted: user.onboardingCompleted,
+      authProvider: user.authProvider ?? (user.passwordHash ? "password" : "google"),
+      hasPassword: user.hasPassword ?? Boolean(user.passwordHash),
+      googleSub: user.googleSub,
+      avatarUrl: user.avatarUrl,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    })
+  );
+}
+
 export async function initMemoryStore(): Promise<void> {
   if (!convexClient) {
     const url = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || "").trim();
@@ -398,65 +752,197 @@ export async function initMemoryStore(): Promise<void> {
   if (!convexClient) return;
 
   try {
-    const [remoteSessions, remoteJournal, remoteMemories] = await Promise.all([
-      convexClient.query(anyApi.tradingMemory.listSessionsWithTurns, {}) as Promise<AgentSession[]>,
-      convexClient.query(anyApi.tradingMemory.listJournalEntries, {}) as Promise<JournalEntry[]>,
-      convexClient.query(anyApi.tradingMemory.listMemories, {}) as Promise<TradingMemory[]>,
-    ]);
+    const [remoteUsers, remoteAuthSessions, remoteSessions, remoteJournal, remoteMemories] =
+      await Promise.all([
+        convexClient.query(anyApi.tradingMemory.listUsers, {}).catch(() => []) as Promise<
+          StoredUserRecord[]
+        >,
+        convexClient.query(anyApi.tradingMemory.listAuthSessions, {}).catch(() => []) as Promise<
+          AuthSessionRecord[]
+        >,
+        convexClient.query(anyApi.tradingMemory.listSessionsWithTurns, {}) as Promise<
+          AgentSession[]
+        >,
+        convexClient.query(anyApi.tradingMemory.listJournalEntries, {}) as Promise<JournalEntry[]>,
+        convexClient.query(anyApi.tradingMemory.listMemories, {}) as Promise<TradingMemory[]>,
+      ]);
+
+    if (Array.isArray(remoteUsers)) {
+      for (const u of remoteUsers) {
+        if (u?.id && u?.email) {
+          usersById.set(u.id, u);
+          userIdByEmail.set(u.email.toLowerCase(), u.id);
+        }
+      }
+    }
+    if (Array.isArray(remoteAuthSessions)) {
+      for (const s of remoteAuthSessions) {
+        if (s?.tokenId && s?.userId) {
+          authSessions.set(s.tokenId, s);
+        }
+      }
+    }
 
     if (Array.isArray(remoteSessions) && remoteSessions.length > 0) {
-      sessions.clear();
+      const grouped = new Map<string, AgentSession[]>();
       for (const s of remoteSessions) {
-        sessions.set(s.id, s);
+        const uid = s.userId || DEFAULT_USER_ID;
+        const arr = grouped.get(uid) ?? [];
+        arr.push(s);
+        grouped.set(uid, arr);
       }
-    } else {
-      // Seed existing default/local sessions into Convex on first connect
-      for (const s of sessions.values()) {
-        await convexClient.mutation(anyApi.tradingMemory.createSession, {
-          sessionId: s.id,
-          title: s.title,
-          createdAt: s.createdAt,
-          updatedAt: s.updatedAt,
-        });
+      for (const [uid, list] of grouped.entries()) {
+        const ws = getWorkspace(uid);
+        ws.sessions.clear();
+        for (const s of list) ws.sessions.set(s.id, s);
       }
     }
 
     if (Array.isArray(remoteJournal) && remoteJournal.length > 0) {
-      journalEntries.splice(0, journalEntries.length, ...remoteJournal);
-    }
-    if (Array.isArray(remoteMemories) && remoteMemories.length > 0) {
-      memories.splice(0, memories.length, ...remoteMemories);
+      const grouped = new Map<string, JournalEntry[]>();
+      for (const j of remoteJournal) {
+        const uid = j.userId || DEFAULT_USER_ID;
+        const arr = grouped.get(uid) ?? [];
+        arr.push(j);
+        grouped.set(uid, arr);
+      }
+      for (const [uid, list] of grouped.entries()) {
+        const ws = getWorkspace(uid);
+        ws.journalEntries.splice(0, ws.journalEntries.length, ...list);
+      }
     }
 
-    // Optional wallet sync (fault-tolerant if Convex schema hasn't pushed paperWallets yet)
-    try {
-      const remoteWalletRes = (await convexClient.query(anyApi.tradingMemory.getWalletState, {
-        walletId: "default_paper_wallet",
-      })) as { wallet?: any; transactions?: PaperWalletTransaction[] };
-      convexWalletReady = true;
-      if (remoteWalletRes?.wallet) {
-        walletState.startingBalance = Number(remoteWalletRes.wallet.startingBalance) || 10000;
-        const remoteBal = Number(remoteWalletRes.wallet.balance);
-        walletState.balance = Number.isFinite(remoteBal) ? remoteBal : 10000;
-        walletState.peakBalance = Number(remoteWalletRes.wallet.peakBalance) || walletState.balance;
-        walletState.totalRealizedProfitUsd = Number(remoteWalletRes.wallet.totalRealizedProfitUsd) || 0;
-        walletState.totalRealizedLossUsd = Number(remoteWalletRes.wallet.totalRealizedLossUsd) || 0;
-        walletState.maxDrawdownPct = Number(remoteWalletRes.wallet.maxDrawdownPct) || 0;
-        walletState.consecutiveLosses = Number(remoteWalletRes.wallet.consecutiveLosses) || 0;
-        walletState.updatedAt = remoteWalletRes.wallet.updatedAt || new Date().toISOString();
+    if (Array.isArray(remoteMemories) && remoteMemories.length > 0) {
+      const grouped = new Map<string, TradingMemory[]>();
+      for (const m of remoteMemories) {
+        const uid = m.userId || DEFAULT_USER_ID;
+        const arr = grouped.get(uid) ?? [];
+        arr.push(m);
+        grouped.set(uid, arr);
       }
-      if (Array.isArray(remoteWalletRes?.transactions) && remoteWalletRes.transactions.length > 0) {
-        walletState.transactions = remoteWalletRes.transactions;
+      for (const [uid, list] of grouped.entries()) {
+        const ws = getWorkspace(uid);
+        ws.memories.splice(0, ws.memories.length, ...list);
+      }
+    }
+
+    try {
+      const walletBundle = (await convexClient.query(
+        anyApi.tradingMemory.listAllWalletsAndTransactions,
+        {}
+      )) as { wallets?: any[]; transactions?: any[] };
+      convexWalletReady = true;
+      if (Array.isArray(walletBundle?.wallets)) {
+        for (const w of walletBundle.wallets) {
+          const uid =
+            w.userId ||
+            (typeof w.walletId === "string" && w.walletId.startsWith("wallet_")
+              ? w.walletId.slice(7)
+              : DEFAULT_USER_ID);
+          const ws = getWorkspace(uid);
+          applyLoadedWalletState(ws.walletState, {
+            ...w,
+            transactions: ws.walletState.transactions,
+          });
+        }
+      }
+      if (Array.isArray(walletBundle?.transactions)) {
+        const txByUser = new Map<string, PaperWalletTransaction[]>();
+        for (const t of walletBundle.transactions) {
+          const uid = t.userId || DEFAULT_USER_ID;
+          const arr = txByUser.get(uid) ?? [];
+          arr.push({
+            id: t.txId,
+            createdAt: t.createdAt,
+            type: t.type,
+            amountUsd: t.amountUsd,
+            balanceBefore: t.balanceBefore,
+            balanceAfter: t.balanceAfter,
+            symbol: t.symbol,
+            timeframe: t.timeframe,
+            journalEntryId: t.journalEntryId,
+            note: t.note,
+            source: t.source,
+          });
+          txByUser.set(uid, arr);
+        }
+        for (const [uid, txs] of txByUser.entries()) {
+          const ws = getWorkspace(uid);
+          if (txs.length > 0) ws.walletState.transactions = txs;
+        }
       }
     } catch {
       convexWalletReady = false;
+    }
+
+    try {
+      const [remoteReports, remoteResets, remoteNotifications, remoteAlertPrefs] = await Promise.all([
+        convexClient
+          .query(anyApi.tradingMemory.listAnalysisReports, {})
+          .catch(() => []) as Promise<HistoricalAnalysisReport[]>,
+        convexClient
+          .query(anyApi.tradingMemory.listPasswordResets, {})
+          .catch(() => []) as Promise<PasswordResetRecord[]>,
+        convexClient
+          .query(anyApi.tradingMemory.listNotifications, {})
+          .catch(() => []) as Promise<TradeNotification[]>,
+        convexClient
+          .query(anyApi.tradingMemory.listAlertPreferences, {})
+          .catch(() => []) as Promise<AutoAlertPreferences[]>,
+      ]);
+      if (Array.isArray(remoteReports) && remoteReports.length > 0) {
+        const grouped = new Map<string, HistoricalAnalysisReport[]>();
+        for (const r of remoteReports) {
+          const uid = r.userId || DEFAULT_USER_ID;
+          const arr = grouped.get(uid) ?? [];
+          arr.push(r);
+          grouped.set(uid, arr);
+        }
+        for (const [uid, list] of grouped.entries()) {
+          const ws = getWorkspace(uid);
+          ws.analysisReports.splice(0, ws.analysisReports.length, ...list.slice(0, 40));
+        }
+      }
+      if (Array.isArray(remoteResets)) {
+        for (const r of remoteResets) {
+          if (r?.tokenHash && r?.userId) {
+            passwordResetsByHash.set(r.tokenHash, r);
+          }
+        }
+      }
+      if (Array.isArray(remoteNotifications) && remoteNotifications.length > 0) {
+        const grouped = new Map<string, TradeNotification[]>();
+        for (const n of remoteNotifications) {
+          const uid = n.userId || DEFAULT_USER_ID;
+          const arr = grouped.get(uid) ?? [];
+          arr.push(n);
+          grouped.set(uid, arr);
+        }
+        for (const [uid, list] of grouped.entries()) {
+          const ws = getWorkspace(uid);
+          ws.notifications.splice(0, ws.notifications.length, ...list.slice(0, 120));
+        }
+      }
+      if (Array.isArray(remoteAlertPrefs)) {
+        for (const p of remoteAlertPrefs) {
+          if (p?.userId) {
+            const ws = getWorkspace(p.userId);
+            ws.alertPreferences = {
+              ...ws.alertPreferences,
+              ...p,
+            };
+          }
+        }
+      }
+    } catch {
+      // older schema deployments gracefully ignored
     }
 
     convexSynced = true;
     lastConvexError = null;
     saveLocalState();
     console.log(
-      `[Convex] Synced ${sessions.size} sessions, ${journalEntries.length} journal entries, ${memories.length} AI memories (wallet table ready: ${convexWalletReady})`
+      `[Convex] Synced ${usersById.size} users, ${workspacesByUser.size} workspaces (wallet ready: ${convexWalletReady})`
     );
   } catch (err) {
     lastConvexError = err instanceof Error ? err.message : String(err);
@@ -464,8 +950,642 @@ export async function initMemoryStore(): Promise<void> {
   }
 }
 
+export function listWorkspaceUserIds(): string[] {
+  const ids = new Set<string>();
+  for (const uid of usersById.keys()) ids.add(uid);
+  for (const uid of workspacesByUser.keys()) ids.add(uid);
+  return Array.from(ids);
+}
+
+// --- User Accounts, Auth & Onboarding ---
+
+export function registerUser(params: {
+  email: string;
+  password: string;
+  displayName: string;
+}): { user: UserProfile; token: string } {
+  const email = params.email.trim().toLowerCase();
+  const password = params.password;
+  const displayName = params.displayName.trim() || email.split("@")[0] || "DPX Trader";
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("Please enter a valid email address.");
+  }
+  if (!password || password.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
+  }
+  if (userIdByEmail.has(email)) {
+    throw new Error("An account with this email already exists. Please sign in instead.");
+  }
+
+  const now = new Date().toISOString();
+  const userId = `usr_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const rawHandle = displayName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 16);
+  const handle = `${rawHandle || "trader"}${Math.floor(100 + Math.random() * 899)}`;
+  const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
+
+  const userRec: StoredUserRecord = {
+    id: userId,
+    email,
+    passwordHash: hashPassword(password),
+    displayName,
+    handle,
+    bio: "Precision market analyst on DPX Trading Signals.",
+    avatarColor,
+    experienceLevel: "Intermediate",
+    tradingStyle: "Intraday",
+    preferredMarkets: ["Crypto", "Forex"],
+    preferredPlatform: "TradingView",
+    preferredAnalysisMode: "ict_smc",
+    defaultRiskPct: 1.0,
+    startingCapitalUsd: 100,
+    accountCurrency: "USD",
+    onboardingCompleted: false,
+    authProvider: "password",
+    hasPassword: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  usersById.set(userId, userRec);
+  userIdByEmail.set(email, userId);
+
+  const ws = createEmptyWorkspace(userId, 100);
+  workspacesByUser.set(userId, ws);
+
+  const tokenId = `tok_${crypto.randomUUID().replace(/-/g, "")}`;
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  authSessions.set(tokenId, { tokenId, userId, createdAt: now, expiresAt });
+
+  saveLocalState();
+  syncUserToConvex(userRec);
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+      tokenId,
+      userId,
+      createdAt: now,
+      expiresAt,
+    })
+  );
+  for (const s of ws.sessions.values()) {
+    fireConvexWrite(() =>
+      convexClient!.mutation(anyApi.tradingMemory.createSession, {
+        sessionId: s.id,
+        userId,
+        title: s.title,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      })
+    );
+  }
+
+  return { user: sanitizeUser(userRec), token: signToken(tokenId) };
+}
+
+export function loginUser(params: {
+  email: string;
+  password: string;
+}): { user: UserProfile; token: string } {
+  const email = params.email.trim().toLowerCase();
+  const password = params.password;
+  if (!email || !password) {
+    throw new Error("Email and password are required.");
+  }
+  const userId = userIdByEmail.get(email);
+  const rec = userId ? usersById.get(userId) : undefined;
+  if (!rec) {
+    throw new Error("Invalid email or password.");
+  }
+  if (!rec.passwordHash) {
+    throw new Error("This account was created with Google. Click Continue with Google to sign in.");
+  }
+  if (!verifyPassword(password, rec.passwordHash)) {
+    throw new Error("Invalid email or password.");
+  }
+
+  const now = new Date().toISOString();
+  const tokenId = `tok_${crypto.randomUUID().replace(/-/g, "")}`;
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  authSessions.set(tokenId, { tokenId, userId: rec.id, createdAt: now, expiresAt });
+  saveLocalState();
+
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+      tokenId,
+      userId: rec.id,
+      createdAt: now,
+      expiresAt,
+    })
+  );
+
+  return { user: sanitizeUser(rec), token: signToken(tokenId) };
+}
+
+export function signOAuthState(payload: Record<string, unknown>): string {
+  const body = Buffer.from(
+    JSON.stringify({ ...payload, iat: Date.now(), nonce: crypto.randomUUID().slice(0, 8) }),
+    "utf-8"
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", tokenSigningSecret).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+export function verifyOAuthState<T extends Record<string, unknown>>(state: string): T | null {
+  const dot = state.indexOf(".");
+  if (dot <= 0) return null;
+  const body = state.slice(0, dot);
+  const sig = state.slice(dot + 1);
+  const expected = crypto.createHmac("sha256", tokenSigningSecret).update(body).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf-8")) as T & { iat?: number };
+    if (!parsed.iat || Date.now() - parsed.iat > 15 * 60 * 1000) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function loginOrRegisterGoogleUser(params: {
+  email: string;
+  displayName: string;
+  googleSub: string;
+  avatarUrl?: string;
+}): { user: UserProfile; token: string; isNewUser: boolean } {
+  const email = params.email.trim().toLowerCase();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("Google account did not return a valid email address.");
+  }
+
+  const now = new Date().toISOString();
+  let rec: StoredUserRecord | undefined;
+  let isNewUser = false;
+
+  // Match by Google sub first, then fall back to verified email
+  for (const candidate of usersById.values()) {
+    if (candidate.googleSub && candidate.googleSub === params.googleSub) {
+      rec = candidate;
+      break;
+    }
+  }
+  if (!rec) {
+    const existingId = userIdByEmail.get(email);
+    if (existingId) rec = usersById.get(existingId);
+  }
+
+  if (rec) {
+    rec.googleSub = params.googleSub;
+    if (params.avatarUrl) rec.avatarUrl = params.avatarUrl;
+    if (!rec.displayName && params.displayName) rec.displayName = params.displayName;
+    rec.authProvider = rec.passwordHash ? "both" : "google";
+    rec.hasPassword = Boolean(rec.passwordHash);
+    rec.updatedAt = now;
+    syncUserToConvex(rec);
+  } else {
+    isNewUser = true;
+    const userId = `usr_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const cleanName = params.displayName.trim() || email.split("@")[0] || "DPX Trader";
+    const rawHandle = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "")
+      .slice(0, 16);
+    const handle = `${rawHandle || "trader"}${Math.floor(100 + Math.random() * 899)}`;
+    const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
+
+    rec = {
+      id: userId,
+      email,
+      passwordHash: "",
+      googleSub: params.googleSub,
+      avatarUrl: params.avatarUrl,
+      authProvider: "google",
+      hasPassword: false,
+      displayName: cleanName.slice(0, 60),
+      handle,
+      bio: "Precision market analyst on DPX Trading Signals.",
+      avatarColor,
+      experienceLevel: "Intermediate",
+      tradingStyle: "Intraday",
+      preferredMarkets: ["Crypto", "Forex"],
+      preferredPlatform: "TradingView",
+      preferredAnalysisMode: "ict_smc",
+      defaultRiskPct: 1.0,
+      startingCapitalUsd: 100,
+      accountCurrency: "USD",
+      onboardingCompleted: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    usersById.set(userId, rec);
+    userIdByEmail.set(email, userId);
+
+    const ws = createEmptyWorkspace(userId, 100);
+    workspacesByUser.set(userId, ws);
+
+    syncUserToConvex(rec);
+    for (const s of ws.sessions.values()) {
+      fireConvexWrite(() =>
+        convexClient!.mutation(anyApi.tradingMemory.createSession, {
+          sessionId: s.id,
+          userId,
+          title: s.title,
+          createdAt: s.createdAt,
+          updatedAt: s.updatedAt,
+        })
+      );
+    }
+  }
+
+  const tokenId = `tok_${crypto.randomUUID().replace(/-/g, "")}`;
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  authSessions.set(tokenId, { tokenId, userId: rec.id, createdAt: now, expiresAt });
+  saveLocalState();
+
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+      tokenId,
+      userId: rec.id,
+      createdAt: now,
+      expiresAt,
+    })
+  );
+
+  return { user: sanitizeUser(rec), token: signToken(tokenId), isNewUser };
+}
+
+export function verifyAuthToken(rawToken: string): UserProfile | null {
+  if (!rawToken) return null;
+  const tokenId = verifyTokenSignature(rawToken.trim());
+  if (!tokenId) return null;
+  const sess = authSessions.get(tokenId);
+  if (!sess) return null;
+  if (Date.parse(sess.expiresAt) < Date.now()) {
+    authSessions.delete(tokenId);
+    saveLocalState();
+    return null;
+  }
+  const user = usersById.get(sess.userId);
+  return user ? sanitizeUser(user) : null;
+}
+
+export function logoutAuthToken(rawToken: string): void {
+  const tokenId = verifyTokenSignature(rawToken.trim());
+  if (!tokenId) return;
+  authSessions.delete(tokenId);
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.deleteAuthSession, { tokenId })
+  );
+}
+
+export function updateUserProfile(
+  userId: string,
+  patch: Partial<
+    Pick<
+      UserProfile,
+      | "displayName"
+      | "handle"
+      | "bio"
+      | "avatarColor"
+      | "experienceLevel"
+      | "tradingStyle"
+      | "preferredMarkets"
+      | "preferredPlatform"
+      | "preferredAnalysisMode"
+      | "defaultRiskPct"
+      | "startingCapitalUsd"
+      | "accountCurrency"
+      | "onboardingCompleted"
+    >
+  >
+): UserProfile {
+  const rec = usersById.get(userId);
+  if (!rec) throw new Error("User profile not found.");
+
+  if (typeof patch.displayName === "string" && patch.displayName.trim()) {
+    rec.displayName = patch.displayName.trim().slice(0, 60);
+  }
+  if (typeof patch.handle === "string" && patch.handle.trim()) {
+    rec.handle = patch.handle
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "")
+      .slice(0, 24);
+  }
+  if (typeof patch.bio === "string") {
+    rec.bio = patch.bio.trim().slice(0, 240);
+  }
+  if (typeof patch.avatarColor === "string" && patch.avatarColor.trim()) {
+    rec.avatarColor = patch.avatarColor.trim();
+  }
+  if (
+    patch.experienceLevel === "Beginner" ||
+    patch.experienceLevel === "Intermediate" ||
+    patch.experienceLevel === "Systematic"
+  ) {
+    rec.experienceLevel = patch.experienceLevel;
+  }
+  if (
+    patch.tradingStyle === "Scalp" ||
+    patch.tradingStyle === "Intraday" ||
+    patch.tradingStyle === "Swing" ||
+    patch.tradingStyle === "Position"
+  ) {
+    rec.tradingStyle = patch.tradingStyle;
+  }
+  if (Array.isArray(patch.preferredMarkets) && patch.preferredMarkets.length > 0) {
+    rec.preferredMarkets = patch.preferredMarkets
+      .map((m) => String(m).trim())
+      .filter(Boolean)
+      .slice(0, 6);
+  }
+  if (
+    patch.preferredPlatform === "TradingView" ||
+    patch.preferredPlatform === "MetaTrader" ||
+    patch.preferredPlatform === "Exness" ||
+    patch.preferredPlatform === "Bybit" ||
+    patch.preferredPlatform === "Binance"
+  ) {
+    rec.preferredPlatform = patch.preferredPlatform;
+  }
+  if (
+    patch.preferredAnalysisMode === "ict_smc" ||
+    patch.preferredAnalysisMode === "ict_only" ||
+    patch.preferredAnalysisMode === "smc_only" ||
+    patch.preferredAnalysisMode === "traditional" ||
+    patch.preferredAnalysisMode === "all_combined"
+  ) {
+    rec.preferredAnalysisMode = patch.preferredAnalysisMode;
+  }
+  if (
+    typeof patch.defaultRiskPct === "number" &&
+    Number.isFinite(patch.defaultRiskPct) &&
+    patch.defaultRiskPct >= 0.1 &&
+    patch.defaultRiskPct <= 10
+  ) {
+    rec.defaultRiskPct = Number(patch.defaultRiskPct.toFixed(2));
+  }
+  if (
+    typeof patch.startingCapitalUsd === "number" &&
+    Number.isFinite(patch.startingCapitalUsd) &&
+    patch.startingCapitalUsd >= 15
+  ) {
+    rec.startingCapitalUsd = Number(patch.startingCapitalUsd.toFixed(2));
+  }
+  if (typeof patch.accountCurrency === "string" && patch.accountCurrency.trim()) {
+    rec.accountCurrency = patch.accountCurrency.trim().toUpperCase().slice(0, 6);
+  }
+  if (typeof patch.onboardingCompleted === "boolean") {
+    rec.onboardingCompleted = patch.onboardingCompleted;
+  }
+  rec.updatedAt = new Date().toISOString();
+
+  saveLocalState();
+  syncUserToConvex(rec);
+  return sanitizeUser(rec);
+}
+
+export function completeUserOnboarding(
+  userId: string,
+  input: {
+    displayName?: string;
+    experienceLevel?: UserProfile["experienceLevel"];
+    tradingStyle?: UserProfile["tradingStyle"];
+    preferredMarkets?: string[];
+    preferredPlatform?: UserProfile["preferredPlatform"];
+    preferredAnalysisMode?: UserProfile["preferredAnalysisMode"];
+    defaultRiskPct?: number;
+    startingCapitalUsd: number;
+    accountCurrency?: string;
+  }
+): { user: UserProfile; wallet: PaperWalletState } {
+  const capital = Number(input.startingCapitalUsd);
+  if (!Number.isFinite(capital) || capital < 15) {
+    throw new Error("Starting wallet capital must be at least $15.00.");
+  }
+
+  const user = updateUserProfile(userId, {
+    displayName: input.displayName,
+    experienceLevel: input.experienceLevel,
+    tradingStyle: input.tradingStyle,
+    preferredMarkets: input.preferredMarkets,
+    preferredPlatform: input.preferredPlatform,
+    preferredAnalysisMode: input.preferredAnalysisMode,
+    defaultRiskPct: input.defaultRiskPct ?? 1.0,
+    startingCapitalUsd: capital,
+    accountCurrency: input.accountCurrency || "USD",
+    onboardingCompleted: true,
+  });
+
+  const walletOut = runWithUserContext(userId, () =>
+    updateWalletBalance({
+      action: "reset",
+      amountUsd: capital,
+      note: `Funded DPX Signal Wallet with $${capital.toFixed(2)} starting capital`,
+      source: "manual",
+    })
+  );
+
+  return { user, wallet: walletOut.wallet };
+}
+
+export function changeUserPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): UserProfile {
+  const rec = usersById.get(userId);
+  if (!rec) throw new Error("User not found.");
+  if (rec.passwordHash && !verifyPassword(currentPassword, rec.passwordHash)) {
+    throw new Error("Current password is incorrect.");
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error("New password must be at least 6 characters.");
+  }
+  rec.passwordHash = hashPassword(newPassword);
+  rec.hasPassword = true;
+  rec.authProvider = rec.googleSub ? "both" : "password";
+  rec.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(rec);
+  return sanitizeUser(rec);
+}
+
+export async function requestPasswordReset(params: {
+  email: string;
+  origin?: string;
+}): Promise<{
+  accepted: boolean;
+  emailSent: boolean;
+  requiresEmailProvider?: boolean;
+  detail: string;
+}> {
+  const email = params.email.trim().toLowerCase();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("Please enter a valid email address.");
+  }
+
+  const userId = userIdByEmail.get(email);
+  const rec = userId ? usersById.get(userId) : undefined;
+  if (!rec) {
+    return {
+      accepted: true,
+      emailSent: false,
+      detail: "If an account exists for that email address, reset instructions will be dispatched.",
+    };
+  }
+
+  const resendKey = (process.env.RESEND_API_KEY || "").trim();
+  if (!resendKey) {
+    return {
+      accepted: true,
+      emailSent: false,
+      requiresEmailProvider: true,
+      detail:
+        "Email delivery requires RESEND_API_KEY (and optional EMAIL_FROM) in AI Studio Settings > Secrets. If this account uses your Google email, click Continue with Google to sign in immediately.",
+    };
+  }
+
+  const rawToken = `rst_${crypto.randomBytes(24).toString("base64url")}`;
+  const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+  const resetId = `prst_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
+
+  const record: PasswordResetRecord = {
+    resetId,
+    userId: rec.id,
+    email,
+    tokenHash,
+    createdAt,
+    expiresAt,
+  };
+  passwordResetsByHash.set(tokenHash, record);
+  saveLocalState();
+
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.createPasswordReset, {
+      resetId,
+      userId: rec.id,
+      email,
+      tokenHash,
+      createdAt,
+      expiresAt,
+    })
+  );
+
+  const cleanOrigin = (params.origin || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  const resetLink = cleanOrigin ? `${cleanOrigin}/?reset_token=${encodeURIComponent(rawToken)}` : "";
+  const fromAddr = (process.env.EMAIL_FROM || "DPX Trading Signals <onboarding@resend.dev>").trim();
+
+  const html = `
+    <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#0a0a0a;color:#f5f5f5;border-radius:12px;border:1px solid #262626">
+      <h2 style="margin:0 0 12px;color:#10b981;font-size:18px">DPX Trading Signals · Password Reset</h2>
+      <p style="font-size:14px;line-height:1.6;color:#d4d4d4">
+        Hi ${rec.displayName}, we received a request to reset your DPX Trading Signals workspace password.
+      </p>
+      ${
+        resetLink
+          ? `<p style="margin:20px 0"><a href="${resetLink}" style="display:inline-block;background:#10b981;color:#000;font-weight:700;padding:12px 20px;border-radius:8px;text-decoration:none;font-size:14px">Reset Password</a></p>`
+          : ""
+      }
+      <p style="font-size:12px;color:#a3a3a3;line-height:1.5">
+        Reset token (expires in 30 minutes):<br/>
+        <code style="display:inline-block;margin-top:6px;padding:6px 10px;background:#000;border:1px solid #333;border-radius:6px;color:#34d399">${rawToken}</code>
+      </p>
+      <p style="font-size:11px;color:#737373;margin-top:20px">If you did not request this, you can safely ignore this email.</p>
+    </div>
+  `;
+
+  const resp = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${resendKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: fromAddr,
+      to: [email],
+      subject: "Reset your DPX Trading Signals password",
+      html,
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    throw new Error(`Email service returned ${resp.status}: ${errText.slice(0, 140)}`);
+  }
+
+  return {
+    accepted: true,
+    emailSent: true,
+    detail: `Password reset email dispatched to ${email}. Check your inbox (expires in 30 minutes).`,
+  };
+}
+
+export function resetPasswordWithToken(params: {
+  token: string;
+  newPassword: string;
+}): { updated: boolean; email: string } {
+  const rawToken = params.token.trim();
+  const newPassword = params.newPassword;
+  if (!rawToken) throw new Error("Reset token is required.");
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error("New password must be at least 6 characters.");
+  }
+
+  const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+  const record = passwordResetsByHash.get(tokenHash);
+  if (!record || record.usedAt) {
+    throw new Error("Invalid or already-used password reset token.");
+  }
+  if (Date.parse(record.expiresAt) < Date.now()) {
+    throw new Error("This password reset token has expired. Please request a new one.");
+  }
+
+  const user = usersById.get(record.userId);
+  if (!user) throw new Error("User account no longer exists.");
+
+  const now = new Date().toISOString();
+  record.usedAt = now;
+  user.passwordHash = hashPassword(newPassword);
+  user.hasPassword = true;
+  user.authProvider = user.googleSub ? "both" : "password";
+  user.updatedAt = now;
+
+  // Revoke active sessions for security after password reset
+  for (const [tid, sess] of authSessions.entries()) {
+    if (sess.userId === user.id) {
+      authSessions.delete(tid);
+      fireConvexWrite(() =>
+        convexClient!.mutation(anyApi.tradingMemory.deleteAuthSession, { tokenId: tid })
+      );
+    }
+  }
+
+  saveLocalState();
+  syncUserToConvex(user);
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.markPasswordResetUsed, {
+      tokenHash,
+      usedAt: now,
+    })
+  );
+
+  return { updated: true, email: user.email };
+}
+
 export function getStorageStatus() {
   const configured = Boolean(CONVEX_URL || process.env.CONVEX_URL || process.env.VITE_CONVEX_URL);
+  const ws = getWorkspace();
   return {
     backend: configured && convexSynced ? ("convex" as const) : ("local-durable-disk" as const),
     convexUrlConfigured: configured,
@@ -473,9 +1593,17 @@ export function getStorageStatus() {
     convexWalletReady,
     dataFile: ".vibe-data/state.json",
     lastConvexError,
-    sessionCount: sessions.size,
-    journalCount: journalEntries.length,
-    memoryCount: memories.length,
+    sessionCount: ws.sessions.size,
+    journalCount: ws.journalEntries.length,
+    memoryCount: ws.memories.length,
+    reportCount: ws.analysisReports.length,
+    integrations: {
+      oanda: Boolean((process.env.OANDA_API_KEY || "").trim()),
+      finnhub: Boolean((process.env.FINNHUB_API_KEY || "").trim()),
+      twelvedata: Boolean((process.env.TWELVEDATA_API_KEY || "").trim()),
+      googleOAuth: Boolean((process.env.GOOGLE_CLIENT_ID || "").trim() && (process.env.GOOGLE_CLIENT_SECRET || "").trim()),
+      resendEmail: Boolean((process.env.RESEND_API_KEY || "").trim()),
+    },
   };
 }
 
@@ -530,17 +1658,19 @@ export function updateAiProviderRoutingConfig(patch: {
 }
 
 export function exportFullState() {
+  const ws = getWorkspace();
   return {
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
-    journalEntries: journalEntries.slice(),
-    sessions: Array.from(sessions.values()),
-    memories: memories.slice(),
-    analysisReports: analysisReports.slice(),
+    userId: getCurrentUserId(),
+    journalEntries: ws.journalEntries.slice(),
+    sessions: Array.from(ws.sessions.values()),
+    memories: ws.memories.slice(),
+    analysisReports: ws.analysisReports.slice(),
     walletState: {
-      ...walletState,
-      transactions: walletState.transactions.slice(),
-      importedFillRefs: walletState.importedFillRefs.slice(),
+      ...ws.walletState,
+      transactions: ws.walletState.transactions.slice(),
+      importedFillRefs: ws.walletState.importedFillRefs.slice(),
     },
     aiProviderRouting: getAiProviderRoutingConfig(),
   };
@@ -555,105 +1685,161 @@ export function importFullState(raw: unknown): {
     throw new Error("Invalid backup payload: expected JSON object.");
   }
   const obj = raw as Record<string, any>;
-  if (!Array.isArray(obj.journalEntries) && !Array.isArray(obj.sessions) && !Array.isArray(obj.memories) && !obj.walletState) {
+  if (
+    !Array.isArray(obj.journalEntries) &&
+    !Array.isArray(obj.sessions) &&
+    !Array.isArray(obj.memories) &&
+    !obj.walletState
+  ) {
     throw new Error("Backup JSON does not contain sessions, journalEntries, memories, or walletState.");
   }
 
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+
   if (Array.isArray(obj.journalEntries)) {
-    const valid = obj.journalEntries.filter((e) => e && typeof e.id === "string" && typeof e.symbol === "string");
-    journalEntries.splice(0, journalEntries.length, ...valid);
+    const valid = obj.journalEntries
+      .filter((e) => e && typeof e.id === "string" && typeof e.symbol === "string")
+      .map((e) => ({ ...e, userId: uid }));
+    ws.journalEntries.splice(0, ws.journalEntries.length, ...valid);
   }
   if (Array.isArray(obj.sessions)) {
-    sessions.clear();
+    ws.sessions.clear();
     for (const s of obj.sessions) {
       if (s && typeof s.id === "string" && Array.isArray(s.turns)) {
-        sessions.set(s.id, s);
+        ws.sessions.set(s.id, { ...s, userId: uid });
       }
     }
-    if (sessions.size === 0) {
-      const id = "sess_hybrid_default";
+    if (ws.sessions.size === 0) {
+      const id = `sess_${uid.slice(0, 8)}_main`;
       const now = new Date().toISOString();
-      sessions.set(id, { id, title: "Chart Analysis Workspace", createdAt: now, updatedAt: now, turns: [] });
+      ws.sessions.set(id, {
+        id,
+        userId: uid,
+        title: "DPX Signal Studio",
+        createdAt: now,
+        updatedAt: now,
+        turns: [],
+      });
     }
   }
   if (Array.isArray(obj.memories)) {
-    const validMem = obj.memories.filter((m) => m && typeof m.id === "string" && typeof m.title === "string");
-    memories.splice(0, memories.length, ...validMem);
+    const validMem = obj.memories
+      .filter((m) => m && typeof m.id === "string" && typeof m.title === "string")
+      .map((m) => ({ ...m, userId: uid }));
+    ws.memories.splice(0, ws.memories.length, ...validMem);
   }
   if (Array.isArray(obj.analysisReports)) {
-    const validRep = obj.analysisReports.filter((r) => r && typeof r.id === "string" && typeof r.symbol === "string");
-    analysisReports.splice(0, analysisReports.length, ...validRep.slice(0, 40));
+    const validRep = obj.analysisReports
+      .filter((r) => r && typeof r.id === "string" && typeof r.symbol === "string")
+      .map((r) => ({ ...r, userId: uid }));
+    ws.analysisReports.splice(0, ws.analysisReports.length, ...validRep.slice(0, 40));
   }
   if (obj.walletState) {
-    applyLoadedWalletState(obj.walletState);
+    applyLoadedWalletState(ws.walletState, obj.walletState);
   }
   if (obj.aiProviderRouting) {
     applyLoadedProviderRouting(obj.aiProviderRouting);
   }
   saveLocalState();
   return {
-    sessionsImported: sessions.size,
-    journalImported: journalEntries.length,
-    memoriesImported: memories.length,
+    sessionsImported: ws.sessions.size,
+    journalImported: ws.journalEntries.length,
+    memoriesImported: ws.memories.length,
   };
 }
 
 export function listAnalysisReports(): HistoricalAnalysisReport[] {
-  return analysisReports.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const ws = getWorkspace();
+  return ws.analysisReports.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function getAnalysisReport(id: string): HistoricalAnalysisReport | undefined {
-  return analysisReports.find((r) => r.id === id);
+  return getWorkspace().analysisReports.find((r) => r.id === id);
 }
 
 export function saveAnalysisReport(
   input: Omit<HistoricalAnalysisReport, "id" | "createdAt"> & { id?: string; createdAt?: string }
 ): HistoricalAnalysisReport {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
   const report: HistoricalAnalysisReport = {
     ...input,
+    userId: uid,
     id: input.id || `rep_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     createdAt: input.createdAt || new Date().toISOString(),
   };
-  const existingIdx = analysisReports.findIndex((r) => r.id === report.id);
-  if (existingIdx >= 0) analysisReports.splice(existingIdx, 1);
-  analysisReports.unshift(report);
-  if (analysisReports.length > 40) analysisReports.length = 40;
+  const existingIdx = ws.analysisReports.findIndex((r) => r.id === report.id);
+  if (existingIdx >= 0) ws.analysisReports.splice(existingIdx, 1);
+  ws.analysisReports.unshift(report);
+  if (ws.analysisReports.length > 40) ws.analysisReports.length = 40;
   saveLocalState();
+
+  const compactImage =
+    report.imageDataUrl && report.imageDataUrl.length <= 120_000 ? report.imageDataUrl : undefined;
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.saveAnalysisReport, {
+      reportId: report.id,
+      userId: uid,
+      createdAt: report.createdAt,
+      kind: report.kind,
+      symbol: report.symbol,
+      timeframe: report.timeframe,
+      platform: report.platform,
+      analysisMode: report.analysisMode,
+      direction: report.direction,
+      action: report.action,
+      confidenceScore: report.confidenceScore,
+      summary: report.summary,
+      payloadJson: JSON.stringify(report.payload ?? {}),
+      imageDataUrl: compactImage,
+    })
+  );
+
   return report;
 }
 
 export function deleteAnalysisReport(id: string): boolean {
-  const idx = analysisReports.findIndex((r) => r.id === id);
+  const ws = getWorkspace();
+  const idx = ws.analysisReports.findIndex((r) => r.id === id);
   if (idx < 0) return false;
-  analysisReports.splice(idx, 1);
+  ws.analysisReports.splice(idx, 1);
   saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.deleteAnalysisReport, { reportId: id })
+  );
   return true;
 }
 
 export function listAgentSessions() {
-  return Array.from(sessions.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const ws = getWorkspace();
+  return Array.from(ws.sessions.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function getAgentSession(id: string): AgentSession | undefined {
-  return sessions.get(id);
+  return getWorkspace().sessions.get(id);
 }
 
 export function createAgentSession(title?: string): AgentSession {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
   const id = `sess_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
   const now = new Date().toISOString();
   const s: AgentSession = {
     id,
-    title: title?.trim() || "New Chart Research",
+    userId: uid,
+    title: title?.trim() || "New Signal Research",
     createdAt: now,
     updatedAt: now,
     turns: [],
   };
-  sessions.set(id, s);
+  ws.sessions.set(id, s);
   saveLocalState();
 
   fireConvexWrite(() =>
     convexClient!.mutation(anyApi.tradingMemory.createSession, {
       sessionId: s.id,
+      userId: uid,
       title: s.title,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
@@ -664,14 +1850,20 @@ export function createAgentSession(title?: string): AgentSession {
 }
 
 export function appendSessionTurn(sessionId: string, turn: ChatTurn, maybeTitle?: string): AgentSession {
-  let s = sessions.get(sessionId);
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  let s = ws.sessions.get(sessionId);
   if (!s) {
     s = createAgentSession(maybeTitle);
   }
   if (
     maybeTitle &&
     s.turns.length === 0 &&
-    (s.title === "Chart Analysis Workspace" || s.title === "New Chart Research" || s.title === "New Chat")
+    (s.title === "DPX Signal Studio" ||
+      s.title === "Chart Analysis Workspace" ||
+      s.title === "New Signal Research" ||
+      s.title === "New Chart Research" ||
+      s.title === "New Chat")
   ) {
     s.title = maybeTitle;
   }
@@ -679,9 +1871,24 @@ export function appendSessionTurn(sessionId: string, turn: ChatTurn, maybeTitle?
   s.updatedAt = new Date().toISOString();
   saveLocalState();
 
+  const compactScreenshotReport = turn.screenshotReport
+    ? {
+        ...turn.screenshotReport,
+        verifiedLiveIct: turn.screenshotReport.verifiedLiveIct
+          ? {
+              ...turn.screenshotReport.verifiedLiveIct,
+              bars: Array.isArray(turn.screenshotReport.verifiedLiveIct.bars)
+                ? turn.screenshotReport.verifiedLiveIct.bars.slice(-40)
+                : [],
+            }
+          : null,
+      }
+    : undefined;
+
   fireConvexWrite(() =>
     convexClient!.mutation(anyApi.tradingMemory.appendTurn, {
       sessionId: s!.id,
+      userId: uid,
       maybeTitle,
       turnId: turn.id,
       role: turn.role,
@@ -694,6 +1901,7 @@ export function appendSessionTurn(sessionId: string, turn: ChatTurn, maybeTitle?
       scanResultsJson: turn.scanResults ? JSON.stringify(turn.scanResults) : undefined,
       backtestJson: turn.backtest ? JSON.stringify(turn.backtest) : undefined,
       sourcesJson: turn.sources ? JSON.stringify(turn.sources) : undefined,
+      screenshotReportJson: compactScreenshotReport ? JSON.stringify(compactScreenshotReport) : undefined,
       toolsUsed: turn.toolsUsed,
     })
   );
@@ -701,22 +1909,70 @@ export function appendSessionTurn(sessionId: string, turn: ChatTurn, maybeTitle?
   return s;
 }
 
+export function renameAgentSession(sessionId: string, title: string): AgentSession | null {
+  const ws = getWorkspace();
+  const s = ws.sessions.get(sessionId);
+  if (!s) return null;
+  const clean = title.trim().slice(0, 80);
+  if (!clean) return s;
+  s.title = clean;
+  s.updatedAt = new Date().toISOString();
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.renameSession, {
+      sessionId,
+      title: clean,
+    })
+  );
+  return s;
+}
+
+export function deleteAgentSession(sessionId: string): boolean {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  if (!ws.sessions.has(sessionId)) return false;
+  ws.sessions.delete(sessionId);
+  if (ws.sessions.size === 0) {
+    const now = new Date().toISOString();
+    const id = `sess_${uid.slice(0, 8)}_main`;
+    ws.sessions.set(id, {
+      id,
+      userId: uid,
+      title: "DPX Signal Studio",
+      createdAt: now,
+      updatedAt: now,
+      turns: [],
+    });
+  }
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.deleteSession, {
+      sessionId,
+    })
+  );
+  return true;
+}
+
 export function listJournalEntries(): JournalEntry[] {
-  return journalEntries.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return getWorkspace().journalEntries.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function addJournalEntry(input: Omit<JournalEntry, "id" | "createdAt">): JournalEntry {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
   const entry: JournalEntry = {
     ...input,
+    userId: uid,
     id: `jrn_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     createdAt: new Date().toISOString(),
   };
-  journalEntries.unshift(entry);
+  ws.journalEntries.unshift(entry);
   saveLocalState();
 
   fireConvexWrite(() =>
     convexClient!.mutation(anyApi.tradingMemory.addJournalEntry, {
       entryId: entry.id,
+      userId: uid,
       createdAt: entry.createdAt,
       symbol: entry.symbol,
       timeframe: entry.timeframe,
@@ -743,7 +1999,8 @@ export function updateJournalEntry(
   id: string,
   patch: Partial<Pick<JournalEntry, "outcome" | "pnlPct" | "notes">>
 ): JournalEntry | null {
-  const item = journalEntries.find((e) => e.id === id);
+  const ws = getWorkspace();
+  const item = ws.journalEntries.find((e) => e.id === id);
   if (!item) return null;
   if (patch.outcome) item.outcome = patch.outcome;
   if (typeof patch.pnlPct === "number" && Number.isFinite(patch.pnlPct)) item.pnlPct = patch.pnlPct;
@@ -763,9 +2020,10 @@ export function updateJournalEntry(
 }
 
 export function deleteJournalEntry(id: string): boolean {
-  const idx = journalEntries.findIndex((e) => e.id === id);
+  const ws = getWorkspace();
+  const idx = ws.journalEntries.findIndex((e) => e.id === id);
   if (idx < 0) return false;
-  journalEntries.splice(idx, 1);
+  ws.journalEntries.splice(idx, 1);
   saveLocalState();
 
   fireConvexWrite(() => convexClient!.mutation(anyApi.tradingMemory.deleteJournalEntry, { entryId: id }));
@@ -773,7 +2031,8 @@ export function deleteJournalEntry(id: string): boolean {
 }
 
 export function computeJournalStats() {
-  const closedTrades = journalEntries.filter(
+  const entries = getWorkspace().journalEntries;
+  const closedTrades = entries.filter(
     (e) =>
       e.action !== "Wait" &&
       (e.outcome === "WON" || e.outcome === "LOST" || e.outcome === "BREAKEVEN" || e.outcome === "EXPIRED")
@@ -789,12 +2048,12 @@ export function computeJournalStats() {
     alignedClosed.length > 0
       ? alignedClosed.filter((e) => e.outcome === "WON").length / alignedClosed.length
       : 0;
-  const savedByWait = journalEntries.filter((e) => e.outcome === "SAVED_BY_WAIT").length;
-  const totalWaits = journalEntries.filter((e) => e.action === "Wait").length;
+  const savedByWait = entries.filter((e) => e.outcome === "SAVED_BY_WAIT").length;
+  const totalWaits = entries.filter((e) => e.action === "Wait").length;
 
   return {
-    totalLogged: journalEntries.length,
-    openTrades: journalEntries.filter((e) => e.outcome === "OPEN" && e.action !== "Wait").length,
+    totalLogged: entries.length,
+    openTrades: entries.filter((e) => e.outcome === "OPEN" && e.action !== "Wait").length,
     closedTrades: closedTrades.length,
     winRate: Number((winRate * 100).toFixed(1)),
     expectancyPct: Number(expectancy.toFixed(2)),
@@ -806,16 +2065,17 @@ export function computeJournalStats() {
 
 // --- Paper Wallet Ledger & Live-Trade Readiness Engine ---
 
-function mapSourceForConvex(source: WalletTxSource): "ai_chat" | "journal" | "manual" {
-  if (source === "ai_chat") return "ai_chat";
-  if (source === "journal" || source === "auto_tracker") return "journal";
-  return "manual";
+function mapSourceForConvex(
+  source: WalletTxSource
+): "ai_chat" | "journal" | "manual" | "broker_csv" | "broker_api" | "auto_tracker" {
+  return source;
 }
 
-function syncWalletToConvex(tx?: PaperWalletTransaction): void {
+function syncWalletToConvex(userId: string, walletState: InternalWalletState, tx?: PaperWalletTransaction): void {
   fireConvexWrite(async () => {
     await convexClient!.mutation(anyApi.tradingMemory.upsertWalletState, {
       walletId: walletState.walletId,
+      userId,
       startingBalance: walletState.startingBalance,
       balance: walletState.balance,
       peakBalance: walletState.peakBalance,
@@ -828,6 +2088,7 @@ function syncWalletToConvex(tx?: PaperWalletTransaction): void {
     if (tx) {
       await convexClient!.mutation(anyApi.tradingMemory.addWalletTransaction, {
         txId: tx.id,
+        userId,
         createdAt: tx.createdAt,
         type: tx.type,
         amountUsd: tx.amountUsd,
@@ -836,6 +2097,7 @@ function syncWalletToConvex(tx?: PaperWalletTransaction): void {
         symbol: tx.symbol,
         timeframe: tx.timeframe,
         journalEntryId: tx.journalEntryId,
+        externalRef: tx.externalRef,
         note: tx.note,
         source: mapSourceForConvex(tx.source),
       });
@@ -845,13 +2107,15 @@ function syncWalletToConvex(tx?: PaperWalletTransaction): void {
 
 export function hasImportedFill(externalRef: string): boolean {
   if (!externalRef) return false;
+  const walletState = getWorkspace().walletState;
   if (walletState.importedFillRefs.includes(externalRef)) return true;
   return walletState.transactions.some((t) => t.externalRef === externalRef);
 }
 
 export function getWalletSummary(): PaperWalletState {
+  const walletState = getWorkspace().walletState;
   const netPnlUsd = Number((walletState.totalRealizedProfitUsd - walletState.totalRealizedLossUsd).toFixed(2));
-  const denom = walletState.startingBalance > 0 ? walletState.startingBalance : 10000;
+  const denom = walletState.startingBalance > 0 ? walletState.startingBalance : 15;
   const netReturnPct = Number(((netPnlUsd / denom) * 100).toFixed(2));
   const profitFactor =
     walletState.totalRealizedLossUsd > 0
@@ -895,6 +2159,10 @@ export function recordWalletTradePnl(params: {
   source?: WalletTxSource;
   skipJournalCreation?: boolean;
 }): { transaction: PaperWalletTransaction; wallet: PaperWalletState; journalEntry?: JournalEntry } {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  const walletState = ws.walletState;
+
   const absAmount = Math.abs(Number(params.amountUsd));
   if (!Number.isFinite(absAmount) || absAmount <= 0) {
     throw new Error("amountUsd must be a positive number.");
@@ -937,7 +2205,7 @@ export function recordWalletTradePnl(params: {
     });
     if (patched) linkedEntry = patched;
   } else if (cleanSymbol && !params.skipJournalCreation) {
-    const openMatch = journalEntries.find(
+    const openMatch = ws.journalEntries.find(
       (e) =>
         e.outcome === "OPEN" &&
         e.action !== "Wait" &&
@@ -951,6 +2219,7 @@ export function recordWalletTradePnl(params: {
       });
       if (patched) linkedEntry = patched;
     } else {
+      const userRiskPct = usersById.get(uid)?.defaultRiskPct ?? 1.0;
       linkedEntry = addJournalEntry({
         symbol: cleanSymbol,
         timeframe: (params.timeframe || "4h").trim(),
@@ -966,12 +2235,12 @@ export function recordWalletTradePnl(params: {
         stopLoss: "N/A",
         takeProfit: "N/A",
         holdingPeriod: "Closed",
-        riskUsd: Number((balanceBefore * 0.01).toFixed(2)),
+        riskUsd: Number(((balanceBefore * userRiskPct) / 100).toFixed(2)),
         outcome: params.kind === "profit" ? "WON" : "LOST",
         pnlPct,
         notes:
           params.note ||
-          `${params.kind === "profit" ? "Profit" : "Loss"} of $${absAmount.toFixed(2)} recorded in paper wallet.`,
+          `${params.kind === "profit" ? "Profit" : "Loss"} of $${absAmount.toFixed(2)} recorded in wallet.`,
       });
     }
   }
@@ -1002,7 +2271,7 @@ export function recordWalletTradePnl(params: {
 
   walletState.transactions.unshift(tx);
   saveLocalState();
-  syncWalletToConvex(tx);
+  syncWalletToConvex(uid, walletState, tx);
 
   return {
     transaction: tx,
@@ -1017,6 +2286,10 @@ export function updateWalletBalance(params: {
   note?: string;
   source?: WalletTxSource;
 }): { transaction: PaperWalletTransaction; wallet: PaperWalletState } {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  const walletState = ws.walletState;
+
   const amt = Number(params.amountUsd);
   if (!Number.isFinite(amt) || amt < 0) {
     throw new Error("amountUsd must be a non-negative number.");
@@ -1029,7 +2302,7 @@ export function updateWalletBalance(params: {
   let delta = 0;
 
   if (params.action === "reset") {
-    const newStart = amt > 0 ? amt : 10000;
+    const newStart = amt >= 15 ? amt : amt > 0 ? amt : 100;
     walletState.startingBalance = Number(newStart.toFixed(2));
     walletState.balance = Number(newStart.toFixed(2));
     walletState.peakBalance = Number(newStart.toFixed(2));
@@ -1040,6 +2313,13 @@ export function updateWalletBalance(params: {
     balanceAfter = walletState.balance;
     delta = Number((balanceAfter - balanceBefore).toFixed(2));
     txType = "reset";
+
+    const userRec = usersById.get(uid);
+    if (userRec && newStart >= 15) {
+      userRec.startingCapitalUsd = walletState.startingBalance;
+      userRec.updatedAt = now;
+      syncUserToConvex(userRec);
+    }
   } else if (params.action === "set_balance") {
     balanceAfter = Number(amt.toFixed(2));
     delta = Number((balanceAfter - balanceBefore).toFixed(2));
@@ -1080,18 +2360,18 @@ export function updateWalletBalance(params: {
     note:
       params.note?.trim() ||
       (params.action === "reset"
-        ? `Reset paper wallet to $${balanceAfter.toFixed(2)}`
+        ? `Set starting wallet capital to $${balanceAfter.toFixed(2)}`
         : params.action === "set_balance"
-          ? `Set paper wallet balance to $${balanceAfter.toFixed(2)}`
+          ? `Set wallet balance to $${balanceAfter.toFixed(2)}`
           : params.action === "deposit"
-            ? `Deposited $${amt.toFixed(2)} to paper wallet`
-            : `Withdrew $${amt.toFixed(2)} from paper wallet`),
+            ? `Deposited $${amt.toFixed(2)} to wallet`
+            : `Withdrew $${amt.toFixed(2)} from wallet`),
     source: params.source ?? "manual",
   };
 
   walletState.transactions.unshift(tx);
   saveLocalState();
-  syncWalletToConvex(tx);
+  syncWalletToConvex(uid, walletState, tx);
 
   return { transaction: tx, wallet: getWalletSummary() };
 }
@@ -1153,7 +2433,6 @@ export function computeLiveReadiness(): LiveReadinessReport {
   const passedCount = checks.filter((c) => c.passed).length;
   const blockers = checks.filter((c) => !c.passed).map((c) => `${c.label}: ${c.actual} (need ${c.target})`);
 
-  // Weighted readiness score 0..100
   let score = 0;
   score += Math.min(30, Math.round((sampleTrades / 15) * 30));
   if (hasProfitFactor) score += 25;
@@ -1172,21 +2451,21 @@ export function computeLiveReadiness(): LiveReadinessReport {
     verdict = "READY_FOR_SMALL_LIVE";
     recommendedLiveRiskPct = wallet.maxDrawdownPct <= 8 && sampleTrades >= 25 ? 0.75 : 0.5;
     headline = `Ready for Small Live Capital (${sampleTrades} trades, PF ${wallet.profitFactor === 99 ? "∞" : pf.toFixed(2)}, ${wallet.netPnlUsd >= 0 ? "+" : ""}$${wallet.netPnlUsd.toFixed(2)})`;
-    guidance = `All 5 paper-to-live gates passed. You can transition cautiously with ${recommendedLiveRiskPct}% risk per trade on live capital while keeping losses capped.`;
+    guidance = `All 5 readiness gates passed. Maintain strict ${recommendedLiveRiskPct}% risk per trade on your $${wallet.balance.toFixed(2)} capital.`;
   } else if (sampleTrades >= 8 && hasNetProfit && hasDrawdownControl && hasStreakControl && passedCount >= 3) {
     verdict = "CAUTION";
     recommendedLiveRiskPct = 0.25;
     headline = `Approaching Live Readiness (${passedCount}/5 gates passed)`;
     guidance =
-      "Early positive expectancy detected, but sample size or profit factor is not yet statistically proven. Stay on paper until 15+ trades, or limit any live test to 0.25% micro-risk.";
+      "Early positive expectancy detected, but sample size or profit factor is not yet proven. Stay disciplined until 15+ trades.";
   } else {
     verdict = "NOT_READY";
     recommendedLiveRiskPct = 0;
-    headline = `Stay on Paper Trading (${passedCount}/5 gates passed)`;
+    headline = `Paper Calibration Active (${passedCount}/5 gates passed)`;
     guidance =
       wallet.consecutiveLosses >= 3
-        ? "Loss-streak circuit breaker active (3+ losses in a row). Pause, review mistakes in AI Memory, and rebuild consistency on paper before risking real money."
-        : "Do not deploy live capital yet. Log at least 15 paper trades with positive net profit, PF >= 1.25, and drawdown under 15% first.";
+        ? "Loss-streak circuit breaker active (3+ losses in a row). Pause, review AI Memory lessons, and protect your capital."
+        : "Log at least 15 simulated trades with positive net return, PF >= 1.25, and max drawdown under 15% to unlock high-conviction live readiness.";
   }
 
   return {
@@ -1204,7 +2483,7 @@ export function computeLiveReadiness(): LiveReadinessReport {
 
 export function listMemories(filter?: { symbol?: string; category?: MemoryCategory }): TradingMemory[] {
   const symNorm = filter?.symbol?.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-  return memories
+  return getWorkspace().memories
     .filter((m) => {
       if (filter?.category && m.category !== filter.category) return false;
       if (symNorm) {
@@ -1218,31 +2497,34 @@ export function listMemories(filter?: { symbol?: string; category?: MemoryCatego
 }
 
 export function addMemory(input: Omit<TradingMemory, "id" | "createdAt">): TradingMemory {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
   const normalizedSymbol = (input.symbol || "GLOBAL").trim().toUpperCase() || "GLOBAL";
-  // Prevent exact duplicate memory titles/lessons on the same sourceRefId
   if (input.sourceRefId) {
-    const existingIdx = memories.findIndex(
+    const existingIdx = ws.memories.findIndex(
       (m) => m.sourceRefId === input.sourceRefId && m.category === input.category
     );
     if (existingIdx >= 0) {
-      memories.splice(existingIdx, 1);
+      ws.memories.splice(existingIdx, 1);
     }
   }
 
   const mem: TradingMemory = {
     ...input,
+    userId: uid,
     symbol: normalizedSymbol,
     timeframe: (input.timeframe || "ALL").trim().toUpperCase(),
     importance: Math.min(5, Math.max(1, Math.round(input.importance || 3))),
     id: `mem_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     createdAt: new Date().toISOString(),
   };
-  memories.unshift(mem);
+  ws.memories.unshift(mem);
   saveLocalState();
 
   fireConvexWrite(() =>
     convexClient!.mutation(anyApi.tradingMemory.addMemory, {
       memoryId: mem.id,
+      userId: uid,
       createdAt: mem.createdAt,
       category: mem.category,
       symbol: mem.symbol,
@@ -1260,9 +2542,10 @@ export function addMemory(input: Omit<TradingMemory, "id" | "createdAt">): Tradi
 }
 
 export function deleteMemory(id: string): boolean {
-  const idx = memories.findIndex((m) => m.id === id);
+  const ws = getWorkspace();
+  const idx = ws.memories.findIndex((m) => m.id === id);
   if (idx < 0) return false;
-  memories.splice(idx, 1);
+  ws.memories.splice(idx, 1);
   saveLocalState();
 
   fireConvexWrite(() => convexClient!.mutation(anyApi.tradingMemory.deleteMemory, { memoryId: id }));
@@ -1273,12 +2556,13 @@ export function buildCrossSessionLearningContext(params?: {
   focusSymbol?: string;
   excludeSessionId?: string;
 }): string {
+  const ws = getWorkspace();
+  const profile = getCurrentUserProfile();
   const focusNorm = (params?.focusSymbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   const wallet = getWalletSummary();
   const readiness = computeLiveReadiness();
 
-  // 1. Prioritize relevant & high-importance memories
-  const rankedMemories = memories
+  const rankedMemories = ws.memories
     .slice()
     .sort((a, b) => {
       const aMatch = focusNorm && a.symbol.replace(/[^A-Z0-9]/g, "") === focusNorm ? 2 : 0;
@@ -1289,12 +2573,8 @@ export function buildCrossSessionLearningContext(params?: {
     })
     .slice(0, 10);
 
-  // 2. Pull recent losing & closed journal trades (especially mistakes!)
-  const closedTrades = journalEntries
-    .filter((e) => e.outcome !== "OPEN")
-    .slice(0, 8);
+  const closedTrades = ws.journalEntries.filter((e) => e.outcome !== "OPEN").slice(0, 8);
 
-  // 3. Pull highlights from PREVIOUS chat sessions so AI remembers across chats
   const pastChatSnippets: string[] = [];
   const sortedSessions = listAgentSessions().filter((s) => s.id !== params?.excludeSessionId);
   for (const s of sortedSessions.slice(0, 5)) {
@@ -1314,9 +2594,21 @@ export function buildCrossSessionLearningContext(params?: {
 
   const sections: string[] = [];
 
+  if (profile) {
+    sections.push(
+      `TRADER PROFILE:\n` +
+        `- Name: ${profile.displayName} (@${profile.handle}) | Experience: ${profile.experienceLevel} | Style: ${profile.tradingStyle}\n` +
+        `- Preferred Markets: ${profile.preferredMarkets.join(", ")} | Primary Platform: ${profile.preferredPlatform} | Default Risk/Trade: ${profile.defaultRiskPct}%`
+    );
+  }
+
+  const riskPct = profile?.defaultRiskPct ?? 1.0;
+  const maxRiskUsd = Number(((wallet.balance * riskPct) / 100).toFixed(2));
+
   sections.push(
-    `PAPER WALLET & LIVE-TRADE READINESS:\n` +
-      `- Current Balance: $${wallet.balance.toFixed(2)} (Start: $${wallet.startingBalance.toFixed(2)}, Peak: $${wallet.peakBalance.toFixed(2)})\n` +
+    `TRADER WALLET & LIVE-TRADE READINESS:\n` +
+      `- Current Wallet Balance: $${wallet.balance.toFixed(2)} (Starting Capital: $${wallet.startingBalance.toFixed(2)}, Peak: $${wallet.peakBalance.toFixed(2)})\n` +
+      `- Target Risk Per Trade (${riskPct}%): $${maxRiskUsd.toFixed(2)} — ALWAYS calibrate signal lot/unit sizing, stop-loss dollar risk, and platform tips to this exact $${wallet.balance.toFixed(2)} account size!\n` +
       `- Realized Net P&L: ${wallet.netPnlUsd >= 0 ? "+" : ""}$${wallet.netPnlUsd.toFixed(2)} (${wallet.netReturnPct >= 0 ? "+" : ""}${wallet.netReturnPct}%) | Profit: +$${wallet.totalRealizedProfitUsd.toFixed(2)} | Loss: -$${wallet.totalRealizedLossUsd.toFixed(2)}\n` +
       `- Max Drawdown: ${wallet.maxDrawdownPct}% | Current Drawdown: ${wallet.currentDrawdownPct}% | Consecutive Losses: ${wallet.consecutiveLosses}\n` +
       `- Live Readiness Verdict: ${readiness.verdict} (Score ${readiness.score}/100) — ${readiness.headline}`
@@ -1352,3 +2644,292 @@ export function buildCrossSessionLearningContext(params?: {
 
   return sections.join("\n\n");
 }
+
+// --- Notifications & Autonomous AI Radar Preferences ---
+
+export function subscribeUserNotifications(
+  userId: string,
+  listener: (notif: TradeNotification) => void
+): () => void {
+  const channel = `notif:${userId}`;
+  notificationBus.on(channel, listener);
+  return () => {
+    notificationBus.off(channel, listener);
+  };
+}
+
+export function listNotifications(limit = 80): TradeNotification[] {
+  const ws = getWorkspace();
+  return ws.notifications
+    .slice()
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, limit);
+}
+
+export function getUnreadNotificationCount(): number {
+  return getWorkspace().notifications.filter((n) => !n.isRead).length;
+}
+
+async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Promise<void> {
+  const resendKey = (process.env.RESEND_API_KEY || "").trim();
+  if (!resendKey) return;
+  const ws = getWorkspace(userId);
+  if (!ws.alertPreferences.emailAlertsEnabled) return;
+  const user = usersById.get(userId);
+  if (!user?.email) return;
+
+  const fromAddr = (process.env.EMAIL_FROM || "DPX Trading Signals <onboarding@resend.dev>").trim();
+  const appUrl = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  const badgeColor =
+    notif.bias === "Bullish" ? "#10b981" : notif.bias === "Bearish" ? "#f43f5e" : "#a3a3a3";
+
+  const html = `
+    <div style="font-family:system-ui,-apple-system,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#0a0a0a;color:#f5f5f5;border-radius:12px;border:1px solid #262626">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;color:${badgeColor};text-transform:uppercase">
+        DPX AI Market Radar · ${notif.bias} ${notif.action}
+      </div>
+      <h2 style="margin:8px 0 12px;font-size:18px;color:#fff">${notif.title}</h2>
+      <p style="font-size:14px;line-height:1.55;color:#d4d4d4">${notif.message}</p>
+      ${
+        notif.entryZone || notif.stopLoss || notif.takeProfit
+          ? `<div style="margin:16px 0;padding:12px;background:#000;border:1px solid #262626;border-radius:8px;font-size:12px;color:#e5e5e5">
+              <div><strong>Entry Zone:</strong> ${notif.entryZone || "—"}</div>
+              <div><strong>Stop Loss:</strong> ${notif.stopLoss || "—"}</div>
+              <div><strong>Take Profit:</strong> ${notif.takeProfit || "—"}</div>
+              <div><strong>Confidence:</strong> ${notif.confidenceScore}%${notif.riskRewardRatio ? ` · R:R ${notif.riskRewardRatio}:1` : ""}</div>
+            </div>`
+          : ""
+      }
+      ${
+        notif.aiReasoning
+          ? `<p style="font-size:12px;color:#a3a3a3;line-height:1.5">${notif.aiReasoning}</p>`
+          : ""
+      }
+      ${
+        appUrl
+          ? `<p style="margin-top:20px"><a href="${appUrl}" style="display:inline-block;background:#10b981;color:#000;font-weight:700;padding:10px 18px;border-radius:8px;text-decoration:none;font-size:13px">Open DPX Signal Studio</a></p>`
+          : ""
+      }
+    </div>
+  `;
+
+  try {
+    await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromAddr,
+        to: [user.email],
+        subject: `[DPX Alert] ${notif.symbol} ${notif.timeframe} · ${notif.action} (${notif.confidenceScore}%)`,
+        html,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    // non-fatal alert dispatch failure
+  }
+}
+
+export function addNotification(
+  input: Omit<TradeNotification, "id" | "createdAt" | "isRead" | "userId"> & {
+    dedupeMinutes?: number;
+  }
+): TradeNotification | null {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  const dedupeWindowMs = (input.dedupeMinutes ?? 45) * 60_000;
+
+  if (dedupeWindowMs > 0) {
+    const cutoff = Date.now() - dedupeWindowMs;
+    const dup = ws.notifications.find(
+      (n) =>
+        n.kind === input.kind &&
+        n.symbol.toUpperCase() === input.symbol.toUpperCase() &&
+        n.timeframe.toLowerCase() === input.timeframe.toLowerCase() &&
+        n.action === input.action &&
+        Date.parse(n.createdAt) >= cutoff
+    );
+    if (dup) {
+      return null;
+    }
+  }
+
+  const notif: TradeNotification = {
+    id: `ntf_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+    userId: uid,
+    createdAt: new Date().toISOString(),
+    kind: input.kind,
+    bias: input.bias,
+    action: input.action,
+    symbol: input.symbol.toUpperCase(),
+    timeframe: input.timeframe,
+    title: input.title,
+    message: input.message,
+    confidenceScore: Math.max(0, Math.min(100, Math.round(input.confidenceScore))),
+    entryZone: input.entryZone,
+    stopLoss: input.stopLoss,
+    takeProfit: input.takeProfit,
+    riskRewardRatio: input.riskRewardRatio,
+    source: input.source,
+    aiReasoning: input.aiReasoning,
+    isRead: false,
+  };
+
+  ws.notifications.unshift(notif);
+  if (ws.notifications.length > 120) {
+    ws.notifications.splice(120);
+  }
+  saveLocalState();
+
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+      notificationId: notif.id,
+      userId: uid,
+      createdAt: notif.createdAt,
+      kind: notif.kind,
+      bias: notif.bias,
+      action: notif.action,
+      symbol: notif.symbol,
+      timeframe: notif.timeframe,
+      title: notif.title,
+      message: notif.message,
+      confidenceScore: notif.confidenceScore,
+      entryZone: notif.entryZone,
+      stopLoss: notif.stopLoss,
+      takeProfit: notif.takeProfit,
+      riskRewardRatio: notif.riskRewardRatio,
+      source: notif.source,
+      aiReasoning: notif.aiReasoning,
+      isRead: notif.isRead,
+    })
+  );
+
+  notificationBus.emit(`notif:${uid}`, notif);
+  if (notif.kind !== "system") {
+    void maybeSendEmailAlert(uid, notif);
+  }
+
+  return notif;
+}
+
+export function markNotificationRead(id: string, isRead = true): boolean {
+  const ws = getWorkspace();
+  const item = ws.notifications.find((n) => n.id === id);
+  if (!item) return false;
+  item.isRead = isRead;
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.markNotificationRead, {
+      notificationId: id,
+      isRead,
+    })
+  );
+  return true;
+}
+
+export function markAllNotificationsRead(): void {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  for (const n of ws.notifications) {
+    n.isRead = true;
+  }
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.markAllNotificationsRead, { userId: uid })
+  );
+}
+
+export function deleteNotification(id: string): boolean {
+  const ws = getWorkspace();
+  const idx = ws.notifications.findIndex((n) => n.id === id);
+  if (idx < 0) return false;
+  ws.notifications.splice(idx, 1);
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.deleteNotification, { notificationId: id })
+  );
+  return true;
+}
+
+export function clearNotifications(): void {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  ws.notifications.splice(0, ws.notifications.length);
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.clearUserNotifications, { userId: uid })
+  );
+}
+
+export function getAlertPreferences(): AutoAlertPreferences {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  return { ...ws.alertPreferences, userId: uid };
+}
+
+export function updateAlertPreferences(
+  patch: Partial<
+    Pick<
+      AutoAlertPreferences,
+      | "enabled"
+      | "intervalMinutes"
+      | "minConfidence"
+      | "markets"
+      | "timeframes"
+      | "browserPushEnabled"
+      | "emailAlertsEnabled"
+      | "lastScanAt"
+    >
+  >
+): AutoAlertPreferences {
+  const uid = getCurrentUserId();
+  const ws = getWorkspace(uid);
+  const prefs = ws.alertPreferences;
+
+  if (typeof patch.enabled === "boolean") prefs.enabled = patch.enabled;
+  if (typeof patch.intervalMinutes === "number" && Number.isFinite(patch.intervalMinutes)) {
+    prefs.intervalMinutes = Math.max(5, Math.min(60, Math.round(patch.intervalMinutes)));
+  }
+  if (typeof patch.minConfidence === "number" && Number.isFinite(patch.minConfidence)) {
+    prefs.minConfidence = Math.max(45, Math.min(95, Math.round(patch.minConfidence)));
+  }
+  if (Array.isArray(patch.markets) && patch.markets.length > 0) {
+    prefs.markets = patch.markets.map((m) => String(m).trim()).filter(Boolean).slice(0, 6);
+  }
+  if (Array.isArray(patch.timeframes) && patch.timeframes.length > 0) {
+    prefs.timeframes = patch.timeframes.map((t) => String(t).trim()).filter(Boolean).slice(0, 5);
+  }
+  if (typeof patch.browserPushEnabled === "boolean") {
+    prefs.browserPushEnabled = patch.browserPushEnabled;
+  }
+  if (typeof patch.emailAlertsEnabled === "boolean") {
+    prefs.emailAlertsEnabled = patch.emailAlertsEnabled;
+  }
+  if (typeof patch.lastScanAt === "string") {
+    prefs.lastScanAt = patch.lastScanAt;
+  }
+  prefs.updatedAt = new Date().toISOString();
+  prefs.userId = uid;
+
+  saveLocalState();
+  fireConvexWrite(() =>
+    convexClient!.mutation(anyApi.tradingMemory.upsertAlertPreferences, {
+      userId: uid,
+      enabled: prefs.enabled,
+      intervalMinutes: prefs.intervalMinutes,
+      minConfidence: prefs.minConfidence,
+      markets: prefs.markets,
+      timeframes: prefs.timeframes,
+      browserPushEnabled: prefs.browserPushEnabled,
+      emailAlertsEnabled: prefs.emailAlertsEnabled,
+      lastScanAt: prefs.lastScanAt,
+      updatedAt: prefs.updatedAt,
+    })
+  );
+
+  return { ...prefs };
+}
+

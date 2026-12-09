@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { Router, Request, Response } from "express";
+import { benchmarkAlphasOnLiveMarket } from "../server/liveQuant.js";
 import { alphaBenchJobs, alphaCompareJobs, alphasCatalog } from "../store.js";
 
 export const alphaRouter = Router();
@@ -149,7 +150,14 @@ alphaRouter.get("/alpha/:alpha_id", (req: Request, res: Response) => {
   });
 });
 
-alphaRouter.post("/alpha/bench", (req: Request, res: Response) => {
+const BENCH_UNIVERSE_SYMBOLS: Record<string, string[]> = {
+  sp500: ["SPY", "QQQ", "NVDA", "AAPL"],
+  csi300: ["FXI", "MCHI"],
+  nifty100: ["INDA", "INFY"],
+  "btc-usdt": ["BTCUSDT", "ETHUSDT"],
+};
+
+alphaRouter.post("/alpha/bench", async (req: Request, res: Response) => {
   const { zoo, universe, period, top = 20, alpha_id } = req.body || {};
   if (!zoo || !VALID_ZOOS.has(zoo)) {
     res.status(400).json({ detail: "unknown or missing zoo" });
@@ -169,39 +177,47 @@ alphaRouter.post("/alpha/bench", (req: Request, res: Response) => {
 
   const matching = alphasCatalog.filter((a) => a.zoo === zoo && (!alpha_id || a.id === alpha_id));
   const jobId = crypto.randomUUID().replace(/-/g, "");
-  const scored = matching.map((a, idx) => ({
-    alpha_id: a.id,
-    nickname: a.nickname,
-    ic_mean: Number((0.042 - idx * 0.008).toFixed(4)),
-    ir: Number((0.68 - idx * 0.11).toFixed(3)),
-    ic_positive_ratio: Number((0.62 - idx * 0.03).toFixed(3)),
-  }));
+  try {
+    const syms = BENCH_UNIVERSE_SYMBOLS[String(universe)] || ["SPY", "QQQ"];
+    const bench = await benchmarkAlphasOnLiveMarket({
+      alphaIds: matching.map((m) => m.id),
+      universeSymbols: syms,
+    });
+    const scored = bench.rows
+      .map((r) => ({
+        ...r,
+        nickname: matching.find((m) => m.id === r.alpha_id)?.nickname || r.alpha_id,
+      }))
+      .sort((a, b) => Math.abs(b.ir) - Math.abs(a.ir));
 
-  alphaBenchJobs.set(jobId, {
-    job_id: jobId,
-    status: "done",
-    zoo,
-    universe,
-    period: period || "2024-01-01:2026-11-28",
-    top,
-    created_at: new Date().toISOString(),
-    progress: { stage: "done", n_done: matching.length, n_total: matching.length, current_alpha_id: null },
-    result: {
-      alive: scored.length,
-      reversed: 0,
-      dead: 0,
-      skipped: 0,
-      n_alphas_tested: scored.length,
-      top5_by_ir: scored.slice(0, 5),
-      meta: { universe, data_source: "in-memory-benchmark" },
-    },
-    error: null,
-  });
+    alphaBenchJobs.set(jobId, {
+      job_id: jobId,
+      status: "done",
+      zoo,
+      universe,
+      period: period || "live-220d",
+      top,
+      created_at: new Date().toISOString(),
+      progress: { stage: "done", n_done: matching.length, n_total: matching.length, current_alpha_id: null },
+      result: {
+        alive: scored.filter((s) => s.ir > 0).length,
+        reversed: scored.filter((s) => s.ir < -0.2).length,
+        dead: scored.filter((s) => Math.abs(s.ir) <= 0.2).length,
+        skipped: 0,
+        n_alphas_tested: scored.length,
+        top5_by_ir: scored.slice(0, 5),
+        meta: { universe, data_source: bench.sources.join(" | ") },
+      },
+      error: null,
+    });
 
-  res.status(202).json({ status: "ok", job_id: jobId });
+    res.status(202).json({ status: "ok", job_id: jobId });
+  } catch (err) {
+    res.status(502).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
 });
 
-alphaRouter.post("/alpha/compare", (req: Request, res: Response) => {
+alphaRouter.post("/alpha/compare", async (req: Request, res: Response) => {
   const { alpha_ids, universe, period, sort = "ir" } = req.body || {};
   if (!Array.isArray(alpha_ids) || alpha_ids.length < 2) {
     res.status(400).json({ detail: "need at least 2 distinct alpha_ids to compare" });
@@ -214,31 +230,37 @@ alphaRouter.post("/alpha/compare", (req: Request, res: Response) => {
   }
 
   const jobId = crypto.randomUUID().replace(/-/g, "");
-  const ranking = alpha_ids.map((aid: string, idx: number) => ({
-    alpha_id: aid,
-    ic_mean: Number((0.045 - idx * 0.009).toFixed(4)),
-    ir: Number((0.72 - idx * 0.12).toFixed(3)),
-    ic_positive_ratio: Number((0.61 - idx * 0.04).toFixed(3)),
-    ic_count: 250,
-  }));
+  try {
+    const syms = BENCH_UNIVERSE_SYMBOLS[String(universe)] || ["SPY", "QQQ"];
+    const bench = await benchmarkAlphasOnLiveMarket({
+      alphaIds: alpha_ids.map(String),
+      universeSymbols: syms,
+    });
+    const ranking = [...bench.rows].sort((a, b) =>
+      sort === "ic_mean" ? b.ic_mean - a.ic_mean : b.ir - a.ir
+    );
 
-  alphaCompareJobs.set(jobId, {
-    job_id: jobId,
-    status: "done",
-    alpha_ids,
-    universe,
-    period: period || "2024-01-01:2026-11-28",
-    sort,
-    created_at: new Date().toISOString(),
-    progress: { stage: "done", n_done: alpha_ids.length, n_total: alpha_ids.length, current_alpha_id: null },
-    result: {
-      ranking,
-      skipped: [],
-    },
-    error: null,
-  });
+    alphaCompareJobs.set(jobId, {
+      job_id: jobId,
+      status: "done",
+      alpha_ids,
+      universe,
+      period: period || "live-220d",
+      sort,
+      created_at: new Date().toISOString(),
+      progress: { stage: "done", n_done: alpha_ids.length, n_total: alpha_ids.length, current_alpha_id: null },
+      result: {
+        ranking,
+        skipped: [],
+        data_source: bench.sources.join(" | "),
+      },
+      error: null,
+    });
 
-  res.status(202).json({ status: "ok", job_id: jobId });
+    res.status(202).json({ status: "ok", job_id: jobId });
+  } catch (err) {
+    res.status(502).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 alphaRouter.get("/alpha/bench/:job_id/stream", (_req: Request, res: Response) => {

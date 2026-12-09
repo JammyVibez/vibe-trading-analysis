@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { fetchJsonWithWarmup } from "../apiClient";
 
 interface AlphaSummary {
   id: string;
@@ -91,6 +92,7 @@ export const QuantStudioView: React.FC = () => {
   const [vol, setVol] = useState(0.32);
   const qty = 1;
   const [optResult, setOptResult] = useState<OptionsPayoffResponse | null>(null);
+  const [optSyncNote, setOptSyncNote] = useState<string>("Syncing live spot...");
 
   const loadCorrelation = async () => {
     setCorrLoading(true);
@@ -102,10 +104,9 @@ export const QuantStudioView: React.FC = () => {
         method: "pearson",
         include_regime: "true",
       });
-      const resp = await fetch(`/correlation/analysis?${qs.toString()}`);
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Correlation failed");
-      setCorrData(data);
+      const { ok, data } = await fetchJsonWithWarmup(`/correlation/analysis?${qs.toString()}`);
+      if (!ok) throw new Error(data.detail || "Correlation failed");
+      setCorrData(data as CorrelationResponse);
     } catch (err) {
       setCorrError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -115,24 +116,23 @@ export const QuantStudioView: React.FC = () => {
 
   const loadAlphas = async (zoo: string) => {
     const qs = zoo !== "all" ? `?zoo=${encodeURIComponent(zoo)}&limit=100` : "?limit=100";
-    const resp = await fetch(`/alpha/list${qs}`);
-    if (resp.ok) {
-      const data = await resp.json();
+    const { ok, data } = await fetchJsonWithWarmup(`/alpha/list${qs}`);
+    if (ok) {
       setAlphas(data.alphas || []);
     }
   };
 
   const openAlpha = async (id: string) => {
     setEvalResult(null);
-    const resp = await fetch(`/alpha/${encodeURIComponent(id)}`);
-    if (resp.ok) setSelectedAlpha(await resp.json());
+    const { ok, data } = await fetchJsonWithWarmup(`/alpha/${encodeURIComponent(id)}`);
+    if (ok) setSelectedAlpha(data as AlphaDetail);
   };
 
   const evaluateAlphaLive = async () => {
     if (!selectedAlpha || !evalSymbol.trim()) return;
     setEvalLoading(true);
     try {
-      const resp = await fetch("/api/alpha/evaluate", {
+      const { ok, data } = await fetchJsonWithWarmup("/api/alpha/evaluate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -141,7 +141,7 @@ export const QuantStudioView: React.FC = () => {
           timeframe: evalTf,
         }),
       });
-      if (resp.ok) setEvalResult(await resp.json());
+      if (ok) setEvalResult(data as AlphaEvalResult);
     } finally {
       setEvalLoading(false);
     }
@@ -150,7 +150,7 @@ export const QuantStudioView: React.FC = () => {
   const runOptions = async (overrideSpot?: number, overrideStrike?: number) => {
     const s = overrideSpot ?? spot;
     const k = overrideStrike ?? strike;
-    const resp = await fetch("/options/payoff", {
+    const { ok, data } = await fetchJsonWithWarmup("/options/payoff", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -161,19 +161,25 @@ export const QuantStudioView: React.FC = () => {
         legs: [{ option_type: optType, strike: k, qty }],
       }),
     });
-    if (resp.ok) setOptResult(await resp.json());
+    if (ok) setOptResult(data as OptionsPayoffResponse);
   };
 
   const fetchLiveSpotForOptions = async () => {
     if (!optSymbol.trim()) return;
-    const resp = await fetch(`/api/market-data?symbol=${encodeURIComponent(optSymbol.trim())}&timeframe=1d`);
-    if (!resp.ok) return;
-    const data = await resp.json();
+    setOptSyncNote("Fetching live market price...");
+    const { ok, data } = await fetchJsonWithWarmup(
+      `/api/market-data?symbol=${encodeURIComponent(optSymbol.trim())}&timeframe=1d`
+    );
+    if (!ok) {
+      setOptSyncNote("Could not reach live feed — manual spot active.");
+      return;
+    }
     const liveSpot = Number(data?.quant?.lastPrice);
     if (liveSpot > 0) {
       const roundedStrike = Number((liveSpot * 1.03).toFixed(2));
       setSpot(liveSpot);
       setStrike(roundedStrike);
+      setOptSyncNote(`Synced ${data?.quant?.symbol || optSymbol}: $${liveSpot} (${data?.quant?.source || "live feed"})`);
       await runOptions(liveSpot, roundedStrike);
     }
   };
@@ -216,18 +222,18 @@ export const QuantStudioView: React.FC = () => {
           y1={zeroY}
           y2={zeroY}
           stroke="currentColor"
-          className="text-slate-300 dark:text-slate-700"
+          className="text-neutral-300 dark:text-neutral-700"
           strokeDasharray="4 3"
         />
-        <text x={6} y={zeroY + 3} fontSize={10} className="fill-slate-500 font-mono">
+        <text x={6} y={zeroY + 3} fontSize={10} className="fill-neutral-500 font-mono">
           $0
         </text>
-        <path d={curPath} fill="none" stroke="#6366f1" strokeWidth={1.6} strokeDasharray="3 2" />
-        <path d={expPath} fill="none" stroke="#0284c7" strokeWidth={2} />
-        <text x={padL} y={H - 6} fontSize={10} className="fill-slate-400 font-mono">
+        <path d={curPath} fill="none" stroke="#a3a3a3" strokeWidth={1.6} strokeDasharray="3 2" />
+        <path d={expPath} fill="none" stroke="#10b981" strokeWidth={2} />
+        <text x={padL} y={H - 6} fontSize={10} className="fill-neutral-400 font-mono">
           Spot {res.spot_grid[0]}
         </text>
-        <text x={W - padR - 64} y={H - 6} fontSize={10} className="fill-slate-400 font-mono">
+        <text x={W - padR - 64} y={H - 6} fontSize={10} className="fill-neutral-400 font-mono">
           Spot {res.spot_grid[res.spot_grid.length - 1]}
         </text>
       </svg>
@@ -250,8 +256,8 @@ export const QuantStudioView: React.FC = () => {
             onClick={() => setTab(t.id)}
             className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer transition ${
               tab === t.id
-                ? "bg-slate-900 text-white border-slate-900 dark:bg-sky-500 dark:text-slate-950 dark:border-sky-500"
-                : "border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111722] text-slate-600 dark:text-slate-300"
+                ? "bg-neutral-900 text-white border-neutral-900 dark:bg-emerald-500 dark:text-neutral-950 dark:border-emerald-500"
+                : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300"
             }`}
           >
             {t.label}
@@ -260,21 +266,21 @@ export const QuantStudioView: React.FC = () => {
       </div>
 
       {tab === "correlation" && (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] p-4 sm:p-5 space-y-4">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-end gap-3">
             <div className="flex-1">
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
                 Live Asset Codes (Binance / OKX / Bybit / Yahoo)
               </label>
               <input
                 type="text"
                 value={codes}
                 onChange={(e) => setCodes(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono"
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono"
               />
             </div>
             <div className="w-full sm:w-28">
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
                 Lookback Days
               </label>
               <input
@@ -283,14 +289,14 @@ export const QuantStudioView: React.FC = () => {
                 min={14}
                 max={365}
                 onChange={(e) => setDays(Number(e.target.value) || 90)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
               />
             </div>
             <button
               type="button"
               onClick={loadCorrelation}
               disabled={corrLoading}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold cursor-pointer"
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer"
             >
               {corrLoading && <Loader2 className="w-4 h-4 animate-spin" />}
               Compute Live Matrix
@@ -305,10 +311,10 @@ export const QuantStudioView: React.FC = () => {
 
           {corrData && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
                 <span>
                   Current Regime:{" "}
-                  <strong className="text-slate-900 dark:text-slate-100 font-mono">
+                  <strong className="text-neutral-900 dark:text-neutral-100 font-mono">
                     {corrData.regime?.current_regime ?? "N/A"}
                   </strong>
                 </span>
@@ -321,19 +327,19 @@ export const QuantStudioView: React.FC = () => {
               <div className="overflow-x-auto">
                 <table className="w-full text-xs font-mono tabular-nums border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800">
-                      <th className="py-2 px-3 text-left text-slate-500">Asset</th>
+                    <tr className="border-b border-neutral-200 dark:border-neutral-800">
+                      <th className="py-2 px-3 text-left text-neutral-500">Asset</th>
                       {corrData.codes.map((c) => (
-                        <th key={c} className="py-2 px-3 text-right text-slate-500">
+                        <th key={c} className="py-2 px-3 text-right text-neutral-500">
                           {c}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                     {corrData.codes.map((rowCode, i) => (
                       <tr key={rowCode}>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        <td className="py-2.5 px-3 font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                           {rowCode}
                         </td>
                         {corrData.matrix[i].map((val, j) => (
@@ -341,12 +347,12 @@ export const QuantStudioView: React.FC = () => {
                             key={j}
                             className={`py-2.5 px-3 text-right ${
                               i === j
-                                ? "text-slate-400"
+                                ? "text-neutral-400"
                                 : val > 0.5
                                   ? "text-emerald-600 dark:text-emerald-400 font-semibold"
                                   : val < -0.2
                                     ? "text-rose-600 dark:text-rose-400 font-semibold"
-                                    : "text-slate-700 dark:text-slate-300"
+                                    : "text-neutral-700 dark:text-neutral-300"
                             }`}
                           >
                             {val.toFixed(2)}
@@ -364,10 +370,10 @@ export const QuantStudioView: React.FC = () => {
 
       {tab === "alphas" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-6 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] p-4 space-y-3">
+          <div className="lg:col-span-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Vibe-Trading Alpha Factor Catalog ({alphas.length})
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                DPX Alpha Factor Catalog ({alphas.length})
               </h3>
               <select
                 value={zooFilter}
@@ -375,7 +381,7 @@ export const QuantStudioView: React.FC = () => {
                   setZooFilter(e.target.value);
                   void loadAlphas(e.target.value);
                 }}
-                className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs"
               >
                 <option value="all">All Zoos</option>
                 <option value="alpha101">alpha101</option>
@@ -384,23 +390,23 @@ export const QuantStudioView: React.FC = () => {
                 <option value="academic">academic</option>
               </select>
             </div>
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
+            <div className="divide-y divide-neutral-200 dark:divide-neutral-800 max-h-[420px] overflow-y-auto">
               {alphas.map((a) => (
                 <button
                   key={a.id}
                   type="button"
                   onClick={() => openAlpha(a.id)}
-                  className="w-full min-h-[48px] text-left py-2.5 px-2 hover:bg-slate-50 dark:hover:bg-slate-900/60 flex items-center justify-between gap-3 cursor-pointer"
+                  className="w-full min-h-[48px] text-left py-2.5 px-2 hover:bg-neutral-50 dark:hover:bg-neutral-900/60 flex items-center justify-between gap-3 cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
                       {a.nickname}
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
                       {a.id} · {a.zoo} · {a.theme.join(", ")}
                     </div>
                   </div>
-                  <span className="text-xs font-mono text-sky-600 dark:text-sky-400 whitespace-nowrap">
+                  <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                     Inspect
                   </span>
                 </button>
@@ -408,22 +414,22 @@ export const QuantStudioView: React.FC = () => {
             </div>
           </div>
 
-          <div className="lg:col-span-6 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <div className="lg:col-span-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
               Factor Specification & Live Evaluation
             </h3>
             {selectedAlpha ? (
               <div className="space-y-3 text-xs">
                 <div>
-                  <div className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  <div className="font-semibold text-sm text-neutral-900 dark:text-neutral-100">
                     {selectedAlpha.alpha.meta.nickname}
                   </div>
-                  <div className="font-mono text-slate-500 dark:text-slate-400">
+                  <div className="font-mono text-neutral-500 dark:text-neutral-400">
                     {selectedAlpha.alpha.id} · {selectedAlpha.alpha.zoo}
                   </div>
                 </div>
                 {selectedAlpha.alpha.meta.formula_latex && (
-                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-200 break-words">
+                  <div className="p-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-950 font-mono text-neutral-800 dark:text-neutral-200 break-words">
                     {selectedAlpha.alpha.meta.formula_latex}
                   </div>
                 )}
@@ -435,12 +441,12 @@ export const QuantStudioView: React.FC = () => {
                     value={evalSymbol}
                     onChange={(e) => setEvalSymbol(e.target.value)}
                     placeholder="BTCUSDT, NVDA, EURUSD"
-                    className="flex-1 min-w-[130px] min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent font-mono text-sm sm:text-xs"
+                    className="flex-1 min-w-[130px] min-h-[40px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent font-mono text-sm sm:text-xs"
                   />
                   <select
                     value={evalTf}
                     onChange={(e) => setEvalTf(e.target.value)}
-                    className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs"
+                    className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 font-mono text-xs"
                   >
                     {["1h", "4h", "1d", "1w"].map((tf) => (
                       <option key={tf} value={tf}>
@@ -452,16 +458,16 @@ export const QuantStudioView: React.FC = () => {
                     type="button"
                     onClick={evaluateAlphaLive}
                     disabled={evalLoading}
-                    className="min-h-[40px] px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer"
+                    className="min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
                   >
                     {evalLoading ? "Computing..." : "Run Live Signal"}
                   </button>
                 </div>
 
                 {evalResult && (
-                  <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-1">
+                  <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-950/60 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
-                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="font-semibold text-neutral-900 dark:text-neutral-100">
                         {evalResult.symbol} ({evalResult.timeframe.toUpperCase()}) · Price {evalResult.lastPrice}
                       </span>
                       <span
@@ -476,20 +482,20 @@ export const QuantStudioView: React.FC = () => {
                         {evalResult.direction} ({evalResult.signalValue})
                       </span>
                     </div>
-                    <div className="text-slate-600 dark:text-slate-400">
+                    <div className="text-neutral-600 dark:text-neutral-400">
                       {evalResult.rationale} · Source: {evalResult.source}
                     </div>
                   </div>
                 )}
 
                 {selectedAlpha.source_code && (
-                  <pre className="p-3 rounded-lg bg-slate-950 text-slate-100 overflow-x-auto text-[11px] leading-relaxed">
+                  <pre className="p-3 rounded-lg bg-neutral-950 text-neutral-100 overflow-x-auto text-[11px] leading-relaxed">
                     {selectedAlpha.source_code}
                   </pre>
                 )}
               </div>
             ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
                 Select any alpha from the catalog to inspect its formula and test it against live market data.
               </p>
             )}
@@ -498,81 +504,84 @@ export const QuantStudioView: React.FC = () => {
       )}
 
       {tab === "options" && (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-end gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-end gap-2 pb-2 border-b border-neutral-200 dark:border-neutral-800">
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Underlying Ticker</label>
+              <label className="block text-xs text-neutral-500 mb-1">Underlying Ticker</label>
               <input
                 type="text"
                 value={optSymbol}
                 onChange={(e) => setOptSymbol(e.target.value)}
                 placeholder="AAPL, NVDA, BTCUSDT"
-                className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-sm font-mono w-36"
+                className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-sm font-mono w-36"
               />
             </div>
             <button
               type="button"
               onClick={fetchLiveSpotForOptions}
-              className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="min-h-[40px] px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
             >
               Pull Live Spot Price
             </button>
+            <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 pb-2">
+              {optSyncNote}
+            </span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Spot ($)</label>
+              <label className="block text-xs text-neutral-500 mb-1">Spot ($)</label>
               <input
                 type="number"
                 value={spot}
                 onChange={(e) => setSpot(Number(e.target.value) || 100)}
-                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Strike ($)</label>
+              <label className="block text-xs text-neutral-500 mb-1">Strike ($)</label>
               <input
                 type="number"
                 value={strike}
                 onChange={(e) => setStrike(Number(e.target.value) || 105)}
-                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Type</label>
+              <label className="block text-xs text-neutral-500 mb-1">Type</label>
               <select
                 value={optType}
                 onChange={(e) => setOptType(e.target.value as "call" | "put")}
-                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-sm"
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-base sm:text-sm"
               >
                 <option value="call">Call</option>
                 <option value="put">Put</option>
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Days to Expiry</label>
+              <label className="block text-xs text-neutral-500 mb-1">Days to Expiry</label>
               <input
                 type="number"
                 value={expiryDays}
                 onChange={(e) => setExpiryDays(Number(e.target.value) || 30)}
-                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">IV (e.g. 0.32)</label>
+              <label className="block text-xs text-neutral-500 mb-1">IV (e.g. 0.32)</label>
               <input
                 type="number"
                 step="0.02"
                 value={vol}
                 onChange={(e) => setVol(Number(e.target.value) || 0.3)}
-                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
               />
             </div>
             <div className="flex items-end">
               <button
                 type="button"
                 onClick={() => runOptions()}
-                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold cursor-pointer"
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer"
               >
                 Calculate
               </button>
@@ -583,45 +592,45 @@ export const QuantStudioView: React.FC = () => {
             <div className="space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs font-mono tabular-nums">
                 <div>
-                  <div className="text-slate-500">Cost / Credit</div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="text-neutral-500">Cost / Credit</div>
+                  <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                     ${optResult.net_debit_credit}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Breakevens</div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="text-neutral-500">Breakevens</div>
+                  <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                     {optResult.breakevens.join(", ") || "—"}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Delta</div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="text-neutral-500">Delta</div>
+                  <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                     {optResult.greeks.delta}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Gamma</div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="text-neutral-500">Gamma</div>
+                  <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                     {optResult.greeks.gamma}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Theta / day</div>
+                  <div className="text-neutral-500">Theta / day</div>
                   <div className="text-sm font-semibold text-rose-600 dark:text-rose-400">
                     {optResult.greeks.theta}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Vega</div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="text-neutral-500">Vega</div>
+                  <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                     {optResult.greeks.vega}
                   </div>
                 </div>
               </div>
-              <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-3 bg-slate-50/70 dark:bg-slate-950/50">
-                <div className="text-xs text-slate-500 mb-2">
-                  Payoff Diagram (Solid blue = At Expiry · Dashed indigo = Today Theoretical)
+              <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg p-3 bg-neutral-50/70 dark:bg-neutral-950/50">
+                <div className="text-xs text-neutral-500 mb-2">
+                  Payoff Diagram (Solid green = At Expiry · Dashed gray = Today Theoretical)
                 </div>
                 {renderOptionsSvg(optResult)}
               </div>

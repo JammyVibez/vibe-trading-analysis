@@ -51,16 +51,16 @@ const CATEGORY_META: Array<{ id: DrawingCategory; label: string; colorClass: str
   { id: "order_block", label: "Order Blocks", colorClass: "bg-emerald-500" },
   { id: "supply_demand", label: "Supply / Demand", colorClass: "bg-green-500" },
   { id: "fvg", label: "FVG / IFVG", colorClass: "bg-teal-500" },
-  { id: "pdh_pdl", label: "PDH / PDL", colorClass: "bg-sky-500" },
-  { id: "entry_zone", label: "Entry Zone", colorClass: "bg-sky-400" },
+  { id: "pdh_pdl", label: "PDH / PDL", colorClass: "bg-neutral-300" },
+  { id: "entry_zone", label: "Entry Zone", colorClass: "bg-emerald-400" },
   { id: "sl_tp", label: "SL / TP", colorClass: "bg-rose-500" },
   { id: "structure_events", label: "BOS / CHOCH / Sweeps", colorClass: "bg-amber-500" },
   { id: "liquidity_pool", label: "Liquidity / IDM", colorClass: "bg-amber-400" },
-  { id: "support_resistance", label: "Support / Res.", colorClass: "bg-slate-400" },
-  { id: "pwh_pwl", label: "PWH / PWL", colorClass: "bg-violet-500" },
-  { id: "fibonacci", label: "Fibonacci / OTE", colorClass: "bg-violet-400" },
-  { id: "premium_discount", label: "Premium / Discount", colorClass: "bg-indigo-400" },
-  { id: "sessions", label: "Kill Zones / Sessions", colorClass: "bg-indigo-500" },
+  { id: "support_resistance", label: "Support / Res.", colorClass: "bg-neutral-400" },
+  { id: "pwh_pwl", label: "PWH / PWL", colorClass: "bg-neutral-500" },
+  { id: "fibonacci", label: "Fibonacci / OTE", colorClass: "bg-emerald-300" },
+  { id: "premium_discount", label: "Premium / Discount", colorClass: "bg-neutral-600" },
+  { id: "sessions", label: "Kill Zones / Sessions", colorClass: "bg-teal-400" },
 ];
 
 const DEFAULT_ENABLED: Record<DrawingCategory, boolean> = {
@@ -348,21 +348,21 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
       width: container.clientWidth,
       height: 430,
       layout: {
-        background: { type: ColorType.Solid, color: isDark ? "#0d131d" : "#ffffff" },
-        textColor: isDark ? "#94a3b8" : "#475569",
+        background: { type: ColorType.Solid, color: isDark ? "#000000" : "#ffffff" },
+        textColor: isDark ? "#a3a3a3" : "#404040",
         fontFamily: "'JetBrains Mono', ui-monospace, monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: isDark ? "rgba(148, 163, 184, 0.08)" : "rgba(15, 23, 42, 0.06)" },
-        horzLines: { color: isDark ? "rgba(148, 163, 184, 0.08)" : "rgba(15, 23, 42, 0.06)" },
+        vertLines: { color: isDark ? "rgba(163, 163, 163, 0.08)" : "rgba(10, 10, 10, 0.06)" },
+        horzLines: { color: isDark ? "rgba(163, 163, 163, 0.08)" : "rgba(10, 10, 10, 0.06)" },
       },
       rightPriceScale: {
-        borderColor: isDark ? "#1e293b" : "#cbd5e1",
+        borderColor: isDark ? "#262626" : "#d4d4d4",
         scaleMargins: { top: 0.14, bottom: 0.14 },
       },
       timeScale: {
-        borderColor: isDark ? "#1e293b" : "#cbd5e1",
+        borderColor: isDark ? "#262626" : "#d4d4d4",
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 6,
@@ -555,7 +555,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
       editable: true,
       confidence: 100,
       timeframe,
-      color: "#38bdf8",
+      color: "#10b981",
       lineStyle: "solid",
     };
     setLocalDrawings((prev) => [custom, ...prev]);
@@ -583,19 +583,19 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
     : null);
 
   return (
-    <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] overflow-hidden">
+    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
       {/* Live Market Feed Status & OHLC Header */}
-      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+      <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm font-bold font-mono text-slate-900 dark:text-slate-100">
+          <span className="text-sm font-bold font-mono text-neutral-900 dark:text-neutral-100">
             {symbol} · {timeframe.toUpperCase()}
           </span>
           {livePriceShown !== null && (
-            <span className="text-sm font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400">
+            <span className="text-sm font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
               {formatPriceNum(livePriceShown)}
             </span>
           )}
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
             <Radio
               className={`w-3 h-3 ${
                 connState === "connected_ws"
@@ -634,7 +634,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
             )}
           </div>
           {displayOhlc && (
-            <div className="hidden xl:flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
+            <div className="hidden xl:flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
               <span>O {formatPriceNum(displayOhlc.open)}</span>
               <span>H {formatPriceNum(displayOhlc.high)}</span>
               <span>L {formatPriceNum(displayOhlc.low)}</span>
@@ -653,7 +653,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {/* Shared Methodology Layer Switcher */}
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 mr-1">
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-neutral-100 dark:bg-black border border-neutral-200 dark:border-neutral-800 mr-1">
             {(
               [
                 { id: "ALL", label: "Combined" },
@@ -668,8 +668,8 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                 onClick={() => setMethodologyFilter(m.id)}
                 className={`min-h-[28px] px-2.5 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer transition whitespace-nowrap ${
                   methodologyFilter === m.id
-                    ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm"
-                    : "text-slate-500 hover:text-slate-900 dark:hover:text-slate-200"
+                    ? "bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm"
+                    : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200"
                 }`}
               >
                 {m.label}
@@ -680,7 +680,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}
-            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/30 cursor-pointer whitespace-nowrap"
+            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3 h-3" />
             Add Level
@@ -693,7 +693,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
               setHiddenDrawingIds({});
               setLocalDrawings(drawings);
             }}
-            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-3 h-3" />
             Reset
@@ -701,7 +701,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
           <button
             type="button"
             onClick={() => setAllCategories(true)}
-            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer whitespace-nowrap"
           >
             <Eye className="w-3 h-3" />
             All
@@ -709,7 +709,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
           <button
             type="button"
             onClick={() => setAllCategories(false)}
-            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer whitespace-nowrap"
           >
             <EyeOff className="w-3 h-3" />
             Hide All
@@ -719,13 +719,13 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
 
       {/* Add Custom Price Level Form */}
       {showAddForm && (
-        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-sky-50/50 dark:bg-sky-950/15 flex flex-wrap items-center gap-2 text-xs">
+        <div className="px-4 py-2.5 border-b border-neutral-200 dark:border-neutral-800 bg-emerald-50/50 dark:bg-emerald-950/15 flex flex-wrap items-center gap-2 text-xs">
           <input
             type="text"
             value={newLineLabel}
             onChange={(e) => setNewLineLabel(e.target.value)}
             placeholder="Label (e.g. Key Support)"
-            className="min-h-[34px] px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            className="min-h-[34px] px-2.5 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900"
           />
           <input
             type="number"
@@ -733,19 +733,19 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
             value={newLinePrice}
             onChange={(e) => setNewLinePrice(e.target.value)}
             placeholder={`Price (e.g. ${livePriceShown ?? 100})`}
-            className="min-h-[34px] w-36 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono tabular-nums"
+            className="min-h-[34px] w-36 px-2.5 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 font-mono tabular-nums"
           />
           <input
             type="text"
             value={newLineNote}
             onChange={(e) => setNewLineNote(e.target.value)}
             placeholder="Note / reasoning"
-            className="min-h-[34px] flex-1 min-w-[160px] px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            className="min-h-[34px] flex-1 min-w-[160px] px-2.5 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900"
           />
           <button
             type="button"
             onClick={addCustomLevel}
-            className="min-h-[34px] px-3 py-1 rounded bg-sky-600 text-white font-semibold cursor-pointer"
+            className="min-h-[34px] px-3 py-1 rounded bg-emerald-600 text-white font-semibold cursor-pointer"
           >
             Save Level
           </button>
@@ -760,7 +760,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
       )}
 
       {/* Interactive Category Toggles */}
-      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0F17]/60 flex flex-wrap gap-1.5">
+      <div className="px-4 py-2.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-black/60 flex flex-wrap gap-1.5">
         {CATEGORY_META.map((cat) => {
           const count = localDrawings.filter((d) => d.category === cat.id).length;
           const active = enabledCats[cat.id];
@@ -772,8 +772,8 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
               aria-pressed={active}
               className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer whitespace-nowrap ${
                 active
-                  ? "border-slate-900 dark:border-sky-500/60 bg-slate-900 text-white dark:bg-sky-500/15 dark:text-sky-300"
-                  : "border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111722] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                  ? "border-neutral-900 dark:border-emerald-500/60 bg-neutral-900 text-white dark:bg-emerald-500/15 dark:text-emerald-300"
+                  : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
               }`}
             >
               <span className={`w-2 h-2 rounded-full ${cat.colorClass}`} />
@@ -823,26 +823,26 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
       </div>
 
       {/* Shared Automated Chart Drawings Inventory (Inspect / Edit / Hide / Delete) */}
-      <div className="border-t border-slate-200 dark:border-slate-800">
+      <div className="border-t border-neutral-200 dark:border-neutral-800">
         <button
           type="button"
           onClick={() => setShowInventory((v) => !v)}
-          className="w-full min-h-[42px] px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+          className="w-full min-h-[42px] px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/40 cursor-pointer"
         >
           <span className="inline-flex items-center gap-2">
-            <Layers className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+            <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             Shared Automated Drawings ({activeDrawings.length} visible / {localDrawings.length} total)
           </span>
-          <span className="text-sky-600 dark:text-sky-400">
+          <span className="text-emerald-600 dark:text-emerald-400">
             {showInventory ? "Hide Editor" : "Inspect & Edit Drawings"}
           </span>
         </button>
 
         {showInventory && (
-          <div className="border-t border-slate-200 dark:border-slate-800 overflow-x-auto max-h-80">
+          <div className="border-t border-neutral-200 dark:border-neutral-800 overflow-x-auto max-h-80">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 dark:text-neutral-400">
                   <th className="py-2 px-4">Label &amp; Method</th>
                   <th className="py-2 px-3">Price / Range</th>
                   <th className="py-2 px-3">Conf.</th>
@@ -850,7 +850,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                   <th className="py-2 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                 {localDrawings
                   .filter((d) => enabledCats[d.category])
                   .map((d) => {
@@ -858,31 +858,31 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                     const isEditing = editingId === d.id;
                     return (
                       <tr key={d.id} className={isHidden ? "opacity-50" : ""}>
-                        <td className="py-2 px-4 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        <td className="py-2 px-4 font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                           {isEditing ? (
                             <input
                               type="text"
                               value={editLabel}
                               onChange={(e) => setEditLabel(e.target.value)}
-                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs w-40"
+                              className="px-2 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent text-xs w-40"
                             />
                           ) : (
                             <div>
                               <span>{d.label}</span>
-                              <span className="block text-[10px] font-mono font-normal text-slate-500">
+                              <span className="block text-[10px] font-mono font-normal text-neutral-500">
                                 {d.methodology ?? "SHARED"} · {d.timeframe.toUpperCase()}
                               </span>
                             </div>
                           )}
                         </td>
-                        <td className="py-2 px-3 font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
+                        <td className="py-2 px-3 font-mono tabular-nums whitespace-nowrap text-neutral-700 dark:text-neutral-300">
                           {isEditing && d.shape !== "session_band" ? (
                             <input
                               type="number"
                               step="any"
                               value={editPrice}
                               onChange={(e) => setEditPrice(e.target.value)}
-                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs w-28 font-mono"
+                              className="px-2 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent text-xs w-28 font-mono"
                             />
                           ) : d.price !== undefined ? (
                             formatPriceNum(d.price)
@@ -893,13 +893,13 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                           )}
                         </td>
                         <td className="py-2 px-3 font-mono tabular-nums">{d.confidence}%</td>
-                        <td className="py-2 px-3 text-slate-600 dark:text-slate-400">
+                        <td className="py-2 px-3 text-neutral-600 dark:text-neutral-400">
                           {isEditing ? (
                             <input
                               type="text"
                               value={editReason}
                               onChange={(e) => setEditReason(e.target.value)}
-                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs w-full min-w-[180px]"
+                              className="px-2 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent text-xs w-full min-w-[180px]"
                             />
                           ) : beginnerMode && d.plainEnglishHelp ? (
                             d.plainEnglishHelp
@@ -922,7 +922,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                                 type="button"
                                 onClick={() => setEditingId(null)}
                                 aria-label="Cancel editing"
-                                className="p-1.5 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+                                className="p-1.5 rounded border border-neutral-300 dark:border-neutral-700 cursor-pointer"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -935,7 +935,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                                   setHiddenDrawingIds((prev) => ({ ...prev, [d.id]: !isHidden }))
                                 }
                                 aria-label={isHidden ? `Show ${d.label}` : `Hide ${d.label}`}
-                                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                className="p-1.5 rounded border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                               >
                                 {isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                               </button>
@@ -943,7 +943,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                                 type="button"
                                 onClick={() => startEdit(d)}
                                 aria-label={`Edit ${d.label}`}
-                                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                className="p-1.5 rounded border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -963,7 +963,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
                   })}
                 {activeDrawings.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-4 px-4 text-center text-slate-500">
+                    <td colSpan={5} className="py-4 px-4 text-center text-neutral-500">
                       No drawing layers visible. Toggle one or more categories above or add a custom level.
                     </td>
                   </tr>

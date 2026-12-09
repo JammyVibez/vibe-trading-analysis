@@ -135,18 +135,18 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
       aria-modal="true"
       aria-labelledby="ai-routing-title"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F141F] shadow-xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] shadow-xl overflow-hidden">
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2
               id="ai-routing-title"
-              className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
+              className="text-sm sm:text-base font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2"
             >
-              <Cpu className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <Cpu className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>AI Provider Priority &amp; Auto-Failover</span>
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
               Choose which AI runs first. When tokens/quota run out (429/402/503), the server continues with the next ready provider.
             </p>
           </div>
@@ -154,7 +154,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close AI provider routing"
-            className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -163,33 +163,33 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
           {/* Auto-Failover Banner & Server Secret Note */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#141B29] p-3.5 space-y-2.5">
+          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-black p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <div className="text-xs">
-                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="font-semibold text-neutral-900 dark:text-neutral-100">
                     Automatic Quota &amp; Error Failover ({configuredCount} provider{configuredCount === 1 ? "" : "s"} ready)
                   </div>
-                  <div className="text-slate-500 dark:text-slate-400">
+                  <div className="text-neutral-500 dark:text-neutral-400">
                     If #1 hits rate/token limits, credits run out, or returns 503, execution switches seamlessly to #2.
                   </div>
                 </div>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 cursor-pointer shrink-0">
                 <input
                   type="checkbox"
                   checked={routing.autoFailover}
                   disabled={saving}
                   onChange={(e) => void persistUpdate({ autoFailover: e.target.checked })}
-                  className="w-4 h-4 accent-sky-600 cursor-pointer"
+                  className="w-4 h-4 accent-emerald-600 cursor-pointer"
                 />
                 <span>Auto-Failover Enabled</span>
               </label>
             </div>
 
-            <div className="text-[11px] text-slate-600 dark:text-slate-400 pt-1 border-t border-slate-200/80 dark:border-slate-800">
+            <div className="text-[11px] text-neutral-600 dark:text-neutral-400 pt-1 border-t border-neutral-200/80 dark:border-neutral-800">
               API keys are stored exclusively on the server in <strong>Settings &gt; Secrets</strong> (or <code className="font-mono">.env</code>) — never stored in browser storage. Add <code className="font-mono">OPENROUTER_API_KEY</code>, <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">OPENAI_API_KEY</code>, <code className="font-mono">XAI_API_KEY</code>, or <code className="font-mono">ANTHROPIC_API_KEY</code> in Secrets to enable additional failover providers.
             </div>
           </div>
@@ -212,18 +212,18 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                   key={provider.id}
                   className={`rounded-xl border p-3.5 space-y-2.5 transition ${
                     idx === 0 && provider.enabled
-                      ? "border-sky-500/60 bg-sky-50/40 dark:bg-sky-950/15"
-                      : "border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111722]"
+                      ? "border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/15"
+                      : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]"
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex items-start gap-2.5 min-w-0">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-slate-900 text-white dark:bg-slate-800 dark:text-sky-300 shrink-0">
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-neutral-900 text-white dark:bg-neutral-800 dark:text-emerald-300 shrink-0">
                         #{idx + 1}
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          <span className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
                             {provider.label}
                           </span>
                           <span
@@ -238,7 +238,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                               : `Set ${provider.envVar} in Secrets`}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
                           {provider.notes}
                         </div>
                       </div>
@@ -250,7 +250,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                           type="button"
                           disabled={saving}
                           onClick={() => handleUseFirst(provider.id)}
-                          className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
+                          className="min-h-[36px] px-2.5 py-1 rounded-lg bg-neutral-900 dark:bg-emerald-500 text-white dark:text-neutral-950 text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
                         >
                           Use First
                         </button>
@@ -260,7 +260,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                         disabled={saving || idx === 0}
                         onClick={() => handleMove(idx, -1)}
                         aria-label={`Move ${provider.label} up`}
-                        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-35"
+                        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-35"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -269,17 +269,17 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                         disabled={saving || idx === providers.length - 1}
                         onClick={() => handleMove(idx, 1)}
                         aria-label={`Move ${provider.label} down`}
-                        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-35"
+                        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-35"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
-                      <label className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                      <label className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-200 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={provider.enabled}
                           disabled={saving}
                           onChange={() => handleToggleEnabled(provider)}
-                          className="accent-sky-600 cursor-pointer"
+                          className="accent-emerald-600 cursor-pointer"
                         />
                         <span>Active</span>
                       </label>
@@ -297,7 +297,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                           }
                         }}
                         aria-label={`${provider.label} preset model`}
-                        className="w-full min-h-[38px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100"
+                        className="w-full min-h-[38px] px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-mono text-neutral-900 dark:text-neutral-100"
                       >
                         {provider.presetModels.map((m) => (
                           <option key={m} value={m}>
@@ -322,7 +322,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                         }}
                         placeholder={provider.defaultModel}
                         aria-label={`${provider.label} model slug`}
-                        className="w-full min-h-[38px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-xs font-mono text-slate-900 dark:text-slate-100"
+                        className="w-full min-h-[38px] px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-xs font-mono text-neutral-900 dark:text-neutral-100"
                       />
                     </div>
 
@@ -331,7 +331,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                         type="button"
                         disabled={testingId === provider.id}
                         onClick={() => void handlePing(provider.id)}
-                        className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                        className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
                       >
                         {testingId === provider.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />

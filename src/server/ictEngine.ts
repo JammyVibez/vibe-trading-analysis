@@ -1534,16 +1534,30 @@ export function calculatePositionSize(params: {
   if (params.instrument.assetClass === "forex" || params.instrument.assetClass === "commodity") {
     const rawLots = correctedUnits / specs.contractSize;
     recommendedQuantity = Math.max(0.01, Math.floor(rawLots * 100 + 1e-9) / 100);
-    recommendedLotsOrUnitsText = `${recommendedQuantity.toFixed(2)} ${specs.unitLabel} (${Math.round(recommendedQuantity * specs.contractSize).toLocaleString()} units)`;
+    const minLotNote =
+      rawLots < 0.01
+        ? ` — min 0.01 lot exceeds ${riskPct}% on $${balance.toFixed(2)} (use cent/nano account or tighten SL)`
+        : "";
+    recommendedLotsOrUnitsText = `${recommendedQuantity.toFixed(2)} ${specs.unitLabel} (${Math.round(recommendedQuantity * specs.contractSize).toLocaleString()} units)${minLotNote}`;
     notionalUsd = (recommendedQuantity * specs.contractSize * entry) / quoteCorrection;
   } else if (params.instrument.assetClass === "crypto") {
     recommendedQuantity =
-      rawUnits >= 10 ? Number(rawUnits.toFixed(2)) : Number(rawUnits.toFixed(4));
-    recommendedLotsOrUnitsText = `${recommendedQuantity} ${specs.unitLabel}`;
+      rawUnits >= 10
+        ? Number(rawUnits.toFixed(2))
+        : rawUnits >= 0.1
+          ? Number(rawUnits.toFixed(4))
+          : Number(rawUnits.toFixed(6));
+    recommendedLotsOrUnitsText = `${recommendedQuantity} ${specs.unitLabel} (~$${(recommendedQuantity * entry).toFixed(2)} notional)`;
     notionalUsd = recommendedQuantity * entry;
   } else {
-    recommendedQuantity = Math.max(1, Math.floor(rawUnits));
-    recommendedLotsOrUnitsText = `${recommendedQuantity} ${specs.unitLabel}`;
+    recommendedQuantity =
+      rawUnits >= 1
+        ? Math.floor(rawUnits)
+        : Math.max(0.01, Number(rawUnits.toFixed(3)));
+    recommendedLotsOrUnitsText =
+      rawUnits >= 1
+        ? `${recommendedQuantity} ${specs.unitLabel}`
+        : `${recommendedQuantity} fractional ${specs.unitLabel}`;
     notionalUsd = recommendedQuantity * entry;
   }
 
@@ -2968,7 +2982,7 @@ export async function runMultiTimeframeIctAnalysis(params: {
 
 export function generatePineScriptIctIndicator(symbolLabel: string): string {
   return `//@version=5
-indicator("Vibe-Trading ICT + SMC Unified (BOS/CHOCH, Supply/Demand, FVG, OB & Kill Zones) [${symbolLabel}]", overlay=true, max_boxes_count=120, max_lines_count=100, max_labels_count=100)
+indicator("DPX Trading Signals ICT + SMC Unified (BOS/CHOCH, Supply/Demand, FVG, OB & Kill Zones) [${symbolLabel}]", overlay=true, max_boxes_count=120, max_lines_count=100, max_labels_count=100)
 
 // Inputs
 swingLen   = input.int(3, "Swing Pivot Length", minval=2, maxval=10)

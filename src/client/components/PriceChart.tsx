@@ -45,8 +45,8 @@ export const MarketPriceChart: React.FC<{ quant: ConfluenceReport }> = ({ quant 
     .join(" ");
 
   const refLevels = [
-    { label: "PDH", value: quant.institutional.pdh, color: "#0ea5e9" },
-    { label: "PDL", value: quant.institutional.pdl, color: "#0ea5e9" },
+    { label: "PDH", value: quant.institutional.pdh, color: "#10b981" },
+    { label: "PDL", value: quant.institutional.pdl, color: "#a3a3a3" },
     { label: "POC", value: quant.institutional.volumeProfilePoc, color: "#f59e0b" },
   ].filter((r): r is { label: string; value: number; color: string } => {
     return r.value !== null && r.value >= yMin && r.value <= yMax;
@@ -57,20 +57,20 @@ export const MarketPriceChart: React.FC<{ quant: ConfluenceReport }> = ({ quant 
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => yMin + t * ySpan);
 
   return (
-    <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50/70 dark:bg-slate-950/60 p-3">
+    <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg bg-neutral-50/70 dark:bg-black/80 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
-        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
-          <span className="font-semibold text-slate-900 dark:text-slate-100">
+        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-neutral-700 dark:text-neutral-300">
+          <span className="font-semibold text-neutral-950 dark:text-neutral-100">
             {quant.symbol} · {quant.timeframe.toUpperCase()}
           </span>
           <span>O {formatAxisPrice(active.open)}</span>
           <span>H {formatAxisPrice(active.high)}</span>
           <span>L {formatAxisPrice(active.low)}</span>
           <span>C {formatAxisPrice(active.close)}</span>
-          <span className="text-sky-600 dark:text-sky-400">EMA20 {formatAxisPrice(active.ema20)}</span>
-          <span className="text-indigo-600 dark:text-indigo-400">EMA50 {formatAxisPrice(active.ema50)}</span>
+          <span className="text-emerald-600 dark:text-emerald-400">EMA20 {formatAxisPrice(active.ema20)}</span>
+          <span className="text-neutral-500 dark:text-neutral-400">EMA50 {formatAxisPrice(active.ema50)}</span>
         </div>
-        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+        <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
           {active.date.slice(0, 16).replace("T", " ")} · {quant.source}
         </span>
       </div>
@@ -96,14 +96,14 @@ export const MarketPriceChart: React.FC<{ quant: ConfluenceReport }> = ({ quant 
                 y1={y}
                 y2={y}
                 stroke="currentColor"
-                className="text-slate-200 dark:text-slate-800"
+                className="text-neutral-200 dark:text-neutral-800"
                 strokeWidth={1}
               />
               <text
                 x={W - padR + 6}
                 y={y + 3}
                 fontSize={10}
-                className="fill-slate-500 dark:fill-slate-400 font-mono"
+                className="fill-neutral-500 dark:fill-neutral-400 font-mono"
               >
                 {formatAxisPrice(tick)}
               </text>
@@ -157,8 +157,8 @@ export const MarketPriceChart: React.FC<{ quant: ConfluenceReport }> = ({ quant 
           );
         })}
 
-        <path d={ema20Path} fill="none" stroke="#0284c7" strokeWidth={1.5} />
-        <path d={ema50Path} fill="none" stroke="#6366f1" strokeWidth={1.5} strokeDasharray="3 2" />
+        <path d={ema20Path} fill="none" stroke="#10b981" strokeWidth={1.5} />
+        <path d={ema50Path} fill="none" stroke="#a3a3a3" strokeWidth={1.5} strokeDasharray="3 2" />
 
         {hoverIdx !== null && (
           <line
@@ -167,16 +167,16 @@ export const MarketPriceChart: React.FC<{ quant: ConfluenceReport }> = ({ quant 
             y1={padT}
             y2={H - padB}
             stroke="currentColor"
-            className="text-slate-400 dark:text-slate-500"
+            className="text-neutral-400 dark:text-neutral-500"
             strokeDasharray="3 3"
             strokeWidth={1}
           />
         )}
 
-        <text x={padL} y={H - 6} fontSize={10} className="fill-slate-400 font-mono">
+        <text x={padL} y={H - 6} fontSize={10} className="fill-neutral-400 font-mono">
           {series[0].date.slice(0, 10)}
         </text>
-        <text x={W - padR - 64} y={H - 6} fontSize={10} className="fill-slate-400 font-mono">
+        <text x={W - padR - 64} y={H - 6} fontSize={10} className="fill-neutral-400 font-mono">
           {series[series.length - 1].date.slice(0, 10)}
         </text>
       </svg>
@@ -221,17 +221,17 @@ export const EquityCurveChart: React.FC<{
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => yMin + t * ySpan);
 
   return (
-    <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50/70 dark:bg-slate-950/60 p-3">
+    <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg bg-neutral-50/70 dark:bg-neutral-950/60 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs font-mono tabular-nums">
         <div className="flex items-center gap-4">
           <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
             Strategy Equity ${active.equity.toLocaleString(undefined, { maximumFractionDigits: 2 })}
           </span>
-          <span className="text-slate-500 dark:text-slate-400">
+          <span className="text-neutral-500 dark:text-neutral-400">
             Buy & Hold ${active.benchmark.toLocaleString(undefined, { maximumFractionDigits: 2 })}
           </span>
         </div>
-        <span className="text-slate-500 dark:text-slate-400">{active.date.slice(0, 10)}</span>
+        <span className="text-neutral-500 dark:text-neutral-400">{active.date.slice(0, 10)}</span>
       </div>
 
       <svg
@@ -255,9 +255,9 @@ export const EquityCurveChart: React.FC<{
                 y1={y}
                 y2={y}
                 stroke="currentColor"
-                className="text-slate-200 dark:text-slate-800"
+                className="text-neutral-200 dark:text-neutral-800"
               />
-              <text x={W - padR + 6} y={y + 3} fontSize={10} className="fill-slate-500 font-mono">
+              <text x={W - padR + 6} y={y + 3} fontSize={10} className="fill-neutral-500 font-mono">
                 ${Math.round(tick).toLocaleString()}
               </text>
             </g>
@@ -274,15 +274,15 @@ export const EquityCurveChart: React.FC<{
             y1={padT}
             y2={H - padB}
             stroke="currentColor"
-            className="text-slate-400 dark:text-slate-500"
+            className="text-neutral-400 dark:text-neutral-500"
             strokeDasharray="3 3"
           />
         )}
 
-        <text x={padL} y={H - 6} fontSize={10} className="fill-slate-400 font-mono">
+        <text x={padL} y={H - 6} fontSize={10} className="fill-neutral-400 font-mono">
           {curve[0].date.slice(0, 10)}
         </text>
-        <text x={W - padR - 64} y={H - 6} fontSize={10} className="fill-slate-400 font-mono">
+        <text x={W - padR - 64} y={H - 6} fontSize={10} className="fill-neutral-400 font-mono">
           {curve[curve.length - 1].date.slice(0, 10)}
         </text>
       </svg>

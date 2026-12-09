@@ -1,13 +1,17 @@
 import {
   addMemory,
+  addNotification,
   getWalletSummary,
   JournalEntry,
   JournalOutcome,
   listJournalEntries,
+  listWorkspaceUserIds,
   recordWalletTradePnl,
+  runWithUserContext,
   updateJournalEntry,
 } from "./journalStore.js";
 import { fetchMarketOHLCV, OHLCVBar } from "./marketData.js";
+import { marketStreamManager } from "./marketStream.js";
 
 export interface ParsedSetupLevels {
   entryMin: number;
@@ -254,15 +258,28 @@ export async function checkAllOpenJournalSetups(): Promise<AutoTrackSummary> {
     }
 
     const ageHours = Math.max(0, (Date.now() - Date.parse(entry.createdAt)) / 3_600_000);
-    // Use 15m granular bars for setups opened within 7 days so intra-day triggers are accurate; otherwise 1h/entry timeframe
-    const checkTf = ageHours <= 24 * 7 ? "15m" : entry.timeframe || "1h";
+    // Use 5m granular bars for setups opened within 48h, 15m up to 7d, otherwise 1h/entry timeframe
+    const checkTf = ageHours <= 48 ? "5m" : ageHours <= 24 * 7 ? "15m" : entry.timeframe || "1h";
     const cacheKey = `${entry.symbol.toUpperCase()}::${checkTf}`;
 
     let bars = barCache.get(cacheKey);
     if (!bars) {
       try {
-        const market = await fetchMarketOHLCV(entry.symbol, checkTf, 500);
-        bars = market.bars;
+        const market = await fetchMarketOHLCV(entry.symbol, checkTf, 500, "auto", true);
+        bars = market.bars.slice();
+        const liveTick = marketStreamManager.getLatestPrice(entry.symbol);
+        if (liveTick && Number.isFinite(liveTick) && liveTick > 0) {
+          const nowMs = Date.now();
+          bars.push({
+            time: nowMs,
+            date: new Date(nowMs).toISOString().slice(0, 16).replace("T", " "),
+            open: liveTick,
+            high: liveTick,
+            low: liveTick,
+            close: liveTick,
+            volume: 0,
+          });
+        }
         barCache.set(cacheKey, bars);
       } catch (err) {
         skipped.push({
@@ -275,7 +292,7 @@ export async function checkAllOpenJournalSetups(): Promise<AutoTrackSummary> {
     }
 
     checkedCount++;
-    const walletBalance = getWalletSummary().balance || 10000;
+    const walletBalance = getWalletSummary().balance || 100;
     const evaluation = evaluateSetupAgainstBars(entry, bars, walletBalance);
     if (!evaluation) continue;
 
@@ -331,6 +348,27 @@ export async function checkAllOpenJournalSetups(): Promise<AutoTrackSummary> {
       importance: evaluation.outcome === "LOST" ? 5 : 4,
     });
 
+    addNotification({
+      kind: "outcome_update",
+      bias:
+        evaluation.outcome === "WON"
+          ? entry.action === "Sell"
+            ? "Bearish"
+            : "Bullish"
+          : "Neutral",
+      action: entry.action === "Buy" ? "BUY" : entry.action === "Sell" ? "SELL" : "WAIT",
+      symbol: entry.symbol,
+      timeframe: entry.timeframe,
+      title: `${entry.symbol} ${entry.timeframe.toUpperCase()} Trade ${evaluation.outcome}`,
+      message: `${evaluation.reason}${evaluation.pnlUsd !== 0 ? ` (${evaluation.pnlUsd >= 0 ? "+" : ""}$${evaluation.pnlUsd.toFixed(2)})` : ""}`,
+      confidenceScore: 95,
+      entryZone: entry.entryZone,
+      stopLoss: entry.stopLoss,
+      takeProfit: entry.takeProfit,
+      source: "Outcome Auto-Tracker",
+      dedupeMinutes: 180,
+    });
+
     updates.push({
       entryId: entry.id,
       symbol: entry.symbol,
@@ -353,5 +391,31 @@ export async function checkAllOpenJournalSetups(): Promise<AutoTrackSummary> {
     skippedCount: skipped.length,
     updates,
     skipped,
+  };
+}
+
+export async function checkAllUsersOpenJournalSetups(): Promise<{
+  checkedAt: string;
+  usersChecked: number;
+  updatedCount: number;
+}> {
+  const userIds = listWorkspaceUserIds();
+  let usersChecked = 0;
+  let updatedCount = 0;
+
+  for (const uid of userIds) {
+    const hasOpen = runWithUserContext(uid, () =>
+      listJournalEntries().some((e) => e.outcome === "OPEN")
+    );
+    if (!hasOpen) continue;
+    usersChecked++;
+    const summary = await runWithUserContext(uid, () => checkAllOpenJournalSetups());
+    updatedCount += summary.updatedCount;
+  }
+
+  return {
+    checkedAt: new Date().toISOString(),
+    usersChecked,
+    updatedCount,
   };
 }

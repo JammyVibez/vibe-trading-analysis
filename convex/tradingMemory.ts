@@ -17,11 +17,163 @@ const memoryCategoryValidator = v.union(
   v.literal("market_insight")
 );
 
-export const listSessionsWithTurns = query({
+// --- Users & Auth Sessions ---
+
+export const listUsers = query({
   args: {},
   handler: async (ctx) => {
-    const sessions = await ctx.db.query("agentSessions").collect();
-    const turns = await ctx.db.query("chatTurns").collect();
+    const rows = await ctx.db.query("users").collect();
+    return rows.map((u) => ({
+      id: u.userId,
+      email: u.email,
+      passwordHash: u.passwordHash,
+      displayName: u.displayName,
+      handle: u.handle,
+      bio: u.bio,
+      avatarColor: u.avatarColor,
+      experienceLevel: u.experienceLevel,
+      tradingStyle: u.tradingStyle,
+      preferredMarkets: u.preferredMarkets,
+      preferredPlatform: u.preferredPlatform,
+      preferredAnalysisMode: u.preferredAnalysisMode,
+      defaultRiskPct: u.defaultRiskPct,
+      startingCapitalUsd: u.startingCapitalUsd,
+      accountCurrency: u.accountCurrency,
+      onboardingCompleted: u.onboardingCompleted,
+      authProvider: u.authProvider ?? (u.passwordHash ? "password" : "google"),
+      hasPassword: u.hasPassword ?? Boolean(u.passwordHash),
+      googleSub: u.googleSub,
+      avatarUrl: u.avatarUrl,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+    }));
+  },
+});
+
+export const upsertUser = mutation({
+  args: {
+    userId: v.string(),
+    email: v.string(),
+    passwordHash: v.string(),
+    displayName: v.string(),
+    handle: v.string(),
+    bio: v.string(),
+    avatarColor: v.string(),
+    experienceLevel: v.string(),
+    tradingStyle: v.string(),
+    preferredMarkets: v.array(v.string()),
+    preferredPlatform: v.string(),
+    preferredAnalysisMode: v.string(),
+    defaultRiskPct: v.number(),
+    startingCapitalUsd: v.number(),
+    accountCurrency: v.string(),
+    onboardingCompleted: v.boolean(),
+    authProvider: v.optional(v.string()),
+    hasPassword: v.optional(v.boolean()),
+    googleSub: v.optional(v.string()),
+    avatarUrl: v.optional(v.string()),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        email: args.email,
+        passwordHash: args.passwordHash,
+        displayName: args.displayName,
+        handle: args.handle,
+        bio: args.bio,
+        avatarColor: args.avatarColor,
+        experienceLevel: args.experienceLevel,
+        tradingStyle: args.tradingStyle,
+        preferredMarkets: args.preferredMarkets,
+        preferredPlatform: args.preferredPlatform,
+        preferredAnalysisMode: args.preferredAnalysisMode,
+        defaultRiskPct: args.defaultRiskPct,
+        startingCapitalUsd: args.startingCapitalUsd,
+        accountCurrency: args.accountCurrency,
+        onboardingCompleted: args.onboardingCompleted,
+        authProvider: args.authProvider,
+        hasPassword: args.hasPassword,
+        googleSub: args.googleSub,
+        avatarUrl: args.avatarUrl,
+        updatedAt: args.updatedAt,
+      });
+    } else {
+      await ctx.db.insert("users", args);
+    }
+    return args.userId;
+  },
+});
+
+export const listAuthSessions = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("authSessions").collect();
+    return rows.map((s) => ({
+      tokenId: s.tokenId,
+      userId: s.userId,
+      createdAt: s.createdAt,
+      expiresAt: s.expiresAt,
+    }));
+  },
+});
+
+export const createAuthSession = mutation({
+  args: {
+    tokenId: v.string(),
+    userId: v.string(),
+    createdAt: v.string(),
+    expiresAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("authSessions")
+      .withIndex("by_token_id", (q) => q.eq("tokenId", args.tokenId))
+      .first();
+    if (!existing) {
+      await ctx.db.insert("authSessions", args);
+    }
+    return true;
+  },
+});
+
+export const deleteAuthSession = mutation({
+  args: { tokenId: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("authSessions")
+      .withIndex("by_token_id", (q) => q.eq("tokenId", args.tokenId))
+      .first();
+    if (existing) {
+      await ctx.db.delete(existing._id);
+    }
+    return true;
+  },
+});
+
+// --- Sessions & Chat Turns (Per-User Scoped) ---
+
+export const listSessionsWithTurns = query({
+  args: { userId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const allSessions = args.userId
+      ? await ctx.db
+          .query("agentSessions")
+          .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+          .collect()
+      : await ctx.db.query("agentSessions").collect();
+
+    const turns = args.userId
+      ? await ctx.db
+          .query("chatTurns")
+          .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+          .collect()
+      : await ctx.db.query("chatTurns").collect();
 
     const turnsBySession = new Map<string, typeof turns>();
     for (const t of turns) {
@@ -30,10 +182,11 @@ export const listSessionsWithTurns = query({
       turnsBySession.set(t.sessionId, arr);
     }
 
-    return sessions
+    return allSessions
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((s) => ({
         id: s.sessionId,
+        userId: s.userId ?? "default",
         title: s.title,
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
@@ -51,6 +204,7 @@ export const listSessionsWithTurns = query({
             scanResults: t.scanResultsJson ? JSON.parse(t.scanResultsJson) : undefined,
             backtest: t.backtestJson ? JSON.parse(t.backtestJson) : undefined,
             sources: t.sourcesJson ? JSON.parse(t.sourcesJson) : undefined,
+            screenshotReport: t.screenshotReportJson ? JSON.parse(t.screenshotReportJson) : undefined,
             toolsUsed: t.toolsUsed,
           })),
       }));
@@ -60,6 +214,7 @@ export const listSessionsWithTurns = query({
 export const createSession = mutation({
   args: {
     sessionId: v.string(),
+    userId: v.optional(v.string()),
     title: v.string(),
     createdAt: v.string(),
     updatedAt: v.string(),
@@ -74,6 +229,7 @@ export const createSession = mutation({
     }
     return {
       id: args.sessionId,
+      userId: args.userId ?? "default",
       title: args.title,
       createdAt: args.createdAt,
       updatedAt: args.updatedAt,
@@ -85,6 +241,7 @@ export const createSession = mutation({
 export const appendTurn = mutation({
   args: {
     sessionId: v.string(),
+    userId: v.optional(v.string()),
     maybeTitle: v.optional(v.string()),
     turnId: v.string(),
     role: v.union(v.literal("user"), v.literal("assistant")),
@@ -97,6 +254,7 @@ export const appendTurn = mutation({
     scanResultsJson: v.optional(v.string()),
     backtestJson: v.optional(v.string()),
     sourcesJson: v.optional(v.string()),
+    screenshotReportJson: v.optional(v.string()),
     toolsUsed: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
@@ -108,7 +266,8 @@ export const appendTurn = mutation({
     if (!session) {
       await ctx.db.insert("agentSessions", {
         sessionId: args.sessionId,
-        title: args.maybeTitle?.trim() || "New Chart Research",
+        userId: args.userId,
+        title: args.maybeTitle?.trim() || "New Signal Research",
         createdAt: args.createdAt,
         updatedAt: args.createdAt,
       });
@@ -124,7 +283,9 @@ export const appendTurn = mutation({
       const shouldRename =
         Boolean(args.maybeTitle) &&
         existingTurns.length === 0 &&
-        (session.title === "Chart Analysis Workspace" ||
+        (session.title === "DPX Signal Studio" ||
+          session.title === "Chart Analysis Workspace" ||
+          session.title === "New Signal Research" ||
           session.title === "New Chart Research" ||
           session.title === "New Chat");
 
@@ -137,6 +298,7 @@ export const appendTurn = mutation({
     await ctx.db.insert("chatTurns", {
       turnId: args.turnId,
       sessionId: args.sessionId,
+      userId: args.userId,
       role: args.role,
       content: args.content,
       createdAt: args.createdAt,
@@ -147,20 +309,67 @@ export const appendTurn = mutation({
       scanResultsJson: args.scanResultsJson,
       backtestJson: args.backtestJson,
       sourcesJson: args.sourcesJson,
+      screenshotReportJson: args.screenshotReportJson,
       toolsUsed: args.toolsUsed,
     });
     return true;
   },
 });
 
+export const renameSession = mutation({
+  args: { sessionId: v.string(), title: v.string() },
+  handler: async (ctx, args) => {
+    const session = await ctx.db
+      .query("agentSessions")
+      .withIndex("by_session_id", (q) => q.eq("sessionId", args.sessionId))
+      .first();
+    if (session) {
+      await ctx.db.patch(session._id, {
+        title: args.title.trim().slice(0, 80) || session.title,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    return true;
+  },
+});
+
+export const deleteSession = mutation({
+  args: { sessionId: v.string() },
+  handler: async (ctx, args) => {
+    const session = await ctx.db
+      .query("agentSessions")
+      .withIndex("by_session_id", (q) => q.eq("sessionId", args.sessionId))
+      .first();
+    if (session) {
+      const turns = await ctx.db
+        .query("chatTurns")
+        .withIndex("by_session_id", (q) => q.eq("sessionId", args.sessionId))
+        .collect();
+      for (const t of turns) {
+        await ctx.db.delete(t._id);
+      }
+      await ctx.db.delete(session._id);
+    }
+    return true;
+  },
+});
+
+// --- Journal Entries ---
+
 export const listJournalEntries = query({
-  args: {},
-  handler: async (ctx) => {
-    const rows = await ctx.db.query("journalEntries").collect();
+  args: { userId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const rows = args.userId
+      ? await ctx.db
+          .query("journalEntries")
+          .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+          .collect()
+      : await ctx.db.query("journalEntries").collect();
     return rows
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((r) => ({
         id: r.entryId,
+        userId: r.userId ?? "default",
         createdAt: r.createdAt,
         symbol: r.symbol,
         timeframe: r.timeframe,
@@ -184,6 +393,7 @@ export const listJournalEntries = query({
 export const addJournalEntry = mutation({
   args: {
     entryId: v.string(),
+    userId: v.optional(v.string()),
     createdAt: v.string(),
     symbol: v.string(),
     timeframe: v.string(),
@@ -229,6 +439,7 @@ export const updateJournalEntry = mutation({
 
     return {
       id: doc.entryId,
+      userId: doc.userId ?? "default",
       createdAt: doc.createdAt,
       symbol: doc.symbol,
       timeframe: doc.timeframe,
@@ -262,14 +473,22 @@ export const deleteJournalEntry = mutation({
   },
 });
 
+// --- AI Memories ---
+
 export const listMemories = query({
-  args: {},
-  handler: async (ctx) => {
-    const rows = await ctx.db.query("aiMemories").collect();
+  args: { userId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const rows = args.userId
+      ? await ctx.db
+          .query("aiMemories")
+          .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+          .collect()
+      : await ctx.db.query("aiMemories").collect();
     return rows
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((m) => ({
         id: m.memoryId,
+        userId: m.userId ?? "default",
         createdAt: m.createdAt,
         category: m.category,
         symbol: m.symbol,
@@ -287,6 +506,7 @@ export const listMemories = query({
 export const addMemory = mutation({
   args: {
     memoryId: v.string(),
+    userId: v.optional(v.string()),
     createdAt: v.string(),
     category: memoryCategoryValidator,
     symbol: v.string(),
@@ -321,15 +541,34 @@ export const deleteMemory = mutation({
   },
 });
 
+// --- Paper Wallets ---
+
+export const listAllWalletsAndTransactions = query({
+  args: {},
+  handler: async (ctx) => {
+    const wallets = await ctx.db.query("paperWallets").collect();
+    const txRows = await ctx.db.query("walletTransactions").collect();
+    return {
+      wallets,
+      transactions: txRows.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    };
+  },
+});
+
 export const getWalletState = query({
-  args: { walletId: v.optional(v.string()) },
+  args: { walletId: v.optional(v.string()), userId: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const targetId = args.walletId ?? "default_paper_wallet";
+    const targetId = args.walletId ?? (args.userId ? `wallet_${args.userId}` : "default_paper_wallet");
     const wallet = await ctx.db
       .query("paperWallets")
       .withIndex("by_wallet_id", (q) => q.eq("walletId", targetId))
       .first();
-    const txRows = await ctx.db.query("walletTransactions").collect();
+    const txRows = args.userId
+      ? await ctx.db
+          .query("walletTransactions")
+          .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+          .collect()
+      : await ctx.db.query("walletTransactions").collect();
     const transactions = txRows
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((t) => ({
@@ -342,6 +581,7 @@ export const getWalletState = query({
         symbol: t.symbol,
         timeframe: t.timeframe,
         journalEntryId: t.journalEntryId,
+        externalRef: t.externalRef,
         note: t.note,
         source: t.source,
       }));
@@ -352,6 +592,7 @@ export const getWalletState = query({
 export const upsertWalletState = mutation({
   args: {
     walletId: v.string(),
+    userId: v.optional(v.string()),
     startingBalance: v.number(),
     balance: v.number(),
     peakBalance: v.number(),
@@ -368,6 +609,7 @@ export const upsertWalletState = mutation({
       .first();
     if (existing) {
       await ctx.db.patch(existing._id, {
+        userId: args.userId,
         startingBalance: args.startingBalance,
         balance: args.balance,
         peakBalance: args.peakBalance,
@@ -387,6 +629,7 @@ export const upsertWalletState = mutation({
 export const addWalletTransaction = mutation({
   args: {
     txId: v.string(),
+    userId: v.optional(v.string()),
     createdAt: v.string(),
     type: v.union(
       v.literal("profit"),
@@ -402,11 +645,307 @@ export const addWalletTransaction = mutation({
     symbol: v.optional(v.string()),
     timeframe: v.optional(v.string()),
     journalEntryId: v.optional(v.string()),
+    externalRef: v.optional(v.string()),
     note: v.string(),
-    source: v.union(v.literal("ai_chat"), v.literal("journal"), v.literal("manual")),
+    source: v.union(
+      v.literal("ai_chat"),
+      v.literal("journal"),
+      v.literal("manual"),
+      v.literal("broker_csv"),
+      v.literal("broker_api"),
+      v.literal("auto_tracker")
+    ),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("walletTransactions", args);
     return args.txId;
   },
 });
+
+// --- Password Resets ---
+
+export const listPasswordResets = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("passwordResets").collect();
+  },
+});
+
+export const createPasswordReset = mutation({
+  args: {
+    resetId: v.string(),
+    userId: v.string(),
+    email: v.string(),
+    tokenHash: v.string(),
+    createdAt: v.string(),
+    expiresAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.insert("passwordResets", {
+      resetId: args.resetId,
+      userId: args.userId,
+      email: args.email,
+      tokenHash: args.tokenHash,
+      createdAt: args.createdAt,
+      expiresAt: args.expiresAt,
+    });
+    return args.resetId;
+  },
+});
+
+export const markPasswordResetUsed = mutation({
+  args: { tokenHash: v.string(), usedAt: v.string() },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db
+      .query("passwordResets")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", args.tokenHash))
+      .first();
+    if (!doc) return false;
+    await ctx.db.patch(doc._id, { usedAt: args.usedAt });
+    return true;
+  },
+});
+
+// --- Historical Analysis Reports ---
+
+export const listAnalysisReports = query({
+  args: { userId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const rows = args.userId
+      ? await ctx.db
+          .query("analysisReports")
+          .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+          .collect()
+      : await ctx.db.query("analysisReports").collect();
+
+    return rows
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((r) => ({
+        id: r.reportId,
+        userId: r.userId ?? "default",
+        createdAt: r.createdAt,
+        kind: r.kind,
+        symbol: r.symbol,
+        timeframe: r.timeframe,
+        platform: r.platform,
+        analysisMode: r.analysisMode,
+        direction: r.direction,
+        action: r.action,
+        confidenceScore: r.confidenceScore,
+        summary: r.summary,
+        payload: JSON.parse(r.payloadJson),
+        imageDataUrl: r.imageDataUrl,
+      }));
+  },
+});
+
+export const saveAnalysisReport = mutation({
+  args: {
+    reportId: v.string(),
+    userId: v.optional(v.string()),
+    createdAt: v.string(),
+    kind: v.union(v.literal("ict_market"), v.literal("screenshot")),
+    symbol: v.string(),
+    timeframe: v.string(),
+    platform: v.optional(v.string()),
+    analysisMode: v.optional(v.string()),
+    direction: v.union(v.literal("Bullish"), v.literal("Bearish"), v.literal("Neutral")),
+    action: v.union(v.literal("BUY"), v.literal("SELL"), v.literal("NO TRADE")),
+    confidenceScore: v.number(),
+    summary: v.string(),
+    payloadJson: v.string(),
+    imageDataUrl: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("analysisReports")
+      .withIndex("by_report_id", (q) => q.eq("reportId", args.reportId))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, args);
+    } else {
+      await ctx.db.insert("analysisReports", args);
+    }
+    return args.reportId;
+  },
+});
+
+export const deleteAnalysisReport = mutation({
+  args: { reportId: v.string() },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db
+      .query("analysisReports")
+      .withIndex("by_report_id", (q) => q.eq("reportId", args.reportId))
+      .first();
+    if (!doc) return false;
+    await ctx.db.delete(doc._id);
+    return true;
+  },
+});
+
+// --- Notifications & Autonomous AI Radar Preferences ---
+
+export const listNotifications = query({
+  args: { userId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const rows = args.userId
+      ? await ctx.db
+          .query("notifications")
+          .withIndex("by_user_id", (q) => q.eq("userId", args.userId!))
+          .collect()
+      : await ctx.db.query("notifications").collect();
+
+    return rows
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 150)
+      .map((n) => ({
+        id: n.notificationId,
+        userId: n.userId,
+        createdAt: n.createdAt,
+        kind: n.kind,
+        bias: n.bias,
+        action: n.action,
+        symbol: n.symbol,
+        timeframe: n.timeframe,
+        title: n.title,
+        message: n.message,
+        confidenceScore: n.confidenceScore,
+        entryZone: n.entryZone,
+        stopLoss: n.stopLoss,
+        takeProfit: n.takeProfit,
+        riskRewardRatio: n.riskRewardRatio,
+        source: n.source,
+        aiReasoning: n.aiReasoning,
+        isRead: n.isRead,
+      }));
+  },
+});
+
+export const createNotification = mutation({
+  args: {
+    notificationId: v.string(),
+    userId: v.string(),
+    createdAt: v.string(),
+    kind: v.union(
+      v.literal("trade_signal"),
+      v.literal("market_opportunity"),
+      v.literal("outcome_update"),
+      v.literal("system")
+    ),
+    bias: v.union(v.literal("Bullish"), v.literal("Bearish"), v.literal("Neutral")),
+    action: v.union(v.literal("BUY"), v.literal("SELL"), v.literal("WAIT")),
+    symbol: v.string(),
+    timeframe: v.string(),
+    title: v.string(),
+    message: v.string(),
+    confidenceScore: v.number(),
+    entryZone: v.optional(v.string()),
+    stopLoss: v.optional(v.string()),
+    takeProfit: v.optional(v.string()),
+    riskRewardRatio: v.optional(v.number()),
+    source: v.optional(v.string()),
+    aiReasoning: v.optional(v.string()),
+    isRead: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("notifications")
+      .withIndex("by_notification_id", (q) => q.eq("notificationId", args.notificationId))
+      .first();
+    if (!existing) {
+      await ctx.db.insert("notifications", args);
+    }
+    return args.notificationId;
+  },
+});
+
+export const markNotificationRead = mutation({
+  args: { notificationId: v.string(), isRead: v.boolean() },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db
+      .query("notifications")
+      .withIndex("by_notification_id", (q) => q.eq("notificationId", args.notificationId))
+      .first();
+    if (!doc) return false;
+    await ctx.db.patch(doc._id, { isRead: args.isRead });
+    return true;
+  },
+});
+
+export const markAllNotificationsRead = mutation({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("notifications")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const r of rows) {
+      if (!r.isRead) {
+        await ctx.db.patch(r._id, { isRead: true });
+      }
+    }
+    return true;
+  },
+});
+
+export const deleteNotification = mutation({
+  args: { notificationId: v.string() },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db
+      .query("notifications")
+      .withIndex("by_notification_id", (q) => q.eq("notificationId", args.notificationId))
+      .first();
+    if (!doc) return false;
+    await ctx.db.delete(doc._id);
+    return true;
+  },
+});
+
+export const clearUserNotifications = mutation({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("notifications")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const r of rows) {
+      await ctx.db.delete(r._id);
+    }
+    return true;
+  },
+});
+
+export const listAlertPreferences = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("alertPreferences").collect();
+  },
+});
+
+export const upsertAlertPreferences = mutation({
+  args: {
+    userId: v.string(),
+    enabled: v.boolean(),
+    intervalMinutes: v.number(),
+    minConfidence: v.number(),
+    markets: v.array(v.string()),
+    timeframes: v.array(v.string()),
+    browserPushEnabled: v.boolean(),
+    emailAlertsEnabled: v.boolean(),
+    lastScanAt: v.optional(v.string()),
+    updatedAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("alertPreferences")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, args);
+    } else {
+      await ctx.db.insert("alertPreferences", args);
+    }
+    return true;
+  },
+});
+

@@ -1,3 +1,26 @@
+const AUTH_TOKEN_KEY = "dpx_auth_token";
+
+export function getAuthToken(): string {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAuthToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthToken(): void {
+  setAuthToken("");
+}
+
 export interface FetchJsonOptions extends RequestInit {
   maxWarmupRetries?: number;
   retryDelayMs?: number;
@@ -48,14 +71,20 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
   url: string,
   options: FetchJsonOptions = {}
 ): Promise<{ status: number; ok: boolean; data: T }> {
-  const { maxWarmupRetries = 36, retryDelayMs = 1500, onWarmupRetry, ...init } = options;
+  const { maxWarmupRetries = 36, retryDelayMs = 1500, onWarmupRetry, headers, ...init } = options;
+
+  const mergedHeaders = new Headers(headers || {});
+  const token = getAuthToken();
+  if (token && !mergedHeaders.has("X-DPX-Session")) {
+    mergedHeaders.set("X-DPX-Session", token);
+  }
 
   let waitedForHealth = false;
 
   for (let attempt = 0; attempt <= 2; attempt++) {
     let resp: Response;
     try {
-      resp = await fetch(url, init);
+      resp = await fetch(url, { ...init, headers: mergedHeaders });
     } catch (err) {
       if (!waitedForHealth) {
         waitedForHealth = true;
@@ -78,7 +107,7 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
         continue;
       }
       throw new Error(
-        "The app server is still finishing startup. Please wait a few seconds and click Send again."
+        "The app server is still finishing startup. Please wait a few seconds and try again."
       );
     }
 
@@ -95,5 +124,5 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
     return { status: resp.status, ok: resp.ok, data: parsed };
   }
 
-  throw new Error("The app server is still finishing startup. Please wait a few seconds and click Send again.");
+  throw new Error("The app server is still finishing startup. Please wait a few seconds and try again.");
 }

@@ -402,7 +402,8 @@ export async function analyzeChartScreenshot(params: {
 Compare the screenshot carefully against these live conditions. If the image appears older or shifted in price, never pretend the screenshot equals live market state.`
     : `\nNo verified live OHLCV symbol was matched yet — treat all price levels read from the image strictly as VISUALLY ESTIMATED and never pretend exact precision if the axis is cropped or blurry.`;
 
-  const systemInstruction = `You are a senior institutional ICT (Inner Circle Trader), Smart Money Concepts (SMC), and classical technical chart vision analyst.
+  const maxRiskUsd = Number(((accountBalance * riskPct) / 100).toFixed(2));
+  const systemInstruction = `You are DPX Trading Signals' senior institutional ICT (Inner Circle Trader), Smart Money Concepts (SMC), and classical technical chart vision analyst.
 Analyze uploaded screenshots from TradingView, Exness, MetaTrader 4/5, or mobile chart captures with complete intellectual honesty.
 Rules:
 1. NEVER force ICT or SMC concepts onto a chart if clear visual evidence does not exist.
@@ -416,12 +417,14 @@ Rules:
    - "smc_only": Emphasize Internal & External Structure, BOS/CHOCH, Supply & Demand zones, EQH/EQL, Inducement.
    - "traditional": Emphasize candlesticks, S/R, breakouts/breakdowns, patterns, MAs/oscillators.
    - "combined" / "ict_smc" / "all_combined": Unify ICT + SMC (+ traditional indicators in all_combined). Note disagreements openly rather than forcing trades.
-5. For visualAnnotations, provide up to 10 normalized coordinates (x1Pct, y1Pct, x2Pct, y2Pct in 0..100) aligned directly over structures visible in the image.`;
+5. For visualAnnotations, provide up to 10 normalized coordinates (x1Pct, y1Pct, x2Pct, y2Pct in 0..100) aligned directly over structures visible in the image.
+6. Respect the trader's $${accountBalance.toFixed(2)} wallet balance (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss per trade). Mention small-account micro/cent/fractional considerations in reasonsAgainst or beginnerSummary.whatToDo if relevant.`;
 
   const userPrompt = `Platform hint: ${platform}
 User-specified Instrument: ${cleanSymbolInput || "Not specified — detect from chart"}
 User-specified Timeframe: ${cleanTfInput || "Not specified — detect from chart"}
 Analysis Mode: ${analysisMode}
+Trader Wallet Balance: $${accountBalance.toFixed(2)} (${riskPct}% risk = $${maxRiskUsd.toFixed(2)})
 Visible Price Scale Hint: ${params.visibleScaleHint?.trim() || "None provided"}
 Additional Context: ${params.contextNote?.trim() || "None"}
 ${verifiedContextBlock}

@@ -9,7 +9,16 @@ export interface OHLCVBar {
 }
 
 export type Timeframe = "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1w" | "1M";
-export type PreferredExchange = "auto" | "binance" | "okx" | "bybit" | "gate" | "yahoo";
+export type PreferredExchange =
+  | "auto"
+  | "binance"
+  | "okx"
+  | "bybit"
+  | "gate"
+  | "oanda"
+  | "finnhub"
+  | "twelvedata"
+  | "yahoo";
 
 export type MarketDataFreshness =
   | "live_ws"
@@ -26,6 +35,9 @@ export interface NormalizedInstrument {
   okxInstId?: string;
   bybitSymbol?: string;
   gatePair?: string;
+  oandaInstrument?: string;
+  finnhubSymbol?: string;
+  twelveDataSymbol?: string;
   yahooSymbol: string;
 }
 
@@ -154,6 +166,9 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
         okxInstId: `${base}-${quote}`,
         bybitSymbol: `${base}${quote}`,
         gatePair: `${base}_${quote}`,
+        oandaInstrument: base === "BTC" || base === "ETH" || base === "LTC" || base === "BCH" ? `${base}_USD` : undefined,
+        finnhubSymbol: `BINANCE:${base}${quote}`,
+        twelveDataSymbol: `${base}/USD`,
         yahooSymbol: `${base}-USD`,
       };
     }
@@ -171,36 +186,92 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
       okxInstId: `${base}-USDT`,
       bybitSymbol: `${base}USDT`,
       gatePair: `${base}_USDT`,
+      oandaInstrument: base === "BTC" || base === "ETH" || base === "LTC" || base === "BCH" ? `${base}_USD` : undefined,
+      finnhubSymbol: `BINANCE:${base}USDT`,
+      twelveDataSymbol: `${base}/USD`,
       yahooSymbol: `${base}-USD`,
     };
   }
 
   // Precious metals / commodities (MT5 / Exness standard symbols)
   if (compact === "XAUUSD" || compact === "GOLD" || compact === "GC=F") {
-    return { raw: rawInput, display: "XAUUSD", assetClass: "commodity", yahooSymbol: "GC=F" };
+    return {
+      raw: rawInput,
+      display: "XAUUSD",
+      assetClass: "commodity",
+      oandaInstrument: "XAU_USD",
+      finnhubSymbol: "OANDA:XAU_USD",
+      twelveDataSymbol: "XAU/USD",
+      yahooSymbol: "GC=F",
+    };
   }
   if (compact === "XAGUSD" || compact === "SILVER" || compact === "SI=F") {
-    return { raw: rawInput, display: "XAGUSD", assetClass: "commodity", yahooSymbol: "SI=F" };
+    return {
+      raw: rawInput,
+      display: "XAGUSD",
+      assetClass: "commodity",
+      oandaInstrument: "XAG_USD",
+      finnhubSymbol: "OANDA:XAG_USD",
+      twelveDataSymbol: "XAG/USD",
+      yahooSymbol: "SI=F",
+    };
   }
   if (compact === "USOIL" || compact === "WTI" || compact === "CL=F" || compact === "USOILM") {
-    return { raw: rawInput, display: "USOIL", assetClass: "commodity", yahooSymbol: "CL=F" };
+    return {
+      raw: rawInput,
+      display: "USOIL",
+      assetClass: "commodity",
+      oandaInstrument: "WTICO_USD",
+      finnhubSymbol: "OANDA:WTICO_USD",
+      twelveDataSymbol: "WTI/USD",
+      yahooSymbol: "CL=F",
+    };
   }
   if (compact === "US30" || compact === "DJI" || compact === "DJ30") {
-    return { raw: rawInput, display: "US30", assetClass: "equity", yahooSymbol: "^DJI" };
+    return {
+      raw: rawInput,
+      display: "US30",
+      assetClass: "equity",
+      oandaInstrument: "US30_USD",
+      finnhubSymbol: "OANDA:US30_USD",
+      twelveDataSymbol: "DJI",
+      yahooSymbol: "^DJI",
+    };
   }
   if (compact === "NAS100" || compact === "USTEC" || compact === "NDX") {
-    return { raw: rawInput, display: "NAS100", assetClass: "equity", yahooSymbol: "^NDX" };
+    return {
+      raw: rawInput,
+      display: "NAS100",
+      assetClass: "equity",
+      oandaInstrument: "NAS100_USD",
+      finnhubSymbol: "OANDA:NAS100_USD",
+      twelveDataSymbol: "NDX",
+      yahooSymbol: "^NDX",
+    };
   }
   if (compact === "SPX500" || compact === "US500" || compact === "SPX") {
-    return { raw: rawInput, display: "US500", assetClass: "equity", yahooSymbol: "^GSPC" };
+    return {
+      raw: rawInput,
+      display: "US500",
+      assetClass: "equity",
+      oandaInstrument: "SPX500_USD",
+      finnhubSymbol: "OANDA:SPX500_USD",
+      twelveDataSymbol: "SPX",
+      yahooSymbol: "^GSPC",
+    };
   }
 
   // Major FX pairs
   if (/^(EUR|GBP|AUD|NZD|USD|CAD|CHF|JPY){2}$/.test(compact) && compact.length === 6) {
+    const base = compact.slice(0, 3);
+    const quote = compact.slice(3, 6);
     return {
       raw: rawInput,
       display: compact,
       assetClass: "forex",
+      oandaInstrument: `${base}_${quote}`,
+      finnhubSymbol: `OANDA:${base}_${quote}`,
+      twelveDataSymbol: `${base}/${quote}`,
       yahooSymbol: `${compact}=X`,
     };
   }
@@ -240,6 +311,8 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
     raw: rawInput,
     display: yahooSym,
     assetClass: "equity",
+    finnhubSymbol: /^[A-Z.]{1,8}$/.test(yahooSym) ? yahooSym : undefined,
+    twelveDataSymbol: /^[A-Z.]{1,8}$/.test(yahooSym) ? yahooSym : undefined,
     yahooSymbol: yahooSym,
   };
 }
@@ -500,7 +573,7 @@ async function fetchYahooKlines(
   yahooSymbol: string,
   tf: Timeframe,
   limit = 260
-): Promise<{ source: string; bars: OHLCVBar[]; note?: string }> {
+): Promise<{ source: string; bars: OHLCVBar[]; note?: string; marketTimeMs?: number; regularMarketPrice?: number }> {
   const extended = limit > 350;
   const configMap: Record<Timeframe, { interval: string; range: string; aggregate4h?: boolean }> = {
     "5m": { interval: "5m", range: extended ? "1mo" : "5d" },
@@ -550,14 +623,23 @@ async function fetchYahooKlines(
         });
       }
       if (bars.length === 0) throw new Error("No valid OHLCV bars returned");
+      const meta = result.meta || {};
+      const regularMarketPrice = Number.isFinite(Number(meta.regularMarketPrice))
+        ? Number(meta.regularMarketPrice)
+        : undefined;
+      const marketTimeMs = Number.isFinite(Number(meta.regularMarketTime))
+        ? Number(meta.regularMarketTime) * 1000
+        : undefined;
       if (cfg.aggregate4h) {
         return {
           source: "Yahoo Finance (1H->4H aggregated)",
           bars: aggregateHourlyTo4h(bars),
           note: "4H bars aggregated from Yahoo Finance 1H series.",
+          marketTimeMs,
+          regularMarketPrice,
         };
       }
-      return { source: "Yahoo Finance", bars };
+      return { source: "Yahoo Finance", bars, marketTimeMs, regularMarketPrice };
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
     }
@@ -565,18 +647,192 @@ async function fetchYahooKlines(
   throw lastErr ?? new Error("Yahoo Finance unavailable");
 }
 
+function getOandaBaseUrl(): string {
+  const env = (process.env.OANDA_ENV || "practice").trim().toLowerCase();
+  return env === "live" ? "https://api-fxtrade.oanda.com" : "https://api-fxpractice.oanda.com";
+}
+
+async function fetchOandaKlines(
+  oandaInstrument: string,
+  tf: Timeframe,
+  limit: number
+): Promise<{ source: string; bars: OHLCVBar[] }> {
+  const apiKey = (process.env.OANDA_API_KEY || "").trim();
+  if (!apiKey) throw new Error("OANDA_API_KEY not configured");
+
+  const granMap: Record<Timeframe, string> = {
+    "5m": "M5",
+    "15m": "M15",
+    "30m": "M30",
+    "1h": "H1",
+    "4h": "H4",
+    "1d": "D",
+    "1w": "W",
+    "1M": "M",
+  };
+  const count = Math.min(Math.max(limit, 10), 2000);
+  const url = `${getOandaBaseUrl()}/v3/instruments/${encodeURIComponent(oandaInstrument)}/candles?granularity=${granMap[tf]}&count=${count}&price=M`;
+  const resp = await fetch(url, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!resp.ok) throw new Error(`OANDA ${resp.status}`);
+  const data = (await resp.json()) as { candles?: any[] };
+  const bars: OHLCVBar[] = (data.candles || [])
+    .filter((c) => c?.mid)
+    .map((c) => {
+      const time = Date.parse(String(c.time));
+      return {
+        time,
+        date: formatBarDate(time, tf),
+        open: Number(c.mid.o),
+        high: Number(c.mid.h),
+        low: Number(c.mid.l),
+        close: Number(c.mid.c),
+        volume: Number(c.volume || 0),
+      };
+    });
+  const sorted = dedupeSortBars(bars);
+  if (sorted.length === 0) throw new Error("Empty OANDA candle response");
+  return { source: "OANDA v20 Live", bars: sorted };
+}
+
+async function fetchTwelveDataKlines(
+  twelveSymbol: string,
+  tf: Timeframe,
+  limit: number
+): Promise<{ source: string; bars: OHLCVBar[] }> {
+  const apiKey = (process.env.TWELVEDATA_API_KEY || "").trim();
+  if (!apiKey) throw new Error("TWELVEDATA_API_KEY not configured");
+
+  const intervalMap: Record<Timeframe, string> = {
+    "5m": "5min",
+    "15m": "15min",
+    "30m": "30min",
+    "1h": "1h",
+    "4h": "4h",
+    "1d": "1day",
+    "1w": "1week",
+    "1M": "1month",
+  };
+  const outputsize = Math.min(Math.max(limit, 10), 1500);
+  const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(twelveSymbol)}&interval=${intervalMap[tf]}&outputsize=${outputsize}&apikey=${encodeURIComponent(apiKey)}`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  if (!resp.ok) throw new Error(`TwelveData ${resp.status}`);
+  const json = (await resp.json()) as { status?: string; message?: string; values?: any[] };
+  if (json.status === "error" || !Array.isArray(json.values)) {
+    throw new Error(json.message || "TwelveData empty series");
+  }
+  const bars: OHLCVBar[] = json.values
+    .slice()
+    .reverse()
+    .map((v) => {
+      const rawDate = String(v.datetime || "");
+      const parsedMs = Date.parse(rawDate.includes("T") ? rawDate : `${rawDate.replace(" ", "T")}Z`);
+      const time = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+      return {
+        time,
+        date: formatBarDate(time, tf),
+        open: Number(v.open),
+        high: Number(v.high),
+        low: Number(v.low),
+        close: Number(v.close),
+        volume: Number(v.volume || 0),
+      };
+    });
+  const sorted = dedupeSortBars(bars);
+  if (sorted.length === 0) throw new Error("Empty TwelveData bars");
+  return { source: "TwelveData Live", bars: sorted };
+}
+
+async function fetchFinnhubKlines(
+  finnhubSymbol: string,
+  tf: Timeframe,
+  limit: number,
+  assetClass: NormalizedInstrument["assetClass"]
+): Promise<{ source: string; bars: OHLCVBar[] }> {
+  const apiKey = (process.env.FINNHUB_API_KEY || "").trim();
+  if (!apiKey) throw new Error("FINNHUB_API_KEY not configured");
+
+  const resMap: Record<Timeframe, { res: string; secPerBar: number }> = {
+    "5m": { res: "5", secPerBar: 300 },
+    "15m": { res: "15", secPerBar: 900 },
+    "30m": { res: "30", secPerBar: 1800 },
+    "1h": { res: "60", secPerBar: 3600 },
+    "4h": { res: "60", secPerBar: 3600 },
+    "1d": { res: "D", secPerBar: 86400 },
+    "1w": { res: "W", secPerBar: 604800 },
+    "1M": { res: "M", secPerBar: 2592000 },
+  };
+  const cfg = resMap[tf];
+  const barMult = tf === "4h" ? 4 : 1;
+  const toSec = Math.floor(Date.now() / 1000);
+  const fromSec = toSec - cfg.secPerBar * Math.min(limit * barMult + 20, 1800);
+  const endpoint =
+    assetClass === "forex" || assetClass === "commodity" || finnhubSymbol.startsWith("OANDA:")
+      ? "forex/candle"
+      : assetClass === "crypto"
+        ? "crypto/candle"
+        : "stock/candle";
+
+  const url = `https://finnhub.io/api/v1/${endpoint}?symbol=${encodeURIComponent(finnhubSymbol)}&resolution=${cfg.res}&from=${fromSec}&to=${toSec}&token=${encodeURIComponent(apiKey)}`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  if (!resp.ok) throw new Error(`Finnhub ${resp.status}`);
+  const data = (await resp.json()) as { s?: string; t?: number[]; o?: number[]; h?: number[]; l?: number[]; c?: number[]; v?: number[] };
+  if (data.s !== "ok" || !Array.isArray(data.t)) {
+    throw new Error("Finnhub candles unavailable");
+  }
+  const bars: OHLCVBar[] = data.t.map((ts, i) => {
+    const ms = Number(ts) * 1000;
+    return {
+      time: ms,
+      date: formatBarDate(ms, tf === "4h" ? "1h" : tf),
+      open: Number(data.o?.[i]),
+      high: Number(data.h?.[i]),
+      low: Number(data.l?.[i]),
+      close: Number(data.c?.[i]),
+      volume: Number(data.v?.[i] ?? 0),
+    };
+  });
+  const sorted = dedupeSortBars(bars);
+  if (sorted.length === 0) throw new Error("Empty Finnhub bars");
+  return {
+    source: "Finnhub Live",
+    bars: tf === "4h" ? aggregateHourlyTo4h(sorted) : sorted,
+  };
+}
+
 export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSupport {
   const inst = normalizeSymbol(rawSymbol);
+  const hasOanda = Boolean((process.env.OANDA_API_KEY || "").trim());
+  const hasFinnhub = Boolean((process.env.FINNHUB_API_KEY || "").trim());
+  const hasTwelveData = Boolean((process.env.TWELVEDATA_API_KEY || "").trim());
+
   if (inst.assetClass === "crypto") {
+    const providers: Array<Exclude<PreferredExchange, "auto">> = ["binance", "bybit", "okx", "gate"];
+    if (hasTwelveData && inst.twelveDataSymbol) providers.push("twelvedata");
+    providers.push("yahoo");
     return {
       symbol: inst.display,
       assetClass: "crypto",
-      supportedProviders: ["binance", "bybit", "okx", "gate", "yahoo"],
+      supportedProviders: providers,
       recommendedProvider: "binance",
       wsSupported: true,
       reason: "Crypto spot & perpetual derivatives supported via Binance/Bybit WebSocket & REST.",
     };
   }
+
+  const providers: Array<Exclude<PreferredExchange, "auto">> = [];
+  if (hasOanda && inst.oandaInstrument) providers.push("oanda");
+  if (hasFinnhub && inst.finnhubSymbol) providers.push("finnhub");
+  if (hasTwelveData && inst.twelveDataSymbol) providers.push("twelvedata");
+  providers.push("yahoo");
+
+  const recommended = providers[0];
+  const wsActive = Boolean(
+    (hasOanda && (process.env.OANDA_ACCOUNT_ID || "").trim() && inst.oandaInstrument) ||
+      (hasFinnhub && inst.finnhubSymbol)
+  );
   const label =
     inst.assetClass === "forex"
       ? "Forex pair"
@@ -586,10 +842,13 @@ export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSu
   return {
     symbol: inst.display,
     assetClass: inst.assetClass,
-    supportedProviders: ["yahoo"],
-    recommendedProvider: "yahoo",
-    wsSupported: false,
-    reason: `${label} (${inst.display}) is not listed on Binance or Bybit spot feeds; routed to Yahoo Finance delayed/REST market feed.`,
+    supportedProviders: providers,
+    recommendedProvider: recommended,
+    wsSupported: wsActive,
+    reason:
+      recommended !== "yahoo"
+        ? `${label} (${inst.display}) connected via ${recommended.toUpperCase()} real-time market feed${wsActive ? " (live tick streaming enabled)" : ""}.`
+        : `${label} (${inst.display}) uses fast Yahoo Finance 1m intraday quote sync (~3.5s refresh). Add OANDA_API_KEY, FINNHUB_API_KEY, or TWELVEDATA_API_KEY in Secrets for sub-second institutional feeds.`,
   };
 }
 
@@ -613,12 +872,16 @@ export async function fetchMarketOHLCV(
     };
   }
 
-  let res: { source: string; bars: OHLCVBar[]; note?: string } | null = null;
+  let res: { source: string; bars: OHLCVBar[]; note?: string; marketTimeMs?: number } | null = null;
   const errors: string[] = [];
   let providerWarning: string | undefined;
 
-  if (preferredExchange !== "auto" && instrument.assetClass !== "crypto" && preferredExchange !== "yahoo") {
-    providerWarning = `${preferredExchange.toUpperCase()} does not cover ${instrument.display} (${instrument.assetClass}). Routed automatically to Yahoo Finance.`;
+  if (
+    preferredExchange !== "auto" &&
+    instrument.assetClass !== "crypto" &&
+    ["binance", "bybit", "okx", "gate"].includes(preferredExchange)
+  ) {
+    providerWarning = `${preferredExchange.toUpperCase()} does not cover ${instrument.display} (${instrument.assetClass}). Routed automatically to ${getProviderSupportForSymbol(rawSymbol).recommendedProvider.toUpperCase()}.`;
   }
 
   const tryProvider = async (provider: Exclude<PreferredExchange, "auto">) => {
@@ -634,18 +897,33 @@ export async function fetchMarketOHLCV(
     if (provider === "gate" && instrument.gatePair) {
       return await fetchGateKlines(instrument.gatePair, tf, limit);
     }
+    if (provider === "oanda" && instrument.oandaInstrument && (process.env.OANDA_API_KEY || "").trim()) {
+      return await fetchOandaKlines(instrument.oandaInstrument, tf, limit);
+    }
+    if (provider === "finnhub" && instrument.finnhubSymbol && (process.env.FINNHUB_API_KEY || "").trim()) {
+      return await fetchFinnhubKlines(instrument.finnhubSymbol, tf, limit, instrument.assetClass);
+    }
+    if (provider === "twelvedata" && instrument.twelveDataSymbol && (process.env.TWELVEDATA_API_KEY || "").trim()) {
+      return await fetchTwelveDataKlines(instrument.twelveDataSymbol, tf, limit);
+    }
     if (provider === "yahoo") {
       return await fetchYahooKlines(instrument.yahooSymbol, tf, limit);
     }
     return null;
   };
 
+  const configuredNonCrypto: Array<Exclude<PreferredExchange, "auto">> = [];
+  if ((process.env.OANDA_API_KEY || "").trim()) configuredNonCrypto.push("oanda");
+  if ((process.env.FINNHUB_API_KEY || "").trim()) configuredNonCrypto.push("finnhub");
+  if ((process.env.TWELVEDATA_API_KEY || "").trim()) configuredNonCrypto.push("twelvedata");
+  configuredNonCrypto.push("yahoo");
+
   const order: Array<Exclude<PreferredExchange, "auto">> =
     preferredExchange !== "auto"
-      ? [preferredExchange, "binance", "bybit", "okx", "gate", "yahoo"]
+      ? [preferredExchange, "binance", "bybit", "okx", "gate", ...configuredNonCrypto]
       : instrument.assetClass === "crypto"
         ? ["binance", "bybit", "okx", "gate", "yahoo"]
-        : ["yahoo"];
+        : configuredNonCrypto;
 
   const tried = new Set<string>();
   for (const provider of order) {
@@ -670,6 +948,8 @@ export async function fetchMarketOHLCV(
 
   const trimmed = res.bars.slice(-limit);
   const isYahoo = res.source.toLowerCase().includes("yahoo");
+  const yahooFresh = Boolean(isYahoo && res.marketTimeMs && Date.now() - res.marketTimeMs < 120_000);
+  const support = getProviderSupportForSymbol(rawSymbol);
   const out: MarketDataResult = {
     instrument,
     timeframe: tf,
@@ -678,9 +958,9 @@ export async function fetchMarketOHLCV(
     note: providerWarning || res.note,
     feedStatus: {
       provider: res.source,
-      dataFreshness: isYahoo ? "delayed" : "live_rest",
+      dataFreshness: isYahoo ? (yahooFresh ? "live_rest" : "delayed") : "live_rest",
       lastUpdatedAt: new Date().toISOString(),
-      wsSupported: instrument.assetClass === "crypto",
+      wsSupported: support.wsSupported,
       warning: providerWarning,
     },
   };
@@ -979,17 +1259,154 @@ export async function fetchLiveMarketMicrostructure(
     };
   }
 
-  // Non-crypto (Forex / Commodities / Indices / Equities): Yahoo quote snapshot (never fake order book)
+  // Non-crypto (Forex / Commodities / Indices / Equities): check OANDA / Finnhub live quotes first, then fast 1m Yahoo live quote
+  const oandaKey = (process.env.OANDA_API_KEY || "").trim();
+  const oandaAcct = (process.env.OANDA_ACCOUNT_ID || "").trim();
+  if (oandaKey && oandaAcct && inst.oandaInstrument) {
+    try {
+      const pUrl = `${getOandaBaseUrl()}/v3/accounts/${encodeURIComponent(oandaAcct)}/pricing?instruments=${encodeURIComponent(inst.oandaInstrument)}`;
+      const pResp = await fetch(pUrl, {
+        headers: { Authorization: `Bearer ${oandaKey}` },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (pResp.ok) {
+        const pJson = (await pResp.json()) as { prices?: any[] };
+        const priceObj = pJson.prices?.[0];
+        if (priceObj) {
+          const bestBid = priceObj.bids?.[0]?.price ? Number(priceObj.bids[0].price) : null;
+          const bestAsk = priceObj.asks?.[0]?.price ? Number(priceObj.asks[0].price) : null;
+          const mid = bestBid && bestAsk ? (bestBid + bestAsk) / 2 : bestBid ?? bestAsk ?? null;
+          const spreadBps =
+            bestBid && bestAsk && bestBid > 0
+              ? Number((((bestAsk - bestBid) / ((bestAsk + bestBid) / 2)) * 10000).toFixed(2))
+              : null;
+          const snap: LiveMicrostructureSnapshot = {
+            symbol: inst.display,
+            assetClass: inst.assetClass,
+            provider: "OANDA v20 Live",
+            dataFreshness: "live_rest",
+            fetchedAt: new Date().toISOString(),
+            lastPrice: mid,
+            bestBid,
+            bestAsk,
+            spreadBps,
+            bidVolumeTop10: 0,
+            askVolumeTop10: 0,
+            orderBookImbalancePct: null,
+            bids: bestBid ? [{ price: bestBid, size: 1 }] : [],
+            asks: bestAsk ? [{ price: bestAsk, size: 1 }] : [],
+            recentTrades: [],
+            volume24h: null,
+            fundingRatePct: null,
+            nextFundingTime: null,
+            openInterest: null,
+            derivativesNote: `Live OANDA v20 institutional bid/ask pricing synced for ${inst.oandaInstrument}.`,
+          };
+          microCache.set(key, { expiresAt: Date.now() + 2_500, data: snap });
+          return snap;
+        }
+      }
+    } catch {
+      // fall through cleanly to Finnhub or Yahoo
+    }
+  }
+
+  const finnhubKey = (process.env.FINNHUB_API_KEY || "").trim();
+  if (finnhubKey && inst.finnhubSymbol && inst.assetClass === "equity") {
+    try {
+      const fResp = await fetch(
+        `https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(inst.finnhubSymbol)}&token=${encodeURIComponent(finnhubKey)}`,
+        { signal: AbortSignal.timeout(3500) }
+      );
+      if (fResp.ok) {
+        const q = (await fResp.json()) as { c?: number; t?: number };
+        if (Number.isFinite(Number(q.c)) && Number(q.c) > 0) {
+          const snap: LiveMicrostructureSnapshot = {
+            symbol: inst.display,
+            assetClass: inst.assetClass,
+            provider: "Finnhub Live",
+            dataFreshness: "live_rest",
+            fetchedAt: new Date().toISOString(),
+            lastPrice: Number(q.c),
+            bestBid: null,
+            bestAsk: null,
+            spreadBps: null,
+            bidVolumeTop10: 0,
+            askVolumeTop10: 0,
+            orderBookImbalancePct: null,
+            bids: [],
+            asks: [],
+            recentTrades: [],
+            volume24h: null,
+            fundingRatePct: null,
+            nextFundingTime: null,
+            openInterest: null,
+            derivativesNote: `Real-time Finnhub quote active for ${inst.finnhubSymbol}.`,
+          };
+          microCache.set(key, { expiresAt: Date.now() + 2_500, data: snap });
+          return snap;
+        }
+      }
+    } catch {
+      // fall through to Yahoo
+    }
+  }
+
   try {
-    const y = await fetchYahooKlines(inst.yahooSymbol, "5m", 30);
-    const lastBar = y.bars[y.bars.length - 1];
+    // Use 1m intraday bars when available for near-real-time non-crypto quote freshness
+    const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
+    let lastBar: OHLCVBar | undefined;
+    let regularMarketPrice: number | null = null;
+    let fresh = false;
+
+    for (const host of hosts) {
+      try {
+        const url = `${host}/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=1m&range=1d`;
+        const resp = await fetch(url, {
+          headers: { "User-Agent": "Mozilla/5.0" },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as any;
+        const result = json?.chart?.result?.[0];
+        const meta = result?.meta || {};
+        if (Number.isFinite(Number(meta.regularMarketPrice))) {
+          regularMarketPrice = Number(meta.regularMarketPrice);
+        }
+        const mktTime = Number(meta.regularMarketTime) * 1000;
+        if (Number.isFinite(mktTime) && Date.now() - mktTime < 120_000) {
+          fresh = true;
+        }
+        const tsArr: number[] = result?.timestamp || [];
+        const q = result?.indicators?.quote?.[0] || {};
+        for (let i = tsArr.length - 1; i >= 0; i--) {
+          if (q.close?.[i] != null) {
+            lastBar = {
+              time: tsArr[i] * 1000,
+              date: formatBarDate(tsArr[i] * 1000, "5m"),
+              open: Number(q.open?.[i] ?? q.close[i]),
+              high: Number(q.high?.[i] ?? q.close[i]),
+              low: Number(q.low?.[i] ?? q.close[i]),
+              close: Number(q.close[i]),
+              volume: Number(q.volume?.[i] ?? 0),
+            };
+            break;
+          }
+        }
+        if (regularMarketPrice !== null || lastBar) break;
+      } catch {
+        // try next host
+      }
+    }
+
+    const finalPrice = regularMarketPrice ?? lastBar?.close ?? null;
     const snap: LiveMicrostructureSnapshot = {
       symbol: inst.display,
       assetClass: inst.assetClass,
-      provider: "Yahoo Finance",
-      dataFreshness: "delayed",
+      provider: "Yahoo Finance (1m Live)",
+      dataFreshness: fresh ? "live_rest" : "delayed",
       fetchedAt: new Date().toISOString(),
-      lastPrice: lastBar?.close ?? null,
+      lastPrice: finalPrice,
       bestBid: null,
       bestAsk: null,
       spreadBps: null,
@@ -1003,10 +1420,12 @@ export async function fetchLiveMarketMicrostructure(
       fundingRatePct: null,
       nextFundingTime: null,
       openInterest: null,
-      derivativesNote: `Order book depth & crypto funding rates do not apply to ${inst.assetClass} feeds (${inst.display}). Latest delayed OHLC quote is synced.`,
-      note: `${inst.display} uses Yahoo Finance delayed/REST market data.`,
+      derivativesNote: fresh
+        ? `Live 1-minute ${inst.assetClass} quote active for ${inst.display} (~3.5s polling).`
+        : `Latest ${inst.assetClass} quote synced for ${inst.display} (market outside active tick or delayed exchange feed).`,
+      note: `${inst.display} fast 1m quote sync active.`,
     };
-    microCache.set(key, { expiresAt: Date.now() + 15_000, data: snap });
+    microCache.set(key, { expiresAt: Date.now() + 3_000, data: snap });
     return snap;
   } catch (err) {
     return {

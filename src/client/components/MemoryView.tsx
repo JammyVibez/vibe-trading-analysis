@@ -20,7 +20,7 @@ const CATEGORY_LABELS: Record<MemoryCategory, string> = {
 function categoryColor(cat: MemoryCategory): string {
   if (cat === "mistake_lesson") return "text-rose-600 dark:text-rose-400";
   if (cat === "winning_pattern") return "text-emerald-600 dark:text-emerald-400";
-  if (cat === "user_preference") return "text-sky-600 dark:text-sky-400";
+  if (cat === "user_preference") return "text-neutral-900 dark:text-neutral-100";
   return "text-amber-600 dark:text-amber-400";
 }
 
@@ -111,14 +111,13 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
   const handleExportBackup = async () => {
     setErrorMsg(null);
     try {
-      const resp = await fetch("/api/state/export");
-      if (!resp.ok) throw new Error("Failed to export workspace backup");
-      const data = await resp.json();
+      const { ok, data } = await fetchJsonWithWarmup("/api/state/export");
+      if (!ok) throw new Error("Failed to export workspace backup");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `vibe-trading-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `dpx-trading-signals-backup-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -170,36 +169,36 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Summary KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
+      <div className="grid grid-cols-2 md:grid-cols-4 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] divide-y md:divide-y-0 md:divide-x divide-neutral-200 dark:divide-neutral-800">
         <div className="p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Stored AI Memories</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">Stored AI Memories</div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
             {memories.length}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
+          <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5 font-mono">
             {storageLabel}
           </div>
         </div>
         <div className="p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Mistake Guardrails</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">Mistake Guardrails</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400 mt-1">
             {mistakeCount}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Checked before Buy/Sell</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Checked before Buy/Sell</div>
         </div>
         <div className="p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Winning Patterns</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">Winning Patterns</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
             {winningCount}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Repeatable habits</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Repeatable habits</div>
         </div>
         <div className="p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Personal Rules &amp; Chats</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400 mt-1">
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">Personal Rules &amp; Chats</div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
             {ruleCount}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 font-mono tabular-nums">
             {storageStatus?.sessionCount ?? 0} chat threads indexed
           </div>
         </div>
@@ -216,8 +215,8 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
                 onClick={() => setFilter(tab)}
                 className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
                   filter === tab
-                    ? "bg-slate-900 text-white border-slate-900 dark:bg-sky-500 dark:text-slate-950 dark:border-sky-500"
-                    : "border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111722] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    ? "bg-neutral-900 text-white border-neutral-900 dark:bg-emerald-500 dark:text-neutral-950 dark:border-emerald-500"
+                    : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
                 }`}
               >
                 {tab === "ALL" ? "All Memories" : CATEGORY_LABELS[tab]}
@@ -230,7 +229,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
           <button
             type="button"
             onClick={handleExportBackup}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111722] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Export JSON
@@ -240,7 +239,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             type="button"
             disabled={restoring}
             onClick={() => restoreInputRef.current?.click()}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111722] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
           >
             {restoring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
             Restore JSON
@@ -257,16 +256,16 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             type="button"
             onClick={handleDistill}
             disabled={distilling}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111722] text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
           >
-            {distilling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-sky-500" />}
+            {distilling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-emerald-500" />}
             {distilling ? "Learning from History..." : "Learn from Chats & Journal"}
           </button>
 
           <button
             type="button"
             onClick={() => setShowForm((v) => !v)}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             {showForm ? "Cancel" : "Teach AI a Rule"}
@@ -289,12 +288,12 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
       {showForm && (
         <form
           onSubmit={handleCreate}
-          className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] p-4 grid grid-cols-1 md:grid-cols-6 gap-3"
+          className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 grid grid-cols-1 md:grid-cols-6 gap-3"
         >
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value as MemoryCategory)}
-            className="min-h-[44px] md:col-span-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-sm"
+            className="min-h-[44px] md:col-span-2 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-base sm:text-sm"
           >
             <option value="user_preference">Trading Rule / Preference</option>
             <option value="mistake_lesson">Mistake Guardrail</option>
@@ -306,20 +305,20 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             value={symbol}
             onChange={(e) => setSymbol(e.target.value)}
             placeholder="Symbol (GLOBAL or BTCUSDT)"
-            className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono"
+            className="min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono"
           />
           <input
             type="text"
             value={timeframe}
             onChange={(e) => setTimeframe(e.target.value)}
             placeholder="Timeframe (ALL, 4h)"
-            className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono"
+            className="min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono"
           />
           <select
             value={importance}
             onChange={(e) => setImportance(Number(e.target.value))}
             aria-label="Priority"
-            className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-sm"
+            className="min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-base sm:text-sm"
           >
             <option value={5}>Priority 5 (Critical)</option>
             <option value={4}>Priority 4 (High)</option>
@@ -336,27 +335,27 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Short title (e.g. Never buy below Daily 200 SMA or always show Bybit 1x)"
-            className="min-h-[44px] md:col-span-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm"
+            className="min-h-[44px] md:col-span-2 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm"
           />
           <input
             type="text"
             value={lesson}
             onChange={(e) => setLesson(e.target.value)}
             placeholder="Exact instruction or mistake lesson the AI should remember..."
-            className="min-h-[44px] md:col-span-4 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm"
+            className="min-h-[44px] md:col-span-4 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm"
           />
         </form>
       )}
 
       {/* Memory List */}
-      <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] divide-y divide-slate-200 dark:divide-slate-800">
+      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] divide-y divide-neutral-200 dark:divide-neutral-800">
         {filtered.length === 0 ? (
           <div className="p-8 text-center space-y-2">
-            <Brain className="w-7 h-7 mx-auto text-slate-400" />
-            <div className="text-sm font-medium text-slate-700 dark:text-slate-300">
+            <Brain className="w-7 h-7 mx-auto text-neutral-400" />
+            <div className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               No AI memories stored yet
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-md mx-auto">
               Memories are automatically created whenever you mark a trade as WON, LOST, or SAVED_BY_WAIT in the Paper Journal, tell the AI to remember something in chat, or click <strong>Learn from Chats &amp; Journal</strong>.
             </p>
           </div>
@@ -368,28 +367,28 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
                   <span className={`font-semibold uppercase tracking-wide ${categoryColor(mem.category)}`}>
                     {CATEGORY_LABELS[mem.category]}
                   </span>
-                  <span className="text-slate-400">·</span>
-                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                  <span className="text-neutral-400">·</span>
+                  <span className="font-mono font-semibold text-neutral-800 dark:text-neutral-200">
                     {mem.symbol} {mem.timeframe}
                   </span>
-                  <span className="text-slate-400">·</span>
-                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                  <span className="text-neutral-400">·</span>
+                  <span className="font-mono text-neutral-500 dark:text-neutral-400">
                     Priority {mem.importance}/5 · {mem.createdAt.slice(0, 10)}
                   </span>
                   {mem.mistakeTag && (
                     <>
-                      <span className="text-slate-400">·</span>
+                      <span className="text-neutral-400">·</span>
                       <span className="font-mono text-rose-600 dark:text-rose-400">#{mem.mistakeTag}</span>
                     </>
                   )}
                 </div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{mem.title}</div>
-                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{mem.lesson}</p>
+                <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{mem.title}</div>
+                <p className="text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed">{mem.lesson}</p>
               </div>
               <button
                 type="button"
                 onClick={() => handleDelete(mem.id)}
-                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-neutral-400 hover:text-rose-600 cursor-pointer shrink-0"
                 aria-label="Delete memory"
               >
                 <Trash2 className="w-4 h-4" />

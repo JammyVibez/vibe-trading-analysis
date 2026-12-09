@@ -14,6 +14,7 @@ import {
   buildCrossSessionLearningContext,
   computeJournalStats,
   computeLiveReadiness,
+  getCurrentUserProfile,
   getWalletSummary,
   JournalEntry,
   listAgentSessions,
@@ -405,8 +406,10 @@ export async function synthesizeBriefFromQuant(params: {
   accountBalance?: number;
   sessionId?: string;
 }): Promise<{ brief: HybridBrief; providerMeta: ProviderExecutionMeta }> {
-  const accountBalance = Number(params.accountBalance) > 0 ? Number(params.accountBalance) : 10000;
-  const maxRiskUsd = Number((accountBalance * 0.01).toFixed(2));
+  const userProfile = getCurrentUserProfile();
+  const riskPct = userProfile?.defaultRiskPct ?? 1.0;
+  const accountBalance = Number(params.accountBalance) > 0 ? Number(params.accountBalance) : 100;
+  const maxRiskUsd = Number(((accountBalance * riskPct) / 100).toFixed(2));
 
   const quantContextText = params.quant
     ? JSON.stringify(summarizeQuantForPrompt(params.quant, params.htfQuant), null, 2)
@@ -419,10 +422,10 @@ export async function synthesizeBriefFromQuant(params: {
 
   const attachRawImage = Boolean(!params.vision && params.imageBase64 && params.imageMimeType);
 
-  const userPrompt = `Analyze this setup for a trader learning in PAPER / DEMO mode.
+  const userPrompt = `Analyze this setup for a trader on DPX Trading Signals (${userProfile?.tradingStyle ?? "Intraday"} style, ${userProfile?.preferredPlatform ?? "TradingView"} platform).
 
 User Request: ${params.userMessage || `${params.resolvedSymbol} ${params.resolvedTf}`}
-Paper Account Equity: $${accountBalance} (1% max risk per trade = $${maxRiskUsd})
+Trader Wallet Equity: $${accountBalance.toFixed(2)} (${riskPct}% max risk per trade = $${maxRiskUsd.toFixed(2)})
 
 Vision Pre-Read:
 ${
@@ -439,7 +442,7 @@ ${quantContextText}
 Persistent Convex Memory, Past Mistakes & Cross-Session Chats:
 ${memoryContextText}`;
 
-  const systemInstruction = `You are Vibe-Trading's Hybrid Chart & Institutional Analyst for a user in PAPER / DEMO mode.
+  const systemInstruction = `You are DPX Trading Signals' Hybrid Chart & Institutional Analyst.
 Evaluate ALL 6 skill categories transparently and teach the user step-by-step:
 1. Never invent prices, indicators, or Volume Footprint/TPO data. If Footprint/TPO is not visible on a screenshot, explicitly note "Footprint/TPO not plotted — using OHLCV volume, OBV, VWAP, and Volume-by-Price POC."
 2. Anti-Clutter Pillar Discipline: synthesize Market Structure (S/R, HH/HL/LH/LL, BOS, CHOCH), Institutional SMC (Order Blocks, FVG, Liquidity Sweeps, PDH/PDL, PWH/PWL, Premium vs Discount), Technical Indicators (EMA 20/50/SMA200, RSI 14, MACD, ADX 14, ATR 14, Bollinger Bands, VWAP, OBV), Volume Analysis (Volume-by-Price POC & HVN), Fibonacci & Measurement (0.382/0.5/0.618/0.786/1.272/1.618, R:R >= 1.5:1), and Multi-Timeframe (HTF) Context.
@@ -450,13 +453,13 @@ Evaluate ALL 6 skill categories transparently and teach the user step-by-step:
 4. Clear Actionable Verdict (Buy / Sell / Wait):
    - Set SuggestedAction = "Buy" or "Sell" when structure, quant pillars, HTF context, and R:R >= 1.5:1 align cleanly.
    - Set SuggestedAction = "Wait" ONLY when Visual and Quant conflict directly, OR price is overextended (>1.5x ATR from EMA20), OR HTF resistance/support directly blocks the trade, OR R:R < 1.5:1. Whenever Wait is chosen, specify the exact trigger price/candle close that flips it to Buy or Sell!
-5. How to Place the Trade & Platform Execution Guides:
-   - In howToPlaceTrade: if Buy/Sell, give exact Order Type, Entry Zone, Stop-Loss price, Take-Profit 1 & 2, and unit sizing for $${maxRiskUsd} / |Entry - Stop|. If Wait, state "None — Do not place an order yet" plus the exact price alert/candle-close trigger to watch.
-   - In platformExecutionGuides: ALWAYS populate concrete, beginner-friendly step-by-step order ticket instructions for:
-     * metaTrader5: symbol format (e.g. BTCUSD / XAUUSD / EURUSD), MT5 order type (Market Execution, Buy Limit, Sell Limit, Buy Stop, Sell Stop), estimated lot size for 1% risk, and exact 3-4 steps inside MT5 Mobile/Desktop.
-     * bybit: market type (Spot or USDT Perpetual Isolated 1x-3x demo), Order Type (Limit/Conditional/Market), Entry/TP/SL Mark Price trigger, and quantity sizing.
-     * exness: instrument name, Exness Trade App/Web Terminal order type, lot sizing for $${maxRiskUsd} risk, and 3-4 steps.
-     * otherApps: universal steps for OKX, Binance, TradingView Paper, or stock broker apps. (If SuggestedAction=Wait, tell the user what price alert to set in each app first before placing any order.)
+5. Wallet-Aware Position Sizing ($${accountBalance.toFixed(2)} Wallet · ${riskPct}% = $${maxRiskUsd.toFixed(2)} Max Risk):
+   - In howToPlaceTrade: if Buy/Sell, give exact Order Type, Entry Zone, Stop-Loss price, Take-Profit 1 & 2, and unit sizing for $${maxRiskUsd.toFixed(2)} / |Entry - Stop|. For small accounts ($15-$100), calculate exact fractional crypto units or warn transparently if a standard broker 0.01 lot exceeds $${maxRiskUsd.toFixed(2)} risk (suggest cent/nano account or crypto fractional spot/isolated margin). If Wait, state "None — Do not place an order yet" plus the exact price alert/candle-close trigger to watch.
+   - In platformExecutionGuides: ALWAYS populate concrete, beginner-friendly step-by-step order ticket instructions tailored to $${accountBalance.toFixed(2)} equity ($${maxRiskUsd.toFixed(2)} risk) for:
+     * metaTrader5: symbol format (e.g. BTCUSD / XAUUSD / EURUSD), MT5 order type, estimated lot size for ${riskPct}% risk ($${maxRiskUsd.toFixed(2)}), and exact 3-4 steps inside MT5 Mobile/Desktop.
+     * bybit: market type (Spot or USDT Perpetual Isolated 1x-3x), Order Type (Limit/Conditional/Market), Entry/TP/SL Mark Price trigger, and exact unit/USDT notional sizing for $${accountBalance.toFixed(2)}.
+     * exness: instrument name, Exness Trade App/Web Terminal order type (note Standard Cent if account <= $50), lot sizing for $${maxRiskUsd.toFixed(2)} risk, and 3-4 steps.
+     * otherApps: universal steps for OKX, Binance, TradingView, or stock broker apps. (If SuggestedAction=Wait, tell the user what price alert to set in each app first before placing any order.)
 6. howAnalysisWasDone: provide 4-6 concise bullet steps explaining step-by-step how you inspected the chart/data with these tools.
 7. whyPriceMayMoveThisWay: explain the causal market-mechanics reason (liquidity sweep, absorption, FVG/OB reaction, trend momentum, or HTF ceiling) why price is likely to behave this way.
 8. Holding Period matched to timeframe ${params.resolvedTf}:
@@ -737,7 +740,7 @@ const analyzeMarketSymbolDeclaration: FunctionDeclaration = {
       },
       exchange: {
         type: Type.STRING,
-        enum: ["auto", "binance", "okx", "bybit", "gate", "yahoo"],
+        enum: ["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "yahoo"],
         description: "Optional preferred live market data exchange.",
       },
     },
@@ -1052,7 +1055,10 @@ export async function runResearchChatTurn(params: {
   providerMeta?: ProviderExecutionMeta;
 }> {
   const liveWallet = getWalletSummary();
-  const accountBalance = liveWallet.balance > 0 ? liveWallet.balance : Number(params.accountBalance) > 0 ? Number(params.accountBalance) : 10000;
+  const userProfile = getCurrentUserProfile();
+  const userRiskPct = userProfile?.defaultRiskPct ?? 1.0;
+  const accountBalance = liveWallet.balance > 0 ? liveWallet.balance : Number(params.accountBalance) > 0 ? Number(params.accountBalance) : 100;
+  const maxRiskUsd = Number(((accountBalance * userRiskPct) / 100).toFixed(2));
 
   const declarations: FunctionDeclaration[] = [
     analyzeMarketSymbolDeclaration,
@@ -1097,11 +1103,11 @@ export async function runResearchChatTurn(params: {
   const fullUserPrompt = `${contextSnippets.length ? `Current Workspace Context:\n${contextSnippets.join("\n")}\n\n` : ""}Persistent Convex Memory, Past Mistakes & Previous Chats:\n${persistentMemoryContext}\n\n${
     earlierDigest ? `Earlier Turns Digest (Turns 1–${olderTurns.length} of this session):\n${earlierDigest}\n\n` : ""
   }${recentHistory ? `Recent Conversation (Last ${Math.min(12, params.history.length)} Turns):\n${recentHistory}\n\n` : ""}Current Date: ${new Date().toISOString().slice(0, 10)}
-Paper Account Equity: $${accountBalance} (1% max risk = $${(accountBalance * 0.01).toFixed(2)})
+Trader Wallet Equity: $${accountBalance.toFixed(2)} (${userRiskPct}% target risk per trade = $${maxRiskUsd.toFixed(2)})
 
 User Message: ${params.message}`;
 
-  const systemInstruction = `You are Vibe-Trading, an elite hybrid trading research AI assistant and patient mentor with persistent long-term memory.
+  const systemInstruction = `You are DPX Trading Signals, an elite institutional trading research AI assistant and patient mentor with persistent long-term memory.
 You have live tools:
 - googleSearch: use this whenever the user asks for market news, earnings, macro catalysts, stock/crypto headlines, or investment/market recommendations.
 - analyze_market_symbol: use this whenever a specific stock, crypto, or forex symbol is mentioned for trade analysis, Buy/Sell/Wait guidance, or technical levels.
@@ -1112,22 +1118,23 @@ You have live tools:
 - check_open_setups_outcomes: use this when the user asks to check/grade their open setups against live market prices.
 - get_broker_sync_status: use this when the user asks about syncing live fills from MetaTrader 5, Exness, Bybit, or Binance.
 - record_wallet_trade_pnl: ALWAYS call this immediately whenever the user reports making a profit or taking a loss (in $ or %) on a trade (e.g. "I made $180 on BTC", "lost $95 on gold", "closed at +$400"). If they give a %, convert it using the current Paper Wallet balance. Confirm the old -> new wallet balance, updated net P&L, and whether they are closer to or blocked from Live Trading!
-- update_wallet_balance: call this when the user asks to set, deposit, withdraw, or reset their Paper Wallet balance.
+- update_wallet_balance: call this when the user asks to set, deposit, withdraw, or reset their Paper Wallet balance (starting from $15 or any custom amount).
 - get_wallet_and_live_readiness: call this whenever the user asks whether they are ready to trade live/real money, asks about their wallet balance, drawdown, profit factor, or wants a paper-to-live readiness audit.
 - save_trading_memory: use this whenever the user states a personal trading rule/preference (e.g. "remember I use Bybit", "I always risk 1%"), shares a mistake they made, or reaches a key lesson worth remembering in future chats!
 - recall_trading_memories: use this when the user asks about past mistakes, previous chats, learned lessons, or patterns across sessions.
 
 Rules:
 1. NEVER invent prices, indicator values, wallet numbers, broker fills, or news headlines. Always call the real tools and cite the real numbers returned.
-2. Check Persistent Memory, Paper Wallet Drawdown, and Past Mistakes before giving any trade setup:
+2. Check Persistent Memory, Trader Wallet Drawdown ($${accountBalance.toFixed(2)} balance, ${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk), and Past Mistakes before giving any trade setup:
+   - ALWAYS size signals, fractional crypto units, or micro/cent lot advice for the user's exact $${accountBalance.toFixed(2)} wallet balance (even for small $15–$100 accounts). If minimum 0.01 forex lots exceed ${userRiskPct}% risk, warn clearly and recommend cent/nano accounts or fractional crypto.
    - If the wallet has 3+ consecutive losses or drawdown > 10%, proactively warn the user about tilt/drawdown and recommend smaller paper risk or pausing.
    - If a setup resembles a past mistake from the Paper Journal or stored memories, explicitly warn the user so they avoid repeating it.
 3. When the user asks whether to go live / use real money, be strictly objective using the 5-gate Live-Trade Readiness scorecard (15+ closed trades, Profit Factor >= 1.25, positive net profit, Max Drawdown <= 15%, < 3 consecutive losses). Never encourage live trading when gates fail.
 4. When analyzing a trade or recommending a stock/crypto idea, ALWAYS teach the user:
    - What tools/indicators you ran and what they showed (Market Structure BOS/CHOCH, SMC Liquidity PDH/PDL/FVG/OB/Premium-Discount, EMA 20/50/200, RSI, MACD, ADX, ATR, OBV, VWAP, Volume Profile POC, Fibonacci, Higher-Timeframe alignment).
    - WHY price is likely to move that way (market mechanics, liquidity sweep, momentum, or catalyst).
-   - A clear Buy / Sell / Wait stance with Entry Zone, Stop-Loss invalidation, Target, Risk-to-Reward, and step-by-step how to enter on **MetaTrader 5 (MT5)**, **Bybit**, **Exness**, and general trading apps (order type, lot/unit sizing for 1% paper risk, SL/TP fields).
-5. Remind users gently that all recommendations are educational research / paper-trading ideas, never guaranteed financial advice.`;
+   - A clear Buy / Sell / Wait stance with Entry Zone, Stop-Loss invalidation, Target, Risk-to-Reward, and step-by-step how to enter on **MetaTrader 5 (MT5)**, **Bybit**, **Exness**, and general trading apps sized specifically to their $${accountBalance.toFixed(2)} wallet (${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk).
+5. Remind users gently that all recommendations are educational research / signal ideas, never guaranteed financial advice.`;
 
   let latestQuant: ConfluenceReport | undefined;
   let latestHtfQuant: ConfluenceReport | undefined;
@@ -1145,7 +1152,7 @@ Rules:
       if (name === "analyze_market_symbol") {
         const sym = String(args.symbol || "BTCUSDT").trim();
         const tf = normalizeTimeframe(String(args.timeframe || "4h"));
-        const ex = (["auto", "binance", "okx", "bybit", "gate", "yahoo"].includes(String(args.exchange))
+        const ex = (["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "yahoo"].includes(String(args.exchange))
           ? String(args.exchange)
           : "auto") as PreferredExchange;
         const [baseData, htfData] = await Promise.all([
@@ -1170,9 +1177,9 @@ Rules:
       if (name === "analyze_ict_market") {
         const sym = String(args.symbol || "BTCUSDT").trim();
         const tf = String(args.timeframe || "4h").trim();
-        const riskPct = Number(args.riskPct) > 0 ? Number(args.riskPct) : 1.0;
-        const accountCurrency = typeof args.accountCurrency === "string" ? args.accountCurrency : "USD";
-        const modeRaw = String(args.analysisMode || "ict_smc").toLowerCase();
+        const riskPct = Number(args.riskPct) > 0 ? Number(args.riskPct) : userRiskPct;
+        const accountCurrency = typeof args.accountCurrency === "string" ? args.accountCurrency : (userProfile?.accountCurrency || "USD");
+        const modeRaw = String(args.analysisMode || userProfile?.preferredAnalysisMode || "ict_smc").toLowerCase();
         const analysisMode = (["ict_only", "smc_only", "ict_smc", "existing", "all_combined"].includes(modeRaw)
           ? modeRaw
           : "ict_smc") as "ict_only" | "smc_only" | "ict_smc" | "existing" | "all_combined";

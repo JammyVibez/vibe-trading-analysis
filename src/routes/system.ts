@@ -9,7 +9,7 @@ const APP_VERSION = "0.1.20";
 function healthPayload() {
   return {
     status: "healthy",
-    service: "Vibe-Trading API",
+    service: "DPX Trading Signals API",
     timestamp: new Date().toISOString(),
   };
 }
@@ -25,14 +25,14 @@ systemRouter.get("/health", (_req: Request, res: Response) => {
 systemRouter.get("/ready", (_req: Request, res: Response) => {
   res.json({
     status: "ready",
-    service: "Vibe-Trading API",
+    service: "DPX Trading Signals API",
     timestamp: new Date().toISOString(),
   });
 });
 
 systemRouter.get("/api", (_req: Request, res: Response) => {
   res.json({
-    service: "Vibe-Trading API",
+    service: "DPX Trading Signals API",
     version: APP_VERSION,
     docs: "/docs",
     health: "/health",

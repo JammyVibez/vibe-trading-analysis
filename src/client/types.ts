@@ -219,6 +219,36 @@ export interface GroundedSource {
   uri: string;
 }
 
+export interface UserProfile {
+  id: string;
+  email: string;
+  displayName: string;
+  handle: string;
+  bio: string;
+  avatarColor: string;
+  experienceLevel: "Beginner" | "Intermediate" | "Systematic";
+  tradingStyle: "Scalp" | "Intraday" | "Swing" | "Position";
+  preferredMarkets: string[];
+  preferredPlatform: "TradingView" | "MetaTrader" | "Exness" | "Bybit" | "Binance";
+  preferredAnalysisMode: "ict_smc" | "ict_only" | "smc_only" | "traditional" | "all_combined";
+  defaultRiskPct: number;
+  startingCapitalUsd: number;
+  accountCurrency: string;
+  onboardingCompleted: boolean;
+  authProvider?: "password" | "google" | "both";
+  hasPassword?: boolean;
+  avatarUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthResponse {
+  user: UserProfile;
+  token?: string;
+  wallet: PaperWalletState;
+  liveReadiness: LiveReadinessReport;
+}
+
 export interface ChatTurn {
   id: string;
   role: "user" | "assistant";
@@ -226,6 +256,7 @@ export interface ChatTurn {
   createdAt: string;
   hasImage?: boolean;
   previewUrl?: string;
+  imageDataUrl?: string;
   brief?: HybridBrief;
   quant?: ConfluenceReport;
   htfQuant?: ConfluenceReport;
@@ -233,6 +264,7 @@ export interface ChatTurn {
   backtest?: BacktestOutput;
   sources?: GroundedSource[];
   walletUpdate?: WalletUpdateSummary;
+  screenshotReport?: ScreenshotAnalysisReport;
   toolsUsed?: string[];
   providerMeta?: {
     providerId: string;
@@ -244,6 +276,7 @@ export interface ChatTurn {
 
 export interface AgentSession {
   id: string;
+  userId?: string;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -1031,4 +1064,60 @@ export interface HistoricalAnalysisReport {
   summary: string;
   payload: any;
   imageDataUrl?: string;
+}
+
+export type NotificationKind = "trade_signal" | "market_opportunity" | "outcome_update" | "system";
+
+export interface TradeNotification {
+  id: string;
+  userId?: string;
+  createdAt: string;
+  kind: NotificationKind;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  action: "BUY" | "SELL" | "WAIT";
+  symbol: string;
+  timeframe: string;
+  title: string;
+  message: string;
+  confidenceScore: number;
+  entryZone?: string;
+  stopLoss?: string;
+  takeProfit?: string;
+  riskRewardRatio?: number;
+  source?: string;
+  aiReasoning?: string;
+  isRead: boolean;
+}
+
+export interface AutoAlertPreferences {
+  userId: string;
+  enabled: boolean;
+  intervalMinutes: number;
+  minConfidence: number;
+  markets: string[];
+  timeframes: string[];
+  browserPushEnabled: boolean;
+  emailAlertsEnabled: boolean;
+  lastScanAt?: string;
+  updatedAt: string;
+}
+
+export interface RadarStatusSnapshot {
+  isScanning: boolean;
+  lastScanAt: string | null;
+  nextScanAt: string | null;
+  lastScannedPairs: number;
+  lastAlertsCreated: number;
+  lastHeadline: string | null;
+}
+
+export interface RadarScanSummary {
+  scannedAt: string;
+  userId: string;
+  scannedPairs: number;
+  qualifiedCount: number;
+  notificationsCreated: TradeNotification[];
+  aiReviewed: boolean;
+  aiProviderLabel?: string;
+  headline: string;
 }

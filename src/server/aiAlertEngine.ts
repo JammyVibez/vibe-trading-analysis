@@ -1,0 +1,496 @@
+import { Type } from "@google/genai";
+import { listAiProvidersStatus, runProviderStructuredJson } from "./aiProviders.js";
+import { IctAnalysisReport, runLiveIctAnalysis } from "./ictEngine.js";
+import {
+  addNotification,
+  getAlertPreferences,
+  getCurrentUserProfile,
+  getWalletSummary,
+  listMemories,
+  listWorkspaceUserIds,
+  runWithUserContext,
+  TradeNotification,
+  updateAlertPreferences,
+} from "./journalStore.js";
+
+const MARKET_UNIVERSE: Record<"crypto" | "forex" | "stocks", string[]> = {
+  crypto: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT"],
+  forex: ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"],
+  stocks: ["NVDA", "AAPL", "TSLA", "SPY", "QQQ"],
+};
+
+export interface RadarScanSummary {
+  scannedAt: string;
+  userId: string;
+  scannedPairs: number;
+  qualifiedCount: number;
+  notificationsCreated: TradeNotification[];
+  aiReviewed: boolean;
+  aiProviderLabel?: string;
+  headline: string;
+}
+
+export interface RadarStatusSnapshot {
+  isScanning: boolean;
+  lastScanAt: string | null;
+  nextScanAt: string | null;
+  lastScannedPairs: number;
+  lastAlertsCreated: number;
+  lastHeadline: string | null;
+}
+
+const lastStatusByUser = new Map<string, RadarStatusSnapshot>();
+const activeUserScans = new Set<string>();
+let globalSweepRunning = false;
+
+function formatPriceClean(n: number | null | undefined): string {
+  if (typeof n !== "number" || !Number.isFinite(n)) return "—";
+  if (Math.abs(n) >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (Math.abs(n) >= 10) return n.toFixed(2);
+  if (Math.abs(n) >= 1) return n.toFixed(4);
+  return n.toFixed(5);
+}
+
+function resolveCandidatePairs(markets: string[], timeframes: string[]): Array<{ symbol: string; timeframe: string }> {
+  const lower = markets.map((m) => m.toLowerCase());
+  const includeCrypto =
+    lower.length === 0 || lower.some((m) => m.includes("crypto") || m.includes("all"));
+  const includeForex =
+    lower.length === 0 ||
+    lower.some((m) => m.includes("forex") || m.includes("fx") || m.includes("gold") || m.includes("metal") || m.includes("all"));
+  const includeStocks =
+    lower.length === 0 || lower.some((m) => m.includes("stock") || m.includes("equit") || m.includes("ind") || m.includes("all"));
+
+  const validTfs = timeframes.filter((t) => ["15m", "1h", "4h", "1d"].includes(t));
+  const primaryTf = validTfs[0] || "1h";
+  const secondaryTf = validTfs[1] || (primaryTf === "15m" ? "1h" : "4h");
+
+  const pairs: Array<{ symbol: string; timeframe: string }> = [];
+  if (includeCrypto) {
+    for (const sym of MARKET_UNIVERSE.crypto.slice(0, 4)) {
+      pairs.push({ symbol: sym, timeframe: primaryTf });
+    }
+    pairs.push({ symbol: "BTCUSDT", timeframe: secondaryTf });
+  }
+  if (includeForex) {
+    for (const sym of MARKET_UNIVERSE.forex) {
+      pairs.push({ symbol: sym, timeframe: primaryTf === "15m" ? "1h" : primaryTf });
+    }
+  }
+  if (includeStocks) {
+    for (const sym of MARKET_UNIVERSE.stocks.slice(0, 3)) {
+      pairs.push({ symbol: sym, timeframe: "1d" });
+    }
+  }
+
+  // Deduplicate symbol+timeframe
+  const seen = new Set<string>();
+  const unique: Array<{ symbol: string; timeframe: string }> = [];
+  for (const p of pairs) {
+    const key = `${p.symbol}::${p.timeframe}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(p);
+    }
+  }
+  return unique.slice(0, 10);
+}
+
+interface CandidateSetup {
+  report: IctAnalysisReport;
+  direction: "Bullish" | "Bearish";
+  action: "BUY" | "SELL" | "WAIT";
+  kind: "trade_signal" | "market_opportunity";
+  score: number;
+  summaryLine: string;
+}
+
+function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: number): CandidateSetup | null {
+  const s = report.setup;
+  const q = report.quant;
+  const direction =
+    s.marketDirection !== "Neutral"
+      ? s.marketDirection
+      : q.quantBias !== "Neutral"
+        ? q.quantBias
+        : report.htfBias !== "Neutral"
+          ? report.htfBias
+          : null;
+
+  if (!direction) return null;
+
+  // Case 1: Explicit actionable BUY or SELL setup meeting user's confidence threshold
+  if ((s.action === "BUY" || s.action === "SELL") && s.confidenceScore >= minConfidence) {
+    return {
+      report,
+      direction,
+      action: s.action,
+      kind: "trade_signal",
+      score: s.confidenceScore + (s.riskRewardRatio && s.riskRewardRatio >= 2 ? 8 : 0),
+      summaryLine: `${report.symbol} ${report.timeframe} ${s.action} (${s.confidenceScore}%): ${s.setupType} at ${formatPriceClean(report.lastPrice)}`,
+    };
+  }
+
+  // Case 2: Strong Bullish or Bearish live market opportunity (momentum + HTF + structure/sweep alignment)
+  const directionalScore =
+    s.confidenceScore >= Math.max(58, minConfidence - 8) &&
+    report.htfBias === direction &&
+    q.quantBias === direction &&
+    report.quant.indicators.adx14.adx >= 18;
+
+  if (directionalScore) {
+    return {
+      report,
+      direction,
+      action: s.action === "BUY" || s.action === "SELL" ? s.action : "WAIT",
+      kind: "market_opportunity",
+      score: s.confidenceScore - 4,
+      summaryLine: `${report.symbol} ${report.timeframe} ${direction} momentum watch (${s.confidenceScore}%): ${report.marketStructure.latestEvent}`,
+    };
+  }
+
+  return null;
+}
+
+const AI_RADAR_DECISION_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    selectedAlerts: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          symbol: { type: Type.STRING },
+          timeframe: { type: Type.STRING },
+          notify: { type: Type.BOOLEAN },
+          headline: { type: Type.STRING },
+          reasoning: { type: Type.STRING },
+        },
+        required: ["symbol", "timeframe", "notify", "headline", "reasoning"],
+      },
+    },
+    marketOverview: { type: Type.STRING },
+  },
+  required: ["selectedAlerts", "marketOverview"],
+};
+
+interface AiRadarDecisionOutput {
+  selectedAlerts: Array<{
+    symbol: string;
+    timeframe: string;
+    notify: boolean;
+    headline: string;
+    reasoning: string;
+  }>;
+  marketOverview: string;
+}
+
+export function getRadarStatusForUser(userId: string): RadarStatusSnapshot {
+  const existing = lastStatusByUser.get(userId);
+  const prefs = runWithUserContext(userId, () => getAlertPreferences());
+  const lastScanAt = existing?.lastScanAt || prefs.lastScanAt || null;
+  const nextScanAt =
+    prefs.enabled && lastScanAt
+      ? new Date(Date.parse(lastScanAt) + prefs.intervalMinutes * 60_000).toISOString()
+      : prefs.enabled
+        ? new Date(Date.now() + prefs.intervalMinutes * 60_000).toISOString()
+        : null;
+
+  return {
+    isScanning: activeUserScans.has(userId),
+    lastScanAt,
+    nextScanAt,
+    lastScannedPairs: existing?.lastScannedPairs ?? 0,
+    lastAlertsCreated: existing?.lastAlertsCreated ?? 0,
+    lastHeadline: existing?.lastHeadline ?? null,
+  };
+}
+
+export async function runAutonomousAiMarketScanForUser(
+  userId: string,
+  options?: {
+    manual?: boolean;
+    sharedReportCache?: Map<string, IctAnalysisReport>;
+  }
+): Promise<RadarScanSummary> {
+  if (activeUserScans.has(userId)) {
+    return {
+      scannedAt: new Date().toISOString(),
+      userId,
+      scannedPairs: 0,
+      qualifiedCount: 0,
+      notificationsCreated: [],
+      aiReviewed: false,
+      headline: "Scan already in progress for this workspace.",
+    };
+  }
+
+  activeUserScans.add(userId);
+  try {
+    const contextSnapshot = runWithUserContext(userId, () => ({
+      prefs: getAlertPreferences(),
+      profile: getCurrentUserProfile(),
+      wallet: getWalletSummary(),
+      memories: listMemories().slice(0, 6),
+    }));
+
+    const { prefs, profile, wallet, memories } = contextSnapshot;
+    const balance = wallet.balance >= 15 ? wallet.balance : profile?.startingCapitalUsd ?? 100;
+    const riskPct = profile?.defaultRiskPct ?? 1.0;
+    const currency = profile?.accountCurrency || "USD";
+    const pairs = resolveCandidatePairs(prefs.markets, prefs.timeframes);
+    const cache = options?.sharedReportCache ?? new Map<string, IctAnalysisReport>();
+
+    const analyzedReports: IctAnalysisReport[] = [];
+    // Run in small batches of 3 to avoid overwhelming market APIs
+    for (let i = 0; i < pairs.length; i += 3) {
+      const batch = pairs.slice(i, i + 3);
+      const settled = await Promise.allSettled(
+        batch.map(async ({ symbol, timeframe }) => {
+          const cacheKey = `${symbol}::${timeframe}::${Math.round(balance)}::${riskPct}`;
+          const cached = cache.get(cacheKey);
+          if (cached) return cached;
+
+          const report = await runLiveIctAnalysis({
+            symbol,
+            timeframe,
+            exchange: "auto",
+            accountBalance: balance,
+            riskPct,
+            accountCurrency: currency,
+            includeSmt: false,
+            analysisMode: "ict_smc",
+          });
+          cache.set(cacheKey, report);
+          return report;
+        })
+      );
+      for (const res of settled) {
+        if (res.status === "fulfilled") {
+          analyzedReports.push(res.value);
+        }
+      }
+    }
+
+    const candidates = analyzedReports
+      .map((r) => evaluateReportAsCandidate(r, prefs.minConfidence))
+      .filter((c): c is CandidateSetup => c !== null)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+
+    let aiReviewed = false;
+    let aiProviderLabel: string | undefined;
+    let marketOverview =
+      candidates.length > 0
+        ? `Scanned ${analyzedReports.length} live charts; detected ${candidates.length} high-conviction setup(s).`
+        : `Scanned ${analyzedReports.length} live charts; markets are consolidating or below ${prefs.minConfidence}% confidence.`;
+
+    const aiDecisionsByKey = new Map<
+      string,
+      { notify: boolean; headline: string; reasoning: string }
+    >();
+
+    const aiStatus = listAiProvidersStatus();
+    if (candidates.length > 0 && aiStatus.configuredCount > 0) {
+      try {
+        const candidateBriefs = candidates.map((c) => {
+          const r = c.report;
+          const s = r.setup;
+          return {
+            symbol: r.symbol,
+            timeframe: r.timeframe,
+            source: r.source,
+            lastPrice: r.lastPrice,
+            direction: c.direction,
+            action: c.action,
+            confidenceScore: s.confidenceScore,
+            htfBias: r.htfBias,
+            structureEvent: r.marketStructure.latestEvent,
+            zone: r.premiumDiscount.currentZone,
+            rsi14: r.quant.indicators.rsi14,
+            adx14: r.quant.indicators.adx14.adx,
+            entryLow: s.entryZone.low,
+            entryHigh: s.entryZone.high,
+            stopLoss: s.stopLoss,
+            takeProfit1: s.takeProfit1,
+            rr: s.riskRewardRatio,
+            reasonsFor: s.reasonsFor.slice(0, 3),
+            reasonsAgainst: s.reasonsAgainst.slice(0, 2),
+          };
+        });
+
+        const memoryNote =
+          memories.length > 0
+            ? memories.map((m) => `- [${m.symbol}] ${m.title}: ${m.lesson}`).join("\n")
+            : "None logged yet.";
+
+        const prompt = [
+          `You are DPX Autonomous AI Market Radar inspecting LIVE market data for a trader with $${balance.toFixed(2)} ${currency} capital (${riskPct}% risk/trade).`,
+          `Review these ${candidates.length} real-time ICT+SMC+Quant candidates computed from live OHLCV bars and decide independently which ones truly deserve an alert notification right now.`,
+          `Avoid forcing weak or overextended setups. Keep headlines punchy (<80 chars) and reasoning crisp (1-2 sentences citing actual price levels).`,
+          `Trader AI Memories:\n${memoryNote}`,
+          `Live Candidates JSON:\n${JSON.stringify(candidateBriefs)}`,
+        ].join("\n\n");
+
+        const { data, providerMeta } = await runProviderStructuredJson<AiRadarDecisionOutput>({
+          label: "Autonomous AI Market Radar",
+          systemInstruction:
+            "You are an institutional market strategist deciding whether live chart setups merit an alert notification. Never invent numbers outside the provided JSON.",
+          userPrompt: prompt,
+          geminiSchema: AI_RADAR_DECISION_SCHEMA,
+        });
+
+        aiReviewed = true;
+        aiProviderLabel = providerMeta.providerLabel;
+        if (data?.marketOverview) {
+          marketOverview = data.marketOverview;
+        }
+        if (Array.isArray(data?.selectedAlerts)) {
+          for (const dec of data.selectedAlerts) {
+            const key = `${String(dec.symbol).toUpperCase()}::${String(dec.timeframe).toLowerCase()}`;
+            aiDecisionsByKey.set(key, {
+              notify: Boolean(dec.notify),
+              headline: String(dec.headline || "").trim(),
+              reasoning: String(dec.reasoning || "").trim(),
+            });
+          }
+        }
+      } catch (err) {
+        console.warn(
+          "[AI Market Radar] AI review fallback to deterministic ICT+Quant:",
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }
+
+    const createdNotifications: TradeNotification[] = [];
+    const nowIso = new Date().toISOString();
+
+    runWithUserContext(userId, () => {
+      for (const c of candidates) {
+        const r = c.report;
+        const s = r.setup;
+        const key = `${r.symbol.toUpperCase()}::${r.timeframe.toLowerCase()}`;
+        const aiVerdict = aiDecisionsByKey.get(key);
+
+        // If AI explicitly reviewed this candidate and voted notify: false, respect AI judgment
+        if (aiReviewed && aiVerdict && !aiVerdict.notify) {
+          continue;
+        }
+
+        const entryText =
+          s.entryZone.low && s.entryZone.high
+            ? `${formatPriceClean(s.entryZone.low)} – ${formatPriceClean(s.entryZone.high)}`
+            : formatPriceClean(r.lastPrice);
+        const slText = formatPriceClean(s.stopLoss);
+        const tpText = formatPriceClean(s.takeProfit1);
+
+        const title =
+          aiVerdict?.headline ||
+          `${c.direction} ${c.action === "WAIT" ? "Opportunity" : c.action} · ${r.symbol} (${r.timeframe.toUpperCase()})`;
+
+        const fallbackReasoning = `${s.setupType}. HTF ${r.htfBias}, ${r.premiumDiscount.currentZone} zone, ${r.marketStructure.latestEvent}. ${s.reasonsFor[0] || ""}`.trim();
+        const reasoning = aiVerdict?.reasoning || fallbackReasoning;
+
+        const sizingNote = s.positionSizing
+          ? `Suggested size for $${balance.toFixed(0)} wallet: ${s.positionSizing.recommendedLotsOrUnitsText}.`
+          : "";
+
+        const notif = addNotification({
+          kind: c.kind,
+          bias: c.direction,
+          action: c.action,
+          symbol: r.symbol,
+          timeframe: r.timeframe,
+          title,
+          message: `Live price ${formatPriceClean(r.lastPrice)} · ${c.direction} ${s.confidenceScore}% confluence${s.riskRewardRatio ? ` · ${s.riskRewardRatio}:1 R:R` : ""}. ${sizingNote}`.trim(),
+          confidenceScore: s.confidenceScore,
+          entryZone: entryText,
+          stopLoss: slText,
+          takeProfit: tpText,
+          riskRewardRatio: s.riskRewardRatio ?? undefined,
+          source: aiReviewed && aiProviderLabel ? `${r.source} · AI (${aiProviderLabel})` : r.source,
+          aiReasoning: reasoning,
+          dedupeMinutes: options?.manual ? 10 : 45,
+        });
+
+        if (notif) {
+          createdNotifications.push(notif);
+        }
+      }
+
+      updateAlertPreferences({ lastScanAt: nowIso });
+    });
+
+    lastStatusByUser.set(userId, {
+      isScanning: false,
+      lastScanAt: nowIso,
+      nextScanAt: prefs.enabled
+        ? new Date(Date.now() + prefs.intervalMinutes * 60_000).toISOString()
+        : null,
+      lastScannedPairs: analyzedReports.length,
+      lastAlertsCreated: createdNotifications.length,
+      lastHeadline: marketOverview,
+    });
+
+    return {
+      scannedAt: nowIso,
+      userId,
+      scannedPairs: analyzedReports.length,
+      qualifiedCount: candidates.length,
+      notificationsCreated: createdNotifications,
+      aiReviewed,
+      aiProviderLabel,
+      headline: marketOverview,
+    };
+  } finally {
+    activeUserScans.delete(userId);
+  }
+}
+
+export async function runDueAutonomousScans(): Promise<{
+  checkedUsers: number;
+  scannedUsers: number;
+  alertsCreated: number;
+}> {
+  if (globalSweepRunning) {
+    return { checkedUsers: 0, scannedUsers: 0, alertsCreated: 0 };
+  }
+  globalSweepRunning = true;
+  try {
+    const userIds = listWorkspaceUserIds();
+    const sharedCache = new Map<string, IctAnalysisReport>();
+    let scannedUsers = 0;
+    let alertsCreated = 0;
+    const nowMs = Date.now();
+
+    for (const uid of userIds) {
+      // Skip un-onboarded default workspace if real users exist, unless someone specifically uses default_trader
+      if (uid === "default_trader" && userIds.length > 1) continue;
+
+      const prefs = runWithUserContext(uid, () => getAlertPreferences());
+      if (!prefs.enabled) continue;
+
+      const lastMs = prefs.lastScanAt ? Date.parse(prefs.lastScanAt) : 0;
+      const intervalMs = Math.max(5, prefs.intervalMinutes || 12) * 60_000;
+      if (lastMs && nowMs - lastMs < intervalMs) {
+        continue;
+      }
+
+      scannedUsers++;
+      const summary = await runAutonomousAiMarketScanForUser(uid, {
+        manual: false,
+        sharedReportCache: sharedCache,
+      });
+      alertsCreated += summary.notificationsCreated.length;
+    }
+
+    return {
+      checkedUsers: userIds.length,
+      scannedUsers,
+      alertsCreated,
+    };
+  } finally {
+    globalSweepRunning = false;
+  }
+}

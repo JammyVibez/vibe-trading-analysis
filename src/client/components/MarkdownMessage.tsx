@@ -5,7 +5,7 @@ function renderInline(text: string): React.ReactNode[] {
   return tokens.map((tok, i) => {
     if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
       return (
-        <strong key={i} className="font-semibold text-slate-900 dark:text-slate-100">
+        <strong key={i} className="font-semibold text-neutral-900 dark:text-neutral-100">
           {tok.slice(2, -2)}
         </strong>
       );
@@ -14,7 +14,7 @@ function renderInline(text: string): React.ReactNode[] {
       return (
         <code
           key={i}
-          className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[12px] text-slate-800 dark:text-slate-200"
+          className="px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono text-[12px] text-neutral-800 dark:text-neutral-200"
         >
           {tok.slice(1, -1)}
         </code>
@@ -36,7 +36,7 @@ export const MarkdownMessage: React.FC<{ content: string }> = ({ content }) => {
     blocks.push(
       <Tag
         key={`list_${keyPrefix}`}
-        className={`space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-slate-700 dark:text-slate-300 ${
+        className={`space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-neutral-700 dark:text-neutral-300 ${
           listOrdered ? "list-decimal" : "list-disc"
         }`}
       >
@@ -60,7 +60,7 @@ export const MarkdownMessage: React.FC<{ content: string }> = ({ content }) => {
       blocks.push(
         <h4
           key={`h4_${idx}`}
-          className="text-sm font-semibold text-slate-900 dark:text-slate-100 pt-2"
+          className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 pt-2"
         >
           {renderInline(line.slice(4))}
         </h4>
@@ -74,7 +74,7 @@ export const MarkdownMessage: React.FC<{ content: string }> = ({ content }) => {
       blocks.push(
         <h3
           key={`h3_${idx}`}
-          className="text-base font-semibold text-slate-900 dark:text-slate-100 pt-2"
+          className="text-base font-semibold text-neutral-900 dark:text-neutral-100 pt-2"
         >
           {renderInline(text)}
         </h3>
@@ -100,7 +100,7 @@ export const MarkdownMessage: React.FC<{ content: string }> = ({ content }) => {
 
     flushList(idx);
     blocks.push(
-      <p key={`p_${idx}`} className="text-[14.5px] leading-relaxed text-slate-700 dark:text-slate-300">
+      <p key={`p_${idx}`} className="text-[14.5px] leading-relaxed text-neutral-700 dark:text-neutral-300">
         {renderInline(line)}
       </p>
     );

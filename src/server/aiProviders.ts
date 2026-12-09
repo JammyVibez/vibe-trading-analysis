@@ -475,7 +475,7 @@ function buildOpenAiCompatHeaders(providerId: AiProviderId, apiKey: string): Rec
   };
   if (providerId === "openrouter") {
     headers["HTTP-Referer"] = (process.env.APP_URL || "http://localhost:3000").trim();
-    headers["X-Title"] = "Vibe-Trading";
+    headers["X-Title"] = "DPX Trading Signals";
   }
   return headers;
 }

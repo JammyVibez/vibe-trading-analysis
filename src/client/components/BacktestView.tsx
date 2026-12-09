@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { GitCompare, Loader2, Play, ShieldAlert } from "lucide-react";
+import { fetchJsonWithWarmup } from "../apiClient";
 import {
   BacktestDirection,
   BacktestOutput,
@@ -75,7 +76,7 @@ export const BacktestView: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const resp = await fetch("/api/backtest/run", {
+      const { ok, data } = await fetchJsonWithWarmup("/api/backtest/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -90,9 +91,8 @@ export const BacktestView: React.FC = () => {
           initialCapital: capital,
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Backtest failed");
-      setResult(data);
+      if (!ok) throw new Error(data.detail || "Backtest failed");
+      setResult(data as BacktestOutput);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -105,7 +105,7 @@ export const BacktestView: React.FC = () => {
     setComparing(true);
     setError(null);
     try {
-      const resp = await fetch("/api/backtest/compare", {
+      const { ok, data } = await fetchJsonWithWarmup("/api/backtest/compare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -119,9 +119,8 @@ export const BacktestView: React.FC = () => {
           initialCapital: capital,
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Strategy comparison failed");
-      setComparison(data);
+      if (!ok) throw new Error(data.detail || "Strategy comparison failed");
+      setComparison(data as StrategyComparisonOutput);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -140,14 +139,14 @@ export const BacktestView: React.FC = () => {
 
       <form
         onSubmit={handleRun}
-        className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] p-5 space-y-4"
+        className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
               ICT &amp; Traditional Strategy Backtest Lab
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
               Validate ICT setups (FVG + Liquidity Sweep, Order Block + OTE, Combined) alongside traditional strategies with zero lookahead, Long &amp; Short legs, ATR brackets, slippage bps, and fees.
             </p>
           </div>
@@ -155,7 +154,7 @@ export const BacktestView: React.FC = () => {
             type="button"
             onClick={handleCompare}
             disabled={comparing || loading}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-sky-300 dark:border-sky-800 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/30 dark:hover:bg-sky-900/40 text-sky-700 dark:text-sky-300 text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             {comparing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCompare className="w-3.5 h-3.5" />}
             {comparing ? "Comparing..." : "Compare ICT vs Traditional vs Combined"}
@@ -164,7 +163,7 @@ export const BacktestView: React.FC = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="md:col-span-3">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Symbol
             </label>
             <input
@@ -172,17 +171,17 @@ export const BacktestView: React.FC = () => {
               value={symbol}
               onChange={(e) => setSymbol(e.target.value)}
               placeholder="BTCUSDT, AAPL, XAUUSD, EURUSD"
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono"
             />
           </div>
           <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Timeframe
             </label>
             <select
               value={timeframe}
               onChange={(e) => setTimeframe(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-sm font-mono"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-base sm:text-sm font-mono"
             >
               {["15m", "1h", "4h", "1d", "1w"].map((tf) => (
                 <option key={tf} value={tf}>
@@ -192,13 +191,13 @@ export const BacktestView: React.FC = () => {
             </select>
           </div>
           <div className="md:col-span-3">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Strategy
             </label>
             <select
               value={strategy}
               onChange={(e) => setStrategy(e.target.value as StrategyId)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-sm"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-base sm:text-sm"
             >
               <optgroup label="ICT Institutional Strategies">
                 {STRATEGIES.filter((s) => s.group === "ICT").map((s) => (
@@ -217,21 +216,21 @@ export const BacktestView: React.FC = () => {
             </select>
           </div>
           <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Initial Capital ($)
             </label>
             <input
               type="number"
               value={capital}
               onChange={(e) => setCapital(Number(e.target.value) || 10000)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent text-base sm:text-sm font-mono tabular-nums"
             />
           </div>
           <div className="md:col-span-2 flex items-end">
             <button
               type="submit"
               disabled={loading || comparing}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               {loading ? "Running..." : "Run Backtest"}
@@ -240,15 +239,15 @@ export const BacktestView: React.FC = () => {
         </div>
 
         {/* Realistic Execution & Bracket Settings */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-neutral-200 dark:border-neutral-800">
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Direction
             </label>
             <select
               value={direction}
               onChange={(e) => setDirection(e.target.value as BacktestDirection)}
-              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-medium"
             >
               <option value="both">Long + Short</option>
               <option value="long">Long Only</option>
@@ -256,13 +255,13 @@ export const BacktestView: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               History Depth
             </label>
             <select
               value={bars}
               onChange={(e) => setBars(Number(e.target.value))}
-              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-mono"
             >
               <option value={300}>300 bars</option>
               <option value={750}>750 bars (~2–3y)</option>
@@ -270,13 +269,13 @@ export const BacktestView: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Stop-Loss (ATR14)
             </label>
             <select
               value={stopLossAtrMult}
               onChange={(e) => setStopLossAtrMult(Number(e.target.value))}
-              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-mono"
             >
               <option value={0}>Off (Signal exit)</option>
               <option value={1.0}>1.0x ATR</option>
@@ -286,13 +285,13 @@ export const BacktestView: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Take-Profit (R:R)
             </label>
             <select
               value={takeProfitRR}
               onChange={(e) => setTakeProfitRR(Number(e.target.value))}
-              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-mono"
             >
               <option value={0}>Off (Signal exit)</option>
               <option value={1.5}>1.5R</option>
@@ -302,13 +301,13 @@ export const BacktestView: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
               Slippage (bps)
             </label>
             <select
               value={slippageBps}
               onChange={(e) => setSlippageBps(Number(e.target.value))}
-              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-mono"
             >
               <option value={0}>0 bps (Zero)</option>
               <option value={5}>5 bps (0.05%)</option>
@@ -318,7 +317,7 @@ export const BacktestView: React.FC = () => {
           </div>
         </div>
 
-        <p className="text-xs text-slate-500 dark:text-slate-400">
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {STRATEGIES.find((s) => s.id === strategy)?.desc}
         </p>
 
@@ -330,27 +329,27 @@ export const BacktestView: React.FC = () => {
       </form>
 
       {comparison && (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+          <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 Strategy Head-to-Head: ICT vs. Traditional vs. Combined ({comparison.symbol} ·{" "}
                 {comparison.timeframe.toUpperCase()})
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
                 {comparison.bars_tested} bars · {comparison.start_date.slice(0, 10)} →{" "}
                 {comparison.end_date.slice(0, 10)} · {comparison.source}
               </p>
             </div>
-            <div className="text-xs font-mono text-slate-600 dark:text-slate-300">
-              Top Return: <span className="font-semibold text-sky-600 dark:text-sky-400">{comparison.bestByReturn}</span>
+            <div className="text-xs font-mono text-neutral-600 dark:text-neutral-300">
+              Top Return: <span className="font-semibold text-emerald-600 dark:text-emerald-400">{comparison.bestByReturn}</span>
             </div>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs font-mono tabular-nums">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 dark:text-neutral-400">
                   <th className="py-2.5 px-4">Group</th>
                   <th className="py-2.5 px-3">Strategy</th>
                   <th className="py-2.5 px-3 text-right">Return</th>
@@ -363,13 +362,13 @@ export const BacktestView: React.FC = () => {
                   <th className="py-2.5 px-4 text-right">Costs ($)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                 {comparison.rows.map((row) => (
-                  <tr key={row.strategy} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
-                    <td className="py-2.5 px-4 font-sans font-semibold text-slate-700 dark:text-slate-300">
+                  <tr key={row.strategy} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/30">
+                    <td className="py-2.5 px-4 font-sans font-semibold text-neutral-700 dark:text-neutral-300">
                       {row.category}
                     </td>
-                    <td className="py-2.5 px-3 font-sans text-slate-900 dark:text-slate-100">
+                    <td className="py-2.5 px-3 font-sans text-neutral-900 dark:text-neutral-100">
                       {row.label}
                     </td>
                     <td
@@ -399,7 +398,7 @@ export const BacktestView: React.FC = () => {
                     <td className="py-2.5 px-3 text-right">
                       {row.metrics.false_positives ?? 0} ({row.metrics.false_positive_rate ?? 0}%)
                     </td>
-                    <td className="py-2.5 px-4 text-right text-slate-500 dark:text-slate-400">
+                    <td className="py-2.5 px-4 text-right text-neutral-500 dark:text-neutral-400">
                       ${(row.metrics.total_costs_usd ?? 0).toFixed(2)}
                     </td>
                   </tr>
@@ -412,9 +411,9 @@ export const BacktestView: React.FC = () => {
 
       {result && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 md:grid-cols-6 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
+          <div className="grid grid-cols-2 md:grid-cols-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] divide-y md:divide-y-0 md:divide-x divide-neutral-200 dark:divide-neutral-800">
             <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Total Return</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">Total Return</div>
               <div
                 className={`text-xl font-bold font-mono tabular-nums mt-1 ${
                   result.metrics.total_return >= 0
@@ -424,64 +423,64 @@ export const BacktestView: React.FC = () => {
               >
                 {(result.metrics.total_return * 100).toFixed(2)}%
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
                 Final ${result.metrics.final_value.toLocaleString()}
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Buy &amp; Hold</div>
-              <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">Buy &amp; Hold</div>
+              <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {(result.metrics.benchmark_return * 100).toFixed(2)}%
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
                 {result.bars_tested} bars · {result.source}
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Profit Factor · Avg R:R</div>
-              <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">Profit Factor · Avg R:R</div>
+              <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {result.metrics.profit_factor !== undefined
                   ? result.metrics.profit_factor === 99
                     ? "∞"
                     : result.metrics.profit_factor
                   : "—"}
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
                 Avg {result.metrics.avg_rr_achieved ?? "—"}R · Sharpe {result.metrics.sharpe}
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Max Drawdown</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">Max Drawdown</div>
               <div className="text-xl font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400 mt-1">
                 {(result.metrics.max_drawdown * 100).toFixed(2)}%
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
                 SL {result.config?.stop_loss_atr ?? 1.5}x ATR · TP {result.config?.take_profit_rr ?? 2}R
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">Win Rate · Freq</div>
-              <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">Win Rate · Freq</div>
+              <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {(result.metrics.win_rate * 100).toFixed(1)}%
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
                 {result.metrics.trade_count} trades ({result.metrics.setup_frequency_pct ?? 0}% bars)
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">False Positives &amp; Fees</div>
-              <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">False Positives &amp; Fees</div>
+              <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {result.metrics.false_positives ?? 0} ({result.metrics.false_positive_rate ?? 0}%)
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
                 Costs ${(result.metrics.total_costs_usd ?? 0).toFixed(2)}
               </div>
             </div>
           </div>
 
-          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span className="font-semibold text-slate-900 dark:text-slate-100">
+          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+              <span className="font-semibold text-neutral-900 dark:text-neutral-100">
                 Equity Curve vs. Buy &amp; Hold ({result.symbol} · {result.timeframe.toUpperCase()} ·{" "}
                 {(result.direction ?? "both").toUpperCase()})
               </span>
@@ -492,17 +491,17 @@ export const BacktestView: React.FC = () => {
             <EquityCurveChart curve={result.equity_curve} />
           </div>
 
-          <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111722] overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Trade Log ({result.trade_log.length})
             </div>
 
             {/* Mobile Trade Cards */}
-            <div className="sm:hidden divide-y divide-slate-200 dark:divide-slate-800 font-mono tabular-nums text-xs">
+            <div className="sm:hidden divide-y divide-neutral-200 dark:divide-neutral-800 font-mono tabular-nums text-xs">
               {result.trade_log.slice().reverse().slice(0, 30).map((t, idx) => (
                 <div key={idx} className="p-3.5 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-500 dark:text-slate-400">
+                    <span className="text-neutral-500 dark:text-neutral-400">
                       <span
                         className={`font-bold mr-1.5 ${
                           t.side === "SHORT"
@@ -525,11 +524,11 @@ export const BacktestView: React.FC = () => {
                       {t.return_pct}% ({t.pnl >= 0 ? "+" : ""}${t.pnl})
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-slate-700 dark:text-slate-300">
+                  <div className="flex items-center justify-between text-neutral-700 dark:text-neutral-300">
                     <span>
                       {t.entry_price} → {t.exit_price}
                     </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
                       {t.exit_reason || "SIGNAL"}
                     </span>
                   </div>
@@ -541,7 +540,7 @@ export const BacktestView: React.FC = () => {
             <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs font-mono tabular-nums">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 dark:text-neutral-400">
                     <th className="py-2.5 px-4">Side</th>
                     <th className="py-2.5 px-3">Entry Date</th>
                     <th className="py-2.5 px-3">Exit Date</th>
@@ -552,7 +551,7 @@ export const BacktestView: React.FC = () => {
                     <th className="py-2.5 px-4 text-right">Net P&amp;L ($)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                   {result.trade_log.slice().reverse().slice(0, 30).map((t, idx) => (
                     <tr key={idx}>
                       <td
@@ -568,7 +567,7 @@ export const BacktestView: React.FC = () => {
                       <td className="py-2.5 px-3">{t.exit_date.slice(0, 16).replace("T", " ")}</td>
                       <td className="py-2.5 px-3">{t.entry_price}</td>
                       <td className="py-2.5 px-3">{t.exit_price}</td>
-                      <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
+                      <td className="py-2.5 px-3 text-neutral-500 dark:text-neutral-400">
                         {t.exit_reason || "SIGNAL"}
                       </td>
                       <td

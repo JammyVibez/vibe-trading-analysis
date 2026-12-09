@@ -156,7 +156,7 @@ describe("ictEngine pure detectors & position sizing", () => {
     }
     assert.ok(["BUY", "SELL", "NO TRADE"].includes(report.setup.action));
     assert.ok(report.pineScript.includes("//@version=5"));
-    assert.ok(report.pineScript.includes("Vibe-Trading ICT"));
+    assert.ok(report.pineScript.includes("DPX Trading Signals ICT"));
   });
 
   it("runs ICT backtest strategies without lookahead and reports false-positive & cost metrics", () => {

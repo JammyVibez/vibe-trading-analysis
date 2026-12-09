@@ -44,16 +44,25 @@ import {
   addMemory,
   AiProviderId,
   appendSessionTurn,
+  changeUserPassword,
+  clearNotifications,
+  completeUserOnboarding,
   computeJournalStats,
   computeLiveReadiness,
   createAgentSession,
+  deleteAgentSession,
   deleteAnalysisReport,
   deleteJournalEntry,
   deleteMemory,
+  deleteNotification,
   exportFullState,
   getAgentSession,
+  getAlertPreferences,
   getAnalysisReport,
+  getCurrentUserId,
+  getCurrentUserProfile,
   getStorageStatus,
+  getUnreadNotificationCount,
   getWalletSummary,
   importFullState,
   initMemoryStore,
@@ -62,13 +71,36 @@ import {
   listAnalysisReports,
   listJournalEntries,
   listMemories,
+  listNotifications,
+  loginOrRegisterGoogleUser,
+  loginUser,
+  logoutAuthToken,
+  markAllNotificationsRead,
+  markNotificationRead,
   MemoryCategory,
   recordWalletTradePnl,
+  registerUser,
+  renameAgentSession,
+  requestPasswordReset,
+  resetPasswordWithToken,
+  runWithUserContext,
   saveAnalysisReport,
+  signOAuthState,
+  subscribeUserNotifications,
   updateAiProviderRoutingConfig,
+  updateAlertPreferences,
   updateJournalEntry,
+  updateUserProfile,
   updateWalletBalance,
+  UserProfile,
+  verifyAuthToken,
+  verifyOAuthState,
 } from "./src/server/journalStore.js";
+import {
+  getRadarStatusForUser,
+  runAutonomousAiMarketScanForUser,
+  runDueAutonomousScans,
+} from "./src/server/aiAlertEngine.js";
 import {
   fetchLiveMarketMicrostructure,
   fetchMarketOHLCV,
@@ -80,7 +112,10 @@ import {
 import { marketStreamManager } from "./src/server/marketStream.js";
 import { AssetWatchlistCategory, scanMarketWatchlist } from "./src/server/marketScanner.js";
 import { evaluateAlphaOnLiveMarket } from "./src/server/liveQuant.js";
-import { checkAllOpenJournalSetups } from "./src/server/outcomeTracker.js";
+import {
+  checkAllOpenJournalSetups,
+  checkAllUsersOpenJournalSetups,
+} from "./src/server/outcomeTracker.js";
 import {
   analyzeChartScreenshot,
   ChartPlatform,
@@ -109,6 +144,22 @@ const VALID_OUTCOMES = new Set<JournalOutcome>([
   "EXPIRED",
   "SAVED_BY_WAIT",
 ]);
+const VALID_EXCHANGES = new Set<PreferredExchange>([
+  "auto",
+  "binance",
+  "okx",
+  "bybit",
+  "gate",
+  "oanda",
+  "finnhub",
+  "twelvedata",
+  "yahoo",
+]);
+
+function parsePreferredExchange(raw: unknown): PreferredExchange {
+  const clean = String(raw || "auto").trim().toLowerCase() as PreferredExchange;
+  return VALID_EXCHANGES.has(clean) ? clean : "auto";
+}
 
 function mapApiError(err: unknown): { status: number; detail: string } {
   const msg = err instanceof Error ? err.message : String(err);
@@ -190,7 +241,458 @@ async function startServer() {
     next();
   });
 
-  // --- Hybrid Analyst Sessions ---
+  // --- Per-User DPX Session Context & Auth Guard ---
+  const PUBLIC_API_PREFIXES = [
+    "/api/auth/register",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/auth/forgot-password",
+    "/api/auth/reset-password",
+    "/api/auth/google",
+    "/api/ai-providers",
+    "/api/market-scan",
+    "/api/market-data",
+    "/api/connections",
+  ];
+
+  const getDpxSessionToken = (req: Request): string => {
+    const header = req.headers["x-dpx-session"];
+    if (typeof header === "string" && header.trim()) return header.trim();
+    const authHeader = req.headers.authorization || "";
+    if (authHeader.startsWith("Bearer tok_")) {
+      return authHeader.slice(7).trim();
+    }
+    if (
+      req.path === "/notifications/stream" &&
+      typeof req.query.token === "string" &&
+      req.query.token.trim()
+    ) {
+      return req.query.token.trim();
+    }
+    return "";
+  };
+
+  app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+    const rawToken = getDpxSessionToken(req);
+    const user: UserProfile | null = rawToken ? verifyAuthToken(rawToken) : null;
+    if (user) {
+      runWithUserContext(user.id, () => next());
+      return;
+    }
+    const fullPath = `/api${req.path}`;
+    const isPublic =
+      fullPath === "/api" ||
+      PUBLIC_API_PREFIXES.some((prefix) => fullPath === prefix || fullPath.startsWith(`${prefix}/`));
+    if (isPublic) {
+      next();
+      return;
+    }
+    res.status(401).json({ detail: "Please sign in to access your DPX Trading Signals workspace." });
+  });
+
+  // --- Auth, Onboarding & Profile ---
+  app.post("/api/auth/register", (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const { user, token } = registerUser({
+        email: String(body.email || ""),
+        password: String(body.password || ""),
+        displayName: String(body.displayName || ""),
+      });
+      const out = runWithUserContext(user.id, () => ({
+        user,
+        token,
+        wallet: getWalletSummary(),
+        liveReadiness: computeLiveReadiness(),
+      }));
+      res.status(201).json(out);
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/auth/login", (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const { user, token } = loginUser({
+        email: String(body.email || ""),
+        password: String(body.password || ""),
+      });
+      const out = runWithUserContext(user.id, () => ({
+        user,
+        token,
+        wallet: getWalletSummary(),
+        liveReadiness: computeLiveReadiness(),
+      }));
+      res.json(out);
+    } catch (err) {
+      res.status(401).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/auth/logout", (req: Request, res: Response) => {
+    const token = getDpxSessionToken(req);
+    if (token) logoutAuthToken(token);
+    res.json({ ok: true });
+  });
+
+  app.get("/api/auth/me", (_req: Request, res: Response) => {
+    const user = getCurrentUserProfile();
+    if (!user) {
+      res.status(401).json({ detail: "Session expired" });
+      return;
+    }
+    res.json({
+      user,
+      wallet: getWalletSummary(),
+      liveReadiness: computeLiveReadiness(),
+    });
+  });
+
+  app.post("/api/auth/onboarding", (req: Request, res: Response) => {
+    try {
+      const user = getCurrentUserProfile();
+      if (!user) {
+        res.status(401).json({ detail: "Authentication required" });
+        return;
+      }
+      const body = req.body ?? {};
+      const startingCapitalUsd = Number(body.startingCapitalUsd);
+      if (!Number.isFinite(startingCapitalUsd) || startingCapitalUsd < 15) {
+        res.status(400).json({ detail: "Minimum starting wallet capital is $15.00." });
+        return;
+      }
+      const result = completeUserOnboarding(user.id, {
+        displayName: typeof body.displayName === "string" ? body.displayName : undefined,
+        experienceLevel: body.experienceLevel,
+        tradingStyle: body.tradingStyle,
+        preferredMarkets: Array.isArray(body.preferredMarkets) ? body.preferredMarkets : undefined,
+        preferredPlatform: body.preferredPlatform,
+        preferredAnalysisMode: body.preferredAnalysisMode,
+        defaultRiskPct: Number.isFinite(Number(body.defaultRiskPct)) ? Number(body.defaultRiskPct) : undefined,
+        startingCapitalUsd,
+        accountCurrency: typeof body.accountCurrency === "string" ? body.accountCurrency : "USD",
+      });
+      res.json({
+        user: result.user,
+        wallet: result.wallet,
+        liveReadiness: runWithUserContext(user.id, () => computeLiveReadiness()),
+      });
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.patch("/api/profile", (req: Request, res: Response) => {
+    try {
+      const current = getCurrentUserProfile();
+      if (!current) {
+        res.status(401).json({ detail: "Authentication required" });
+        return;
+      }
+      const user = updateUserProfile(current.id, req.body ?? {});
+      res.json({ user });
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/profile/password", (req: Request, res: Response) => {
+    try {
+      const current = getCurrentUserProfile();
+      if (!current) {
+        res.status(401).json({ detail: "Authentication required" });
+        return;
+      }
+      const body = req.body ?? {};
+      const updatedUser = changeUserPassword(
+        current.id,
+        String(body.currentPassword || ""),
+        String(body.newPassword || "")
+      );
+      res.json({ updated: true, user: updatedUser });
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // --- Google OAuth 2.0 (Popup Flow for Iframe Preview & Production) ---
+  const resolveGoogleOrigin = (req: Request, requestedOrigin?: string): string => {
+    const clean = (val: string) => val.trim().replace(/\/+$/, "");
+    if (requestedOrigin) {
+      try {
+        const u = new URL(requestedOrigin);
+        const hostOk =
+          u.hostname === "localhost" ||
+          u.hostname === "127.0.0.1" ||
+          u.hostname.endsWith(".run.app") ||
+          (process.env.APP_URL && clean(process.env.APP_URL).startsWith(u.origin));
+        if (hostOk && (u.protocol === "https:" || u.protocol === "http:")) {
+          return u.origin;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    if (process.env.APP_URL && process.env.APP_URL.trim()) {
+      return clean(process.env.APP_URL);
+    }
+    const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim() || req.protocol || "https";
+    const host = (req.headers["x-forwarded-host"] as string)?.split(",")[0]?.trim() || req.get("host") || `localhost:${PORT}`;
+    return `${proto}://${host}`;
+  };
+
+  const getGoogleOAuthConfig = () => {
+    const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
+    const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || "").trim();
+    const missingEnvVars: string[] = [];
+    if (!clientId) missingEnvVars.push("GOOGLE_CLIENT_ID");
+    if (!clientSecret) missingEnvVars.push("GOOGLE_CLIENT_SECRET");
+    return {
+      clientId,
+      clientSecret,
+      configured: Boolean(clientId && clientSecret),
+      missingEnvVars,
+    };
+  };
+
+  app.post("/api/auth/forgot-password", async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const origin = resolveGoogleOrigin(
+        req,
+        typeof body.origin === "string" ? body.origin : req.get("origin")
+      );
+      const result = await requestPasswordReset({
+        email: String(body.email || ""),
+        origin,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/auth/reset-password", (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const result = resetPasswordWithToken({
+        token: String(body.token || ""),
+        newPassword: String(body.newPassword || ""),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/auth/google/status", (req: Request, res: Response) => {
+    const cfg = getGoogleOAuthConfig();
+    const requestedOrigin = typeof req.query.origin === "string" ? req.query.origin : undefined;
+    const origin = resolveGoogleOrigin(req, requestedOrigin);
+    const primaryCallback = `${origin}/auth/google/callback`;
+    const devCallback =
+      "https://ais-dev-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback";
+    const sharedCallback =
+      "https://ais-pre-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback";
+    const redirectUris = Array.from(new Set([primaryCallback, devCallback, sharedCallback]));
+    res.json({
+      configured: cfg.configured,
+      missingEnvVars: cfg.missingEnvVars,
+      callbackUrl: primaryCallback,
+      redirectUris,
+      hasResendEmail: Boolean((process.env.RESEND_API_KEY || "").trim()),
+    });
+  });
+
+  app.get("/api/auth/google/url", (req: Request, res: Response) => {
+    const cfg = getGoogleOAuthConfig();
+    const requestedOrigin = typeof req.query.origin === "string" ? req.query.origin : undefined;
+    const origin = resolveGoogleOrigin(req, requestedOrigin);
+    const redirectUri = `${origin}/auth/google/callback`;
+
+    if (!cfg.configured) {
+      res.status(503).json({
+        detail: `Google Sign-In requires ${cfg.missingEnvVars.join(" and ")} in Secrets. Add Authorized Redirect URI: ${redirectUri}`,
+        callbackUrl: redirectUri,
+        missingEnvVars: cfg.missingEnvVars,
+      });
+      return;
+    }
+
+    const mode = req.query.mode === "register" ? "register" : "login";
+    const state = signOAuthState({ mode, redirectUri });
+    const params = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: "openid email profile",
+      access_type: "online",
+      prompt: "select_account",
+      state,
+    });
+
+    res.json({
+      url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      callbackUrl: redirectUri,
+    });
+  });
+
+  const renderGoogleOAuthPopupHtml = (message: Record<string, unknown>, title: string) => {
+    const safeJson = JSON.stringify(message).replace(/</g, "\\u003c");
+    return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>${title}</title>
+    <style>
+      body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#000;color:#f5f5f5;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px}
+      .box{max-width:360px;border:1px solid #262626;border-radius:12px;padding:24px;background:#0a0a0a}
+      .ok{color:#10b981;font-weight:600;font-size:14px}
+      .sub{color:#a3a3a3;font-size:12px;margin-top:8px}
+    </style>
+  </head>
+  <body>
+    <div class="box">
+      <div class="ok">${title}</div>
+      <div class="sub">Returning you to DPX Trading Signals...</div>
+    </div>
+    <script>
+      (function(){
+        var data = ${safeJson};
+        try {
+          if (window.opener) {
+            window.opener.postMessage(data, "*");
+          }
+        } catch (e) {}
+        setTimeout(function(){ window.close(); }, 350);
+      })();
+    </script>
+  </body>
+</html>`;
+  };
+
+  app.get(["/auth/google/callback", "/auth/google/callback/"], async (req: Request, res: Response) => {
+    const errParam = typeof req.query.error === "string" ? req.query.error : "";
+    if (errParam) {
+      res
+        .status(400)
+        .type("html")
+        .send(
+          renderGoogleOAuthPopupHtml(
+            { type: "DPX_GOOGLE_AUTH_ERROR", error: `Google sign-in cancelled or denied (${errParam}).` },
+            "Google Sign-In Cancelled"
+          )
+        );
+      return;
+    }
+
+    const code = typeof req.query.code === "string" ? req.query.code : "";
+    const stateRaw = typeof req.query.state === "string" ? req.query.state : "";
+    const parsedState = stateRaw ? verifyOAuthState<{ mode?: string; redirectUri?: string }>(stateRaw) : null;
+    if (!code || !parsedState?.redirectUri) {
+      res
+        .status(400)
+        .type("html")
+        .send(
+          renderGoogleOAuthPopupHtml(
+            { type: "DPX_GOOGLE_AUTH_ERROR", error: "Invalid or expired Google OAuth state. Please try again." },
+            "Authentication Expired"
+          )
+        );
+      return;
+    }
+
+    const cfg = getGoogleOAuthConfig();
+    if (!cfg.configured) {
+      res
+        .status(503)
+        .type("html")
+        .send(
+          renderGoogleOAuthPopupHtml(
+            { type: "DPX_GOOGLE_AUTH_ERROR", error: "Google OAuth credentials are not configured on the server." },
+            "Google OAuth Not Configured"
+          )
+        );
+      return;
+    }
+
+    try {
+      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          redirect_uri: parsedState.redirectUri,
+          grant_type: "authorization_code",
+        }).toString(),
+      });
+      const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        error?: string;
+        error_description?: string;
+      };
+      if (!tokenRes.ok || !tokenJson.access_token) {
+        throw new Error(tokenJson.error_description || tokenJson.error || "Google token exchange failed.");
+      }
+
+      const infoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      });
+      const userInfo = (await infoRes.json().catch(() => ({}))) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+      };
+      if (!infoRes.ok || !userInfo.sub || !userInfo.email) {
+        throw new Error("Could not retrieve verified profile details from Google.");
+      }
+      if (userInfo.email_verified === false) {
+        throw new Error("Please verify your email address with Google before signing in.");
+      }
+
+      const { user, token } = loginOrRegisterGoogleUser({
+        email: userInfo.email,
+        displayName: userInfo.name || userInfo.email.split("@")[0] || "DPX Trader",
+        googleSub: userInfo.sub,
+        avatarUrl: userInfo.picture,
+      });
+
+      const payload = runWithUserContext(user.id, () => ({
+        user,
+        token,
+        wallet: getWalletSummary(),
+        liveReadiness: computeLiveReadiness(),
+      }));
+
+      res
+        .status(200)
+        .type("html")
+        .send(
+          renderGoogleOAuthPopupHtml(
+            { type: "DPX_GOOGLE_AUTH_SUCCESS", payload },
+            "Signed in with Google"
+          )
+        );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res
+        .status(400)
+        .type("html")
+        .send(
+          renderGoogleOAuthPopupHtml(
+            { type: "DPX_GOOGLE_AUTH_ERROR", error: msg },
+            "Google Sign-In Failed"
+          )
+        );
+    }
+  });
+
+  // --- Hybrid Analyst Sessions (Per-User) ---
   app.get("/api/agent-sessions", (_req: Request, res: Response) => {
     res.json({ sessions: listAgentSessions() });
   });
@@ -208,6 +710,25 @@ async function startServer() {
       return;
     }
     res.json({ session });
+  });
+
+  app.patch("/api/agent-sessions/:id", (req: Request, res: Response) => {
+    const title = typeof req.body?.title === "string" ? req.body.title : "";
+    const updated = renameAgentSession(String(req.params.id), title);
+    if (!updated) {
+      res.status(404).json({ detail: "Session not found" });
+      return;
+    }
+    res.json({ session: updated });
+  });
+
+  app.delete("/api/agent-sessions/:id", (req: Request, res: Response) => {
+    const ok = deleteAgentSession(String(req.params.id));
+    if (!ok) {
+      res.status(404).json({ detail: "Session not found" });
+      return;
+    }
+    res.json({ deleted: true, sessions: listAgentSessions() });
   });
 
   // --- Hybrid Chart + Quant Analysis ---
@@ -250,6 +771,14 @@ async function startServer() {
         userMessage ||
         `${symbolInput || result.vision?.detectedSymbol || "Uploaded chart"} ${timeframeInput || result.vision?.detectedTimeframe || ""}`.trim();
 
+      const rawDataUrl =
+        imageBase64 && imageMimeType
+          ? imageBase64.startsWith("data:")
+            ? imageBase64
+            : `data:${imageMimeType};base64,${imageBase64}`
+          : undefined;
+      const boundedThumb = rawDataUrl && rawDataUrl.length <= 450_000 ? rawDataUrl : undefined;
+
       appendSessionTurn(
         activeSession.id,
         {
@@ -258,6 +787,7 @@ async function startServer() {
           content: promptLabel || "Chart screenshot analysis",
           createdAt: new Date().toISOString(),
           hasImage: Boolean(imageBase64),
+          imageDataUrl: boundedThumb,
         },
         result.brief.symbolAndTimeframe
       );
@@ -394,10 +924,7 @@ async function startServer() {
       const symbol = String(req.query.symbol || "").trim();
       const timeframe = String(req.query.timeframe || "4h").trim();
       const includeHtf = String(req.query.includeHtf || "false") === "true";
-      const rawEx = String(req.query.exchange || "auto").toLowerCase();
-      const exchange = (["auto", "binance", "okx", "bybit", "gate", "yahoo"].includes(rawEx)
-        ? rawEx
-        : "auto") as PreferredExchange;
+      const exchange = parsePreferredExchange(req.query.exchange);
 
       if (!symbol) {
         res.status(400).json({ detail: "symbol query parameter is required" });
@@ -443,10 +970,7 @@ async function startServer() {
   app.get("/api/market-data/microstructure", async (req: Request, res: Response) => {
     try {
       const symbol = String(req.query.symbol || "").trim();
-      const rawEx = String(req.query.exchange || "auto").toLowerCase();
-      const exchange = (["auto", "binance", "okx", "bybit", "gate", "yahoo"].includes(rawEx)
-        ? rawEx
-        : "auto") as PreferredExchange;
+      const exchange = parsePreferredExchange(req.query.exchange);
       if (!symbol) {
         res.status(400).json({ detail: "symbol query parameter is required" });
         return;
@@ -462,10 +986,7 @@ async function startServer() {
   app.get("/api/market-data/stream", (req: Request, res: Response) => {
     const symbol = String(req.query.symbol || "BTCUSDT").trim();
     const timeframe = String(req.query.timeframe || "4h").trim();
-    const rawEx = String(req.query.exchange || "auto").toLowerCase();
-    const exchange = (["auto", "binance", "okx", "bybit", "gate", "yahoo"].includes(rawEx)
-      ? rawEx
-      : "auto") as PreferredExchange;
+    const exchange = parsePreferredExchange(req.query.exchange);
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -616,19 +1137,19 @@ async function startServer() {
       const body = req.body ?? {};
       const symbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
       const timeframe = typeof body.timeframe === "string" ? body.timeframe.trim() : "4h";
-      const rawEx = String(body.exchange || "auto").toLowerCase();
-      const exchange = (["auto", "binance", "okx", "bybit", "gate", "yahoo"].includes(rawEx)
-        ? rawEx
-        : "auto") as PreferredExchange;
+      const exchange = parsePreferredExchange(body.exchange);
+      const userProfile = getCurrentUserProfile();
       const liveBalance = getWalletSummary().balance;
       const accountBalance =
         Number(body.accountBalance) > 0
           ? Number(body.accountBalance)
           : liveBalance > 0
             ? liveBalance
-            : 10000;
+            : 100;
       const riskPct =
-        Number(body.riskPct) > 0 && Number(body.riskPct) <= 10 ? Number(body.riskPct) : 1.0;
+        Number(body.riskPct) > 0 && Number(body.riskPct) <= 10
+          ? Number(body.riskPct)
+          : (userProfile?.defaultRiskPct ?? 1.0);
       const accountCurrency =
         typeof body.accountCurrency === "string" && body.accountCurrency.trim()
           ? body.accountCurrency.trim().toUpperCase().slice(0, 6)
@@ -688,19 +1209,19 @@ async function startServer() {
       const timeframes = Array.isArray(body.timeframes)
         ? body.timeframes.filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
         : undefined;
-      const rawEx = String(body.exchange || "auto").toLowerCase();
-      const exchange = (["auto", "binance", "okx", "bybit", "gate", "yahoo"].includes(rawEx)
-        ? rawEx
-        : "auto") as PreferredExchange;
+      const exchange = parsePreferredExchange(body.exchange);
+      const userProfile = getCurrentUserProfile();
       const liveBalance = getWalletSummary().balance;
       const accountBalance =
         Number(body.accountBalance) > 0
           ? Number(body.accountBalance)
           : liveBalance > 0
             ? liveBalance
-            : 10000;
+            : 100;
       const riskPct =
-        Number(body.riskPct) > 0 && Number(body.riskPct) <= 10 ? Number(body.riskPct) : 1.0;
+        Number(body.riskPct) > 0 && Number(body.riskPct) <= 10
+          ? Number(body.riskPct)
+          : (userProfile?.defaultRiskPct ?? 1.0);
       const accountCurrency =
         typeof body.accountCurrency === "string" && body.accountCurrency.trim()
           ? body.accountCurrency.trim().toUpperCase().slice(0, 6)
@@ -789,19 +1310,22 @@ async function startServer() {
           : "ict_smc"
       ) as ScreenshotAnalysisMode;
 
+      const userProfile = getCurrentUserProfile();
       const liveBalance = getWalletSummary().balance;
       const accountBalance =
         Number(body.accountBalance) > 0
           ? Number(body.accountBalance)
           : liveBalance > 0
             ? liveBalance
-            : 10000;
+            : 100;
       const riskPct =
-        Number(body.riskPct) > 0 && Number(body.riskPct) <= 10 ? Number(body.riskPct) : 1.0;
+        Number(body.riskPct) > 0 && Number(body.riskPct) <= 10
+          ? Number(body.riskPct)
+          : (userProfile?.defaultRiskPct ?? 1.0);
       const accountCurrency =
         typeof body.accountCurrency === "string" && body.accountCurrency.trim()
           ? body.accountCurrency.trim().toUpperCase().slice(0, 6)
-          : "USD";
+          : (userProfile?.accountCurrency || "USD");
 
       const report = await analyzeChartScreenshot({
         imageBase64,
@@ -844,7 +1368,55 @@ async function startServer() {
         imageDataUrl: boundedThumb,
       });
 
-      res.json(report);
+      const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+      const saveToSession = Boolean(requestedSessionId || body.saveToSession);
+      let updatedSession = null;
+      if (saveToSession) {
+        const activeSession =
+          (requestedSessionId ? getAgentSession(requestedSessionId) : undefined) ||
+          listAgentSessions()[0] ||
+          createAgentSession();
+        const userMessage = typeof body.userMessage === "string" ? body.userMessage.trim() : "";
+        const titleHint = `${report.instrument} ${report.timeframe.toUpperCase()} Chart`;
+        appendSessionTurn(
+          activeSession.id,
+          {
+            id: `turn_${crypto.randomUUID().slice(0, 8)}`,
+            role: "user",
+            content: userMessage || `Deep Chart Annotation · ${titleHint} (${platform})`,
+            createdAt: new Date().toISOString(),
+            hasImage: true,
+            imageDataUrl: boundedThumb,
+          },
+          titleHint
+        );
+        updatedSession = appendSessionTurn(activeSession.id, {
+          id: `turn_${crypto.randomUUID().slice(0, 8)}`,
+          role: "assistant",
+          content: report.beginnerSummary?.headline
+            ? `${report.beginnerSummary.headline}\n\n${report.marketBehavior}`
+            : report.marketBehavior,
+          createdAt: new Date().toISOString(),
+          screenshotReport: {
+            ...report,
+            verifiedLiveIct: report.verifiedLiveIct
+              ? { ...report.verifiedLiveIct, bars: report.verifiedLiveIct.bars.slice(-40) }
+              : null,
+          },
+          imageDataUrl: boundedThumb,
+          toolsUsed: [
+            "DPX Deep Chart Annotation",
+            `Mode: ${report.analysisMode}`,
+            report.verifiedLiveIct ? `Live Cross-Check (${report.verifiedLiveIct.source})` : "Visual Estimate",
+          ],
+          providerMeta: report.providerMeta,
+        });
+      }
+
+      res.json({
+        ...report,
+        session: updatedSession,
+      });
     } catch (err) {
       const mapped = mapApiError(err);
       res.status(mapped.status).json({ detail: mapped.detail });
@@ -1259,6 +1831,133 @@ async function startServer() {
     res.json(result);
   });
 
+  // --- Notifications & Autonomous 10-15 Min AI Market Radar ---
+  app.get("/api/notifications", (req: Request, res: Response) => {
+    const uid = getCurrentUserId();
+    const limit = Math.max(10, Math.min(120, Number(req.query.limit) || 60));
+    res.json({
+      notifications: listNotifications(limit),
+      unreadCount: getUnreadNotificationCount(),
+      preferences: getAlertPreferences(),
+      radarStatus: getRadarStatusForUser(uid),
+    });
+  });
+
+  app.post("/api/notifications/read", (req: Request, res: Response) => {
+    const body = req.body ?? {};
+    if (body.all === true || !body.id) {
+      markAllNotificationsRead();
+    } else {
+      markNotificationRead(String(body.id), body.isRead !== false);
+    }
+    res.json({
+      unreadCount: getUnreadNotificationCount(),
+      notifications: listNotifications(60),
+    });
+  });
+
+  app.delete("/api/notifications/:id", (req: Request, res: Response) => {
+    const ok = deleteNotification(String(req.params.id));
+    if (!ok) {
+      res.status(404).json({ detail: "Notification not found" });
+      return;
+    }
+    res.json({
+      deleted: true,
+      unreadCount: getUnreadNotificationCount(),
+      notifications: listNotifications(60),
+    });
+  });
+
+  app.delete("/api/notifications", (_req: Request, res: Response) => {
+    clearNotifications();
+    res.json({ cleared: true, unreadCount: 0, notifications: [] });
+  });
+
+  app.put("/api/notifications/preferences", (req: Request, res: Response) => {
+    const uid = getCurrentUserId();
+    const body = req.body ?? {};
+    const updated = updateAlertPreferences({
+      enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+      intervalMinutes: Number.isFinite(Number(body.intervalMinutes))
+        ? Number(body.intervalMinutes)
+        : undefined,
+      minConfidence: Number.isFinite(Number(body.minConfidence))
+        ? Number(body.minConfidence)
+        : undefined,
+      markets: Array.isArray(body.markets) ? body.markets : undefined,
+      timeframes: Array.isArray(body.timeframes) ? body.timeframes : undefined,
+      browserPushEnabled:
+        typeof body.browserPushEnabled === "boolean" ? body.browserPushEnabled : undefined,
+      emailAlertsEnabled:
+        typeof body.emailAlertsEnabled === "boolean" ? body.emailAlertsEnabled : undefined,
+    });
+    res.json({
+      preferences: updated,
+      radarStatus: getRadarStatusForUser(uid),
+    });
+  });
+
+  app.post("/api/notifications/scan-now", async (_req: Request, res: Response) => {
+    try {
+      const uid = getCurrentUserId();
+      const summary = await runAutonomousAiMarketScanForUser(uid, { manual: true });
+      res.json({
+        summary,
+        notifications: listNotifications(60),
+        unreadCount: getUnreadNotificationCount(),
+        preferences: getAlertPreferences(),
+        radarStatus: getRadarStatusForUser(uid),
+      });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
+    }
+  });
+
+  app.get("/api/notifications/stream", (req: Request, res: Response) => {
+    const uid = getCurrentUserId();
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: unknown) => {
+      try {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } catch {
+        // socket closed
+      }
+    };
+
+    sendEvent({
+      type: "connected",
+      unreadCount: getUnreadNotificationCount(),
+      radarStatus: getRadarStatusForUser(uid),
+    });
+
+    const unsubscribe = subscribeUserNotifications(uid, (notification) => {
+      sendEvent({
+        type: "notification",
+        notification,
+        unreadCount: runWithUserContext(uid, () => getUnreadNotificationCount()),
+      });
+    });
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(": keepalive\n\n");
+      } catch {
+        // ignore
+      }
+    }, 25_000);
+
+    req.on("close", () => {
+      clearInterval(keepAlive);
+      unsubscribe();
+    });
+  });
+
   // --- Existing Vibe-Trading Core Routers ---
   app.use(systemRouter);
   app.use(runsRouter);
@@ -1300,26 +1999,26 @@ async function startServer() {
   }
 
   app.use((err: Error & { status?: number; statusCode?: number }, _req: Request, res: Response, _next: NextFunction) => {
-    console.error("[Vibe-Trading] Unhandled error:", err);
+    console.error("[DPX Trading Signals] Unhandled error:", err);
     const status = err.status || err.statusCode || 500;
     res.status(status).json({ detail: err.message || "Internal server error" });
   });
 
   app.listen(PORT, HOST, () => {
-    console.log(`Vibe-Trading Hybrid Server listening on http://${HOST}:${PORT}`);
+    console.log(`DPX Trading Signals Server listening on http://${HOST}:${PORT}`);
   });
 
-  // Periodic background check for OPEN paper journal setups (every 5 minutes)
+  // Periodic background check across ALL user workspaces for OPEN paper journal setups (every 60 seconds)
   let outcomeCheckRunning = false;
   setInterval(() => {
     if (outcomeCheckRunning) return;
-    const hasOpen = listJournalEntries().some((e) => e.outcome === "OPEN");
-    if (!hasOpen) return;
     outcomeCheckRunning = true;
-    void checkAllOpenJournalSetups()
+    void checkAllUsersOpenJournalSetups()
       .then((res) => {
         if (res.updatedCount > 0) {
-          console.log(`[OutcomeTracker] Auto-graded ${res.updatedCount} open setup(s).`);
+          console.log(
+            `[OutcomeTracker] Auto-graded ${res.updatedCount} open setup(s) across ${res.usersChecked} workspace(s).`
+          );
         }
       })
       .catch((err) => {
@@ -1328,7 +2027,30 @@ async function startServer() {
       .finally(() => {
         outcomeCheckRunning = false;
       });
-  }, 5 * 60_000);
+  }, 60_000);
+
+  // Autonomous AI Market Radar scheduler (checks every 60s for workspaces due on their 10-15 min scan cadence)
+  let radarTickRunning = false;
+  const triggerDueScans = () => {
+    if (radarTickRunning) return;
+    radarTickRunning = true;
+    void runDueAutonomousScans()
+      .then((res) => {
+        if (res.alertsCreated > 0) {
+          console.log(
+            `[AI Market Radar] Scanned ${res.scannedUsers} workspace(s) -> pushed ${res.alertsCreated} live signal notification(s).`
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn("[AI Market Radar] Periodic scan warning:", err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        radarTickRunning = false;
+      });
+  };
+  setTimeout(triggerDueScans, 25_000);
+  setInterval(triggerDueScans, 60_000);
 }
 
 startServer().catch((err) => {

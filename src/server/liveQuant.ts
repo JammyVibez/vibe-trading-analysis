@@ -250,3 +250,146 @@ export async function evaluateAlphaOnLiveMarket(params: {
     adx14: report.indicators.adx14.adx,
   };
 }
+
+function computeFactorSeriesAtBar(
+  alphaId: string,
+  closes: number[],
+  opens: number[],
+  highs: number[],
+  lows: number[],
+  volumes: number[],
+  ema20: number[],
+  ema50: number[],
+  rsi14: number[],
+  idx: number
+): number {
+  const c = closes[idx];
+  const o = opens[idx];
+  const prev5 = closes[Math.max(0, idx - 5)];
+  const prev20 = closes[Math.max(0, idx - 20)];
+  const ret5 = prev5 > 0 ? (c - prev5) / prev5 : 0;
+  const ret20 = prev20 > 0 ? (c - prev20) / prev20 : 0;
+  const volSlice = volumes.slice(Math.max(0, idx - 20), idx);
+  const avgVol = volSlice.length > 0 ? volSlice.reduce((a, b) => a + b, 0) / volSlice.length : 1;
+  const volRatio = avgVol > 0 ? volumes[idx] / avgVol : 1;
+
+  switch (alphaId) {
+    case "alpha_001":
+      return (ema20[idx] - ema50[idx]) / Math.max(1e-9, ema50[idx]);
+    case "alpha_002":
+      return ((c - o) / Math.max(1e-9, highs[idx] - lows[idx])) * volRatio;
+    case "alpha_006":
+      return (-(c - o) / Math.max(1e-9, o)) * volRatio;
+    case "gtja_003":
+      return ret5 * volRatio;
+    case "qlib_roc_20":
+      return ret20;
+    case "qlib_vol_ratio_5_20":
+      return volRatio;
+    case "acad_mom_12_1":
+      return ret20 - ret5 * 0.25;
+    default:
+      return (50 - rsi14[idx]) / 50 + ret5;
+  }
+}
+
+export async function benchmarkAlphasOnLiveMarket(params: {
+  alphaIds: string[];
+  universeSymbols: string[];
+  horizonBars?: number;
+}) {
+  const horizon = params.horizonBars ?? 5;
+  const markets = await Promise.all(
+    params.universeSymbols.map((sym) => fetchMarketOHLCV(sym, "1d", 220))
+  );
+
+  const perSymbol = markets.map((m) => {
+    const closes = m.bars.map((b) => b.close);
+    const opens = m.bars.map((b) => b.open);
+    const highs = m.bars.map((b) => b.high);
+    const lows = m.bars.map((b) => b.low);
+    const volumes = m.bars.map((b) => b.volume);
+    return {
+      symbol: m.instrument.display,
+      source: m.source,
+      bars: m.bars,
+      closes,
+      opens,
+      highs,
+      lows,
+      volumes,
+      ema20: calcEMA(closes, 20),
+      ema50: calcEMA(closes, 50),
+      rsi14: calcRSI(closes, 14),
+    };
+  });
+
+  const rows = params.alphaIds.map((alphaId) => {
+    const symIcs: number[] = [];
+    let totalObs = 0;
+
+    for (const s of perSymbol) {
+      const startIdx = 50;
+      const endIdx = s.bars.length - horizon - 1;
+      if (endIdx <= startIdx + 10) continue;
+
+      const sigs: number[] = [];
+      const fwdRets: number[] = [];
+      for (let i = startIdx; i <= endIdx; i++) {
+        const sig = computeFactorSeriesAtBar(
+          alphaId,
+          s.closes,
+          s.opens,
+          s.highs,
+          s.lows,
+          s.volumes,
+          s.ema20,
+          s.ema50,
+          s.rsi14,
+          i
+        );
+        const fwd = s.closes[i] > 0 ? (s.closes[i + horizon] - s.closes[i]) / s.closes[i] : 0;
+        if (Number.isFinite(sig) && Number.isFinite(fwd)) {
+          sigs.push(sig);
+          fwdRets.push(fwd);
+        }
+      }
+      if (sigs.length >= 15) {
+        // Compute rolling window ICs across 20-bar chunks for IR & stability
+        const winSize = 20;
+        for (let start = 0; start + winSize <= sigs.length; start += 5) {
+          const ic = spearman(
+            sigs.slice(start, start + winSize),
+            fwdRets.slice(start, start + winSize)
+          );
+          symIcs.push(ic);
+        }
+        totalObs += sigs.length;
+      }
+    }
+
+    const n = symIcs.length;
+    const meanIc = n > 0 ? symIcs.reduce((a, b) => a + b, 0) / n : 0;
+    const variance =
+      n > 1
+        ? symIcs.reduce((a, b) => a + (b - meanIc) ** 2, 0) / (n - 1)
+        : 0;
+    const std = Math.sqrt(variance);
+    const ir = std > 1e-6 ? meanIc / std : 0;
+    const posRatio = n > 0 ? symIcs.filter((x) => x > 0).length / n : 0;
+
+    return {
+      alpha_id: alphaId,
+      ic_mean: Number(meanIc.toFixed(4)),
+      ir: Number(ir.toFixed(3)),
+      ic_positive_ratio: Number(posRatio.toFixed(3)),
+      ic_count: totalObs,
+    };
+  });
+
+  return {
+    rows,
+    sources: perSymbol.map((p) => `${p.symbol} (${p.source})`),
+  };
+}
+
