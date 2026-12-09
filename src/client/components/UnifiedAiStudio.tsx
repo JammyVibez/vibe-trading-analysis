@@ -935,7 +935,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
 
   return (
     <div
-      className="flex flex-col min-h-[calc(100vh-5.5rem)]"
+      className="flex flex-col min-h-[calc(100dvh-5.5rem)]"
       onDragOver={(e) => {
         e.preventDefault();
         setDragActive(true);
@@ -949,8 +949,8 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
       }}
     >
       {/* Wallet & Risk Context Ribbon */}
-      <div className="max-w-4xl w-full mx-auto mb-4">
-        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0A0A0A] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="max-w-4xl w-full mx-auto mb-3 sm:mb-4">
+        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0A0A0A] px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
             <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-950 dark:text-white">
               <Wallet className="w-3.5 h-3.5 text-emerald-500" />
@@ -986,7 +986,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
               <div className="text-xs font-mono uppercase tracking-[0.16em] text-emerald-600 dark:text-emerald-400">
                 DPX Unified Signal Studio
               </div>
-              <h1 className="text-3xl sm:text-4xl font-display font-bold tracking-tight text-balance text-neutral-950 dark:text-white">
+              <h1 className="text-2xl sm:text-4xl font-display font-bold tracking-tight text-balance text-neutral-950 dark:text-white">
                 Good to see you, {user.displayName.split(" ")[0]}. What chart are we sizing today?
               </h1>
               <p className="text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
@@ -1076,7 +1076,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
               <div key={turn.id}>
                 {turn.role === "user" ? (
                   <div className="flex justify-end">
-                    <div className="max-w-2xl rounded-xl bg-neutral-100 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 px-4 py-3 text-sm text-neutral-950 dark:text-white space-y-2">
+                    <div className="max-w-[90%] sm:max-w-2xl min-w-0 break-words rounded-xl bg-neutral-100 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 px-3.5 sm:px-4 py-3 text-sm text-neutral-950 dark:text-white space-y-2">
                       {(turn.previewUrl || turn.imageDataUrl) && (
                         <img
                           src={turn.previewUrl || turn.imageDataUrl}
@@ -1413,7 +1413,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
             </div>
           )}
 
-          <div className="px-3.5 sm:px-4 pt-2.5 pb-1.5">
+          <div className="px-3 sm:px-4 pt-2.5 pb-1.5">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -1430,12 +1430,12 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
             />
           </div>
 
-          <div className="px-3 pb-2.5 flex items-center justify-between gap-2">
+          <div className="px-2.5 sm:px-3 pb-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer whitespace-nowrap"
               >
                 <ImagePlus className="w-4 h-4 text-emerald-500" />
                 <span>Chart</span>
@@ -1444,7 +1444,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer whitespace-nowrap"
+                className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer whitespace-nowrap"
               >
                 <Camera className="w-3.5 h-3.5 text-neutral-500" />
                 <span>Capture</span>
@@ -1456,14 +1456,14 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                 onChange={(e) => setSymbolOverride(e.target.value)}
                 placeholder="Ticker"
                 aria-label="Optional ticker symbol"
-                className="w-24 sm:w-28 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-black text-xs font-mono text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:border-emerald-500"
+                className="w-20 sm:w-28 min-h-[40px] px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-black text-sm sm:text-xs font-mono text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:border-emerald-500"
               />
 
               <select
                 value={timeframeOverride}
                 onChange={(e) => setTimeframeOverride(e.target.value)}
                 aria-label="Timeframe"
-                className="px-2 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-black text-xs font-mono text-neutral-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                className="min-h-[40px] px-2 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-black text-sm sm:text-xs font-mono text-neutral-900 dark:text-white focus:outline-none focus:border-emerald-500"
               >
                 {TIMEFRAMES.map((tf) => (
                   <option key={tf} value={tf}>
@@ -1476,7 +1476,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
             <button
               type="submit"
               disabled={busy || (!prompt.trim() && !imageBase64 && !symbolOverride.trim())}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black hover:opacity-90 disabled:opacity-40 cursor-pointer shrink-0 transition"
+              className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black hover:opacity-90 disabled:opacity-40 cursor-pointer shrink-0 transition"
               aria-label="Send message"
             >
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}

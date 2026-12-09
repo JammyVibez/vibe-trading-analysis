@@ -30,6 +30,8 @@ interface AuthViewProps {
   initialMode: "login" | "register";
   initialResetToken?: string;
   onConsumeResetToken?: () => void;
+  initialOAuthError?: string | null;
+  onConsumeOAuthError?: () => void;
   dark: boolean;
   onToggleTheme: () => void;
   onBackToLanding: () => void;
@@ -66,6 +68,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
   initialMode,
   initialResetToken,
   onConsumeResetToken,
+  initialOAuthError,
+  onConsumeOAuthError,
   dark,
   onToggleTheme,
   onBackToLanding,
@@ -92,7 +96,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
     missingEnvVars?: string[];
     hasResendEmail?: boolean;
   } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialOAuthError || null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -104,6 +108,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
       onConsumeResetToken?.();
     }
   }, [initialResetToken, onConsumeResetToken]);
+
+  useEffect(() => {
+    if (initialOAuthError) {
+      setError(initialOAuthError);
+      onConsumeOAuthError?.();
+    }
+  }, [initialOAuthError, onConsumeOAuthError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -270,12 +281,30 @@ export const AuthView: React.FC<AuthViewProps> = ({
       const h = 650;
       const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
       const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+      const isCompactViewport = window.innerWidth < 768;
+      const inIframe = (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
+
+      if (isCompactViewport && !inIframe) {
+        window.location.assign(data.url);
+        return;
+      }
+
       const popup = window.open(
         data.url,
         "dpx_google_oauth",
         `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
       );
       if (!popup) {
+        if (!inIframe) {
+          window.location.assign(data.url);
+          return;
+        }
         setGoogleBusy(false);
         setError("Browser blocked the Google Sign-In popup. Please allow popups for this site and try again.");
         return;
@@ -296,7 +325,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const isAuthMode = mode === "login" || mode === "register";
 
   return (
-    <div className="min-h-screen bg-neutral-50 text-neutral-950 dark:bg-black dark:text-neutral-100 grid grid-cols-1 lg:grid-cols-12">
+    <div className="min-h-[100dvh] bg-neutral-50 text-neutral-950 dark:bg-black dark:text-neutral-100 grid grid-cols-1 lg:grid-cols-12 overflow-x-clip">
       {/* Left Institutional Context Panel */}
       <div className="hidden lg:flex lg:col-span-5 relative bg-black border-r border-neutral-900 flex-col justify-between p-10 overflow-hidden">
         <img
@@ -357,33 +386,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
       </div>
 
       {/* Right Authentication Workspace */}
-      <div className="lg:col-span-7 flex flex-col justify-between p-5 sm:p-10">
-        <div className="flex items-center justify-between">
+      <div className="lg:col-span-7 min-w-0 flex flex-col justify-between p-4 sm:p-10">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <button
             type="button"
             onClick={onBackToLanding}
-            className="min-h-[40px] inline-flex items-center gap-2 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white transition cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-2 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white transition cursor-pointer truncate"
           >
-            <ArrowLeft className="w-4 h-4" />
-            Back to platform overview
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span className="truncate">Back to platform overview</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleTheme}
-            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white transition cursor-pointer"
+            className="min-h-[40px] min-w-[40px] shrink-0 inline-flex items-center justify-center p-2 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white transition cursor-pointer"
             aria-label="Toggle theme"
           >
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
 
-        <div className="w-full max-w-md mx-auto my-auto py-6">
-          <div className="lg:hidden mb-6">
+        <div className="w-full max-w-md mx-auto my-auto py-4 sm:py-6 min-w-0">
+          <div className="lg:hidden mb-5">
             <DpxLogo size="md" showSubtitle />
           </div>
 
-          <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-6 sm:p-8 space-y-6 shadow-xs">
+          <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 sm:p-8 space-y-5 sm:space-y-6 shadow-xs min-w-0">
             <div className="space-y-1.5">
               <h1 className="text-2xl font-display font-bold tracking-tight text-neutral-950 dark:text-white">
                 {mode === "register"
@@ -493,9 +522,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             {redirectUris.map((uri) => (
                               <div
                                 key={uri}
-                                className="flex items-center justify-between gap-2 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] px-2 py-1.5"
+                                className="flex items-center justify-between gap-2 min-w-0 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] px-2 py-1.5"
                               >
-                                <span className="font-mono text-[10px] text-neutral-800 dark:text-emerald-400 truncate select-all">
+                                <span className="flex-1 min-w-0 font-mono text-[10px] text-neutral-800 dark:text-emerald-400 truncate select-all">
                                   {uri}
                                 </span>
                                 <button

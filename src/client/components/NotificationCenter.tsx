@@ -68,7 +68,7 @@ export const NotificationToast: React.FC<{
   const isBear = notification.bias === "Bearish" || notification.action === "SELL";
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 w-[min(390px,calc(100vw-2rem))] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] shadow-2xl p-4 space-y-2.5 animate-in fade-in slide-in-from-bottom-4">
+    <div className="fixed top-16 sm:top-auto sm:bottom-4 right-3 sm:right-4 z-50 w-[min(390px,calc(100vw-1.5rem))] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] shadow-2xl p-4 space-y-2.5 animate-in fade-in slide-in-from-bottom-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div
@@ -225,7 +225,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
       <aside className="w-full max-w-lg bg-white dark:bg-[#050505] border-l border-neutral-200 dark:border-neutral-800 h-full flex flex-col shadow-2xl">
         {/* Drawer Header */}
-        <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
               <Radar className="w-4 h-4 text-emerald-500" />
@@ -276,7 +276,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         </div>
 
         {/* Autonomous Scan Banner & Manual Trigger */}
-        <div className="px-5 py-3 border-b border-neutral-200 dark:border-neutral-900 bg-neutral-50 dark:bg-[#0A0A0A] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 sm:px-5 py-3 border-b border-neutral-200 dark:border-neutral-900 bg-neutral-50 dark:bg-[#0A0A0A] flex flex-wrap items-center justify-between gap-2.5">
           <div className="text-xs text-neutral-600 dark:text-neutral-400 space-y-0.5 min-w-0 flex-1">
             <div className="flex items-center gap-1.5 font-medium text-neutral-800 dark:text-neutral-200">
               <Sparkles className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -321,9 +321,9 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
         {/* Collapsible Autonomous AI Radar Preferences */}
         {settingsOpen && preferences && (
-          <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-100/70 dark:bg-black space-y-3.5 text-xs">
-            <div className="flex items-center justify-between">
-              <div>
+          <div className="px-4 sm:px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-100/70 dark:bg-black space-y-3.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
                 <div className="font-semibold text-neutral-950 dark:text-white">
                   Autonomous AI Market Radar
                 </div>
@@ -334,7 +334,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               <button
                 type="button"
                 onClick={() => void onUpdatePreferences({ enabled: !preferences.enabled })}
-                className={`px-3 py-1.5 rounded-lg font-semibold text-xs transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg font-semibold text-xs transition cursor-pointer shrink-0 ${
                   preferences.enabled
                     ? "bg-emerald-500 text-black"
                     : "bg-neutral-300 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300"
@@ -344,7 +344,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
                   Auto-Scan Cadence

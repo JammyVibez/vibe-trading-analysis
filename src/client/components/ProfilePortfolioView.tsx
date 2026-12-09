@@ -617,10 +617,10 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
       </section>
 
       {/* Single Hairline-Divided KPI Strip (Anti-Slop Dashboard Architecture) */}
-      <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 divide-x divide-neutral-200 dark:divide-neutral-800 tabular-nums">
-        <div className="p-5">
+      <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-200 dark:bg-neutral-800 grid grid-cols-2 lg:grid-cols-5 gap-px overflow-hidden tabular-nums">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Wallet Equity</div>
-          <div className="text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
+          <div className="text-xl sm:text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
             ${balance.toFixed(2)}
           </div>
           <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 mt-1">
@@ -628,9 +628,9 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="p-5">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Starting Base</div>
-          <div className="text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
+          <div className="text-xl sm:text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
             ${starting.toFixed(2)}
           </div>
           <div className="text-[11px] font-mono text-neutral-500 mt-1">
@@ -638,10 +638,10 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="p-5">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Net Realized P&amp;L</div>
           <div
-            className={`text-2xl font-mono font-bold mt-1.5 flex items-center gap-1 ${
+            className={`text-xl sm:text-2xl font-mono font-bold mt-1.5 flex items-center gap-1 ${
               netPnl >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500"
             }`}
           >
@@ -654,9 +654,9 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="p-5">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Profit Factor</div>
-          <div className="text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
+          <div className="text-xl sm:text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
             {wallet?.profitFactor === 99
               ? "∞"
               : wallet?.profitFactor !== null && wallet?.profitFactor !== undefined
@@ -668,9 +668,9 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="col-span-2 lg:col-span-1 p-5">
+        <div className="col-span-2 lg:col-span-1 p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Live Readiness</div>
-          <div className="text-2xl font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-1.5">
+          <div className="text-xl sm:text-2xl font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-1.5">
             {liveReadiness?.score ?? 0}/100
           </div>
           <div className="text-[11px] font-mono text-neutral-500 mt-1">

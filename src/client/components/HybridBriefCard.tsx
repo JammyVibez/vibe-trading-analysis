@@ -54,7 +54,7 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
   return (
     <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#0A0A0A] overflow-hidden divide-y divide-neutral-200 dark:divide-neutral-800">
       {/* Verdict Header */}
-      <div className={`px-5 py-4 flex flex-wrap items-center justify-between gap-4 border-b ${actionBannerStyle(brief.suggestedAction)}`}>
+      <div className={`px-4 sm:px-5 py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b ${actionBannerStyle(brief.suggestedAction)}`}>
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">
             <span className="font-mono font-semibold text-neutral-950 dark:text-neutral-100">

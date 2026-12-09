@@ -21,7 +21,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { clearAuthToken, fetchJsonWithWarmup, getAuthToken } from "./apiClient";
+import { clearAuthToken, fetchJsonWithWarmup, getAuthToken, setAuthToken } from "./apiClient";
 import { AdminView } from "./components/AdminView";
 import { AiRoutingModal } from "./components/AiRoutingModal";
 import { AuthView } from "./components/AuthView";
@@ -103,7 +103,15 @@ export const App: React.FC = () => {
       return "";
     }
   });
-  const [authBooting, setAuthBooting] = useState<boolean>(() => Boolean(getAuthToken()));
+  const [authBooting, setAuthBooting] = useState<boolean>(() => {
+    try {
+      if (window.location.hash.startsWith("#dpx_oauth=")) return true;
+    } catch {
+      // ignore hash check errors
+    }
+    return Boolean(getAuthToken());
+  });
+  const [oauthError, setOauthError] = useState<string | null>(null);
   const [unauthView, setUnauthView] = useState<"landing" | "auth">(() =>
     initialResetToken ? "auth" : "landing"
   );
@@ -314,12 +322,54 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    let cancelled = false;
+
+    const consumeHashOAuth = (): { handled: boolean } => {
+      try {
+        const hash = window.location.hash || "";
+        if (!hash.startsWith("#dpx_oauth=")) return { handled: false };
+        const rawJson = decodeURIComponent(hash.slice("#dpx_oauth=".length));
+        window.history.replaceState({}, "", window.location.pathname + window.location.search);
+        const msg = JSON.parse(rawJson) as {
+          type?: string;
+          payload?: AuthResponse;
+          error?: string;
+        };
+        if (msg.type === "DPX_GOOGLE_AUTH_SUCCESS" && msg.payload?.user) {
+          if (msg.payload.token) {
+            setAuthToken(msg.payload.token);
+          }
+          void handleAuthenticated(msg.payload).finally(() => {
+            if (!cancelled) setAuthBooting(false);
+          });
+          return { handled: true };
+        }
+        if (msg.type === "DPX_GOOGLE_AUTH_ERROR") {
+          setOauthError(String(msg.error || "Google Sign-In failed."));
+          setUnauthView("auth");
+          setAuthBooting(false);
+          return { handled: true };
+        }
+      } catch {
+        setOauthError("Could not complete Google Sign-In redirect. Please try again.");
+        setUnauthView("auth");
+        setAuthBooting(false);
+        return { handled: true };
+      }
+      return { handled: false };
+    };
+
+    if (consumeHashOAuth().handled) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const token = getAuthToken();
     if (!token) {
       setAuthBooting(false);
       return;
     }
-    let cancelled = false;
     (async () => {
       try {
         const { ok, status, data } = await fetchJsonWithWarmup<AuthResponse>("/api/auth/me");
@@ -650,7 +700,7 @@ export const App: React.FC = () => {
   // Auth loading state
   if (authBooting) {
     return (
-      <div className="min-h-screen bg-white text-neutral-950 dark:bg-black dark:text-neutral-100 flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-white text-neutral-950 dark:bg-black dark:text-neutral-100 flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-4">
           <DpxLogo size="lg" />
           <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
@@ -670,6 +720,8 @@ export const App: React.FC = () => {
           initialMode={authInitialMode}
           initialResetToken={initialResetToken}
           onConsumeResetToken={() => setInitialResetToken("")}
+          initialOAuthError={oauthError}
+          onConsumeOAuthError={() => setOauthError(null)}
           dark={dark}
           onToggleTheme={() => setDark((d) => !d)}
           onBackToLanding={() => setUnauthView("landing")}
@@ -804,9 +856,9 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={(e) => handleDeleteSession(s.id, e)}
                 aria-label={`Delete ${s.title}`}
-                className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-neutral-300 dark:hover:bg-neutral-800 text-neutral-500 hover:text-rose-500 transition cursor-pointer shrink-0"
+                className="opacity-75 lg:opacity-0 lg:group-hover:opacity-100 p-1.5 rounded hover:bg-neutral-300 dark:hover:bg-neutral-800 text-neutral-500 hover:text-rose-500 transition cursor-pointer shrink-0"
               >
-                <Trash2 className="w-3 h-3" />
+                <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
           );
@@ -925,16 +977,16 @@ export const App: React.FC = () => {
   );
 
   return (
-    <div className="min-h-screen flex bg-white dark:bg-black text-neutral-950 dark:text-neutral-100">
+    <div className="min-h-[100dvh] flex bg-white dark:bg-black text-neutral-950 dark:text-neutral-100 overflow-x-clip">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[260px] shrink-0 border-r border-neutral-200 dark:border-neutral-900 bg-neutral-50 dark:bg-[#0A0A0A] sticky top-0 h-screen">
+      <aside className="hidden lg:block w-[260px] shrink-0 border-r border-neutral-200 dark:border-neutral-900 bg-neutral-50 dark:bg-[#0A0A0A] sticky top-0 h-[100dvh]">
         {sidebarContent}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenu && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-64 bg-white dark:bg-[#0A0A0A] h-full border-r border-neutral-200 dark:border-neutral-900">
+          <div className="w-[min(82vw,280px)] bg-white dark:bg-[#0A0A0A] h-full border-r border-neutral-200 dark:border-neutral-900">
             {sidebarContent}
           </div>
           <div className="flex-1 bg-black/60" onClick={() => setMobileMenu(false)} />
@@ -943,27 +995,27 @@ export const App: React.FC = () => {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col bg-white dark:bg-black">
-        <header className="sticky top-0 z-30 h-14 sm:h-12 border-b border-neutral-200 dark:border-neutral-900 bg-white/95 dark:bg-black/95 backdrop-blur px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="sticky top-0 z-30 h-14 sm:h-12 border-b border-neutral-200 dark:border-neutral-900 bg-white/95 dark:bg-black/95 backdrop-blur px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenu(true)}
-              className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-800 cursor-pointer"
+              className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-800 cursor-pointer shrink-0"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="text-sm font-medium text-neutral-500 dark:text-neutral-500 truncate">
-              DPX Trading Signals /{" "}
-              <span className="text-neutral-950 dark:text-white font-semibold">{currentTitle}</span>
+            <div className="text-sm font-medium text-neutral-500 dark:text-neutral-500 truncate min-w-0">
+              <span className="hidden sm:inline">DPX Trading Signals / </span>
+              <span className="text-neutral-950 dark:text-white font-semibold truncate">{currentTitle}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="relative min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
+              className="relative min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Open AI Trade Radar and Notifications"
               title="AI Trade Radar & Live Signal Alerts"
             >
@@ -983,12 +1035,12 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setAiModalOpen(true)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Configure AI provider priority"
             >
               <Cpu className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span className="hidden sm:inline">AI:</span>
-              <span>
+              <span className="max-w-[56px] sm:max-w-none truncate">
                 {aiProvidersStatus?.providers
                   .find((p) => p.enabled)
                   ?.label.replace("Google ", "")
@@ -1000,7 +1052,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Toggle color theme"
             >
               {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
@@ -1012,7 +1064,7 @@ export const App: React.FC = () => {
               onClick={handleLogout}
               title="Sign Out"
               aria-label="Sign Out"
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -1052,7 +1104,7 @@ export const App: React.FC = () => {
           onInspect={handleInspectNotifChart}
         />
 
-        <main className="flex-1 w-full px-4 lg:px-8 py-4">
+        <main className="flex-1 w-full min-w-0 px-3 sm:px-4 lg:px-8 py-3 sm:py-4 overflow-x-clip">
           {nav === "studio" && (
             <UnifiedAiStudio
               user={user}

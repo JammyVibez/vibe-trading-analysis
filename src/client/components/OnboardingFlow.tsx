@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Loader2, ShieldCheck, Sliders, Wallet } from "lucide-react";
-import { fetchJsonWithWarmup } from "../apiClient";
+import { fetchJsonWithWarmup, setAuthToken } from "../apiClient";
 import { AuthResponse, UserProfile } from "../types";
 import { DpxLogo } from "./DpxLogo";
 
@@ -83,6 +83,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       if (!ok) {
         throw new Error(data.detail || "Could not complete onboarding.");
       }
+      if (data.token) {
+        setAuthToken(data.token);
+      }
       onCompleted(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -92,30 +95,30 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-white text-neutral-950 dark:bg-black dark:text-neutral-100 flex flex-col justify-between p-5 sm:p-10">
-      <div className="max-w-3xl w-full mx-auto flex items-center justify-between">
+    <div className="min-h-[100dvh] bg-white text-neutral-950 dark:bg-black dark:text-neutral-100 flex flex-col justify-between p-4 sm:p-10 overflow-x-clip">
+      <div className="max-w-3xl w-full mx-auto flex items-center justify-between gap-3">
         <DpxLogo size="md" showSubtitle />
         <button
           type="button"
           onClick={onLogout}
-          className="text-xs font-medium text-neutral-500 hover:text-neutral-950 dark:hover:text-white transition cursor-pointer"
+          className="min-h-[40px] px-2 text-xs font-medium text-neutral-500 hover:text-neutral-950 dark:hover:text-white transition cursor-pointer whitespace-nowrap shrink-0"
         >
-          Sign out ({user.email})
+          Sign out<span className="hidden sm:inline"> ({user.email})</span>
         </button>
       </div>
 
-      <div className="max-w-2xl w-full mx-auto my-auto py-8">
+      <div className="max-w-2xl w-full mx-auto my-auto py-6 sm:py-8">
         {/* Progress Indicator */}
-        <div className="grid grid-cols-3 gap-3 mb-8">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-6 sm:mb-8">
           {[
-            { num: 1, label: "Trader Profile" },
-            { num: 2, label: "Wallet Capital ($15+)" },
+            { num: 1, label: "Profile" },
+            { num: 2, label: "Wallet ($15+)" },
             { num: 3, label: "Signal Engine" },
           ].map((item) => {
             const active = step === item.num;
             const completed = step > item.num;
             return (
-              <div key={item.num} className="space-y-2">
+              <div key={item.num} className="space-y-2 min-w-0">
                 <div
                   className={`h-1 rounded-full transition ${
                     completed || active
@@ -124,7 +127,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   }`}
                 />
                 <div
-                  className={`text-xs font-medium flex items-center gap-1.5 ${
+                  className={`text-[11px] sm:text-xs font-medium flex items-center gap-1 sm:gap-1.5 ${
                     active
                       ? "text-neutral-950 dark:text-white"
                       : completed
@@ -132,15 +135,15 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         : "text-neutral-400"
                   }`}
                 >
-                  <span className="tabular-nums">0{item.num}</span>
-                  <span>{item.label}</span>
+                  <span className="tabular-nums shrink-0">0{item.num}</span>
+                  <span className="truncate">{item.label}</span>
                 </div>
               </div>
             );
           })}
         </div>
 
-        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-[#0A0A0A] p-6 sm:p-8 space-y-6">
+        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-[#0A0A0A] p-5 sm:p-8 space-y-6">
           {error && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
               {error}
@@ -175,13 +178,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
                     Experience Level
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2">
                     {(["Beginner", "Intermediate", "Systematic"] as const).map((lvl) => (
                       <button
                         key={lvl}
                         type="button"
                         onClick={() => setExperienceLevel(lvl)}
-                        className={`py-2 px-2 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                        className={`min-h-[40px] py-2 px-2 rounded-lg text-xs font-medium border transition cursor-pointer ${
                           experienceLevel === lvl
                             ? "bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black border-neutral-950 dark:border-emerald-500"
                             : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300"
@@ -314,13 +317,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     {defaultRiskPct}% = ${riskUsd.toFixed(2)} max risk/trade
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                   {[0.5, 1.0, 1.5, 2.0, 3.0].map((pct) => (
                     <button
                       key={pct}
                       type="button"
                       onClick={() => setDefaultRiskPct(pct)}
-                      className={`py-2 rounded-lg text-xs font-mono font-semibold border transition tabular-nums cursor-pointer ${
+                      className={`min-h-[40px] py-2 rounded-lg text-xs font-mono font-semibold border transition tabular-nums cursor-pointer ${
                         defaultRiskPct === pct
                           ? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300"
                           : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300"

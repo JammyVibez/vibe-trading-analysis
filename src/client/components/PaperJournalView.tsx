@@ -529,8 +529,8 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
       )}
 
       {/* 2-4 Week Paper Audit KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-5 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] divide-y md:divide-y-0 md:divide-x divide-neutral-200 dark:divide-neutral-800">
-        <div className="p-4">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-px bg-neutral-200 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden">
+        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Overall Win Rate</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
             {stats.winRate}%
@@ -539,7 +539,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
             {stats.closedTrades} closed · {stats.openTrades} open
           </div>
         </div>
-        <div className="p-4">
+        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Expectancy / Trade</div>
           <div
             className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
@@ -553,14 +553,14 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
           </div>
           <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">1% virtual risk model</div>
         </div>
-        <div className="p-4">
+        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Aligned Signal Win Rate</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
             {stats.alignedWinRate}%
           </div>
           <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Visual + Quant agree</div>
         </div>
-        <div className="p-4">
+        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Saved by &quot;Wait&quot;</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-1">
             {stats.savedByWait}
@@ -569,7 +569,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
             {stats.totalWaits} Wait calls logged
           </div>
         </div>
-        <div className="p-4">
+        <div className="col-span-2 md:col-span-1 p-4 bg-white dark:bg-[#0A0A0A]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Total Logged Setups</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
             {stats.totalLogged}

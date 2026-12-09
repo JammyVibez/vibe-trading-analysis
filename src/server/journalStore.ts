@@ -290,7 +290,12 @@ const notificationBus = new EventEmitter();
 notificationBus.setMaxListeners(200);
 
 const DEFAULT_USER_ID = "default_trader";
-const DATA_DIR = path.resolve(process.cwd(), ".vibe-data");
+const IS_VERCEL_RUNTIME = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const DATA_DIR = IS_VERCEL_RUNTIME
+  ? path.join("/tmp", ".dpx-data")
+  : path.resolve(process.cwd(), ".vibe-data");
 const STATE_FILE = path.join(DATA_DIR, "state.json");
 const LEGACY_TMP_STATE_FILE = "/tmp/vibe_trading_hybrid_state.json";
 
@@ -299,9 +304,38 @@ const userContextStorage = new AsyncLocalStorage<string>();
 const usersById = new Map<string, StoredUserRecord>();
 const userIdByEmail = new Map<string, string>();
 const authSessions = new Map<string, AuthSessionRecord>();
+const revokedTokenIds = new Set<string>();
 const passwordResetsByHash = new Map<string, PasswordResetRecord>();
 const workspacesByUser = new Map<string, UserWorkspaceData>();
-let tokenSigningSecret = crypto.randomBytes(32).toString("hex");
+
+function getSigningSeedFromEnv(): string {
+  return (
+    process.env.AUTH_TOKEN_SECRET ||
+    process.env.VIBE_TRADING_API_KEY ||
+    process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.CONVEX_URL ||
+    process.env.VITE_CONVEX_URL ||
+    ""
+  ).trim();
+}
+
+function resolveDefaultSigningSecret(): string {
+  const seed = getSigningSeedFromEnv();
+  if (seed) {
+    return crypto.createHash("sha256").update(`dpx_signing_v1:${seed}`).digest("hex");
+  }
+  if (IS_VERCEL_RUNTIME) {
+    const vercelSeed = (
+      process.env.VERCEL_PROJECT_ID ||
+      process.env.VERCEL_URL ||
+      "dpx_vercel_fallback"
+    ).trim();
+    return crypto.createHash("sha256").update(`dpx_vercel_v1:${vercelSeed}`).digest("hex");
+  }
+  return crypto.randomBytes(32).toString("hex");
+}
+
+let tokenSigningSecret = resolveDefaultSigningSecret();
 
 const VALID_PROVIDER_IDS: AiProviderId[] = [
   "gemini",
@@ -462,6 +496,67 @@ function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+function buildSessionTokenId(user: StoredUserRecord): string {
+  const rawId = crypto.randomUUID().replace(/-/g, "");
+  const claims = Buffer.from(
+    JSON.stringify({
+      u: user.id,
+      e: user.email,
+      n: user.displayName,
+      h: user.handle,
+      r: user.role === "admin" ? "admin" : "member",
+      o: user.onboardingCompleted ? 1 : 0,
+      c: user.startingCapitalUsd,
+      x: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    }),
+    "utf-8"
+  ).toString("base64url");
+  return `tok_${rawId}_${claims}`;
+}
+
+function parseSessionTokenClaims(tokenId: string): {
+  userId: string;
+  email: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  onboardingCompleted: boolean;
+  startingCapitalUsd: number;
+  expiresMs: number;
+} | null {
+  if (!tokenId.startsWith("tok_")) return null;
+  const firstSep = tokenId.indexOf("_", 4);
+  if (firstSep <= 4) return null;
+  const encoded = tokenId.slice(firstSep + 1);
+  if (!encoded) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")) as {
+      u?: string;
+      e?: string;
+      n?: string;
+      h?: string;
+      r?: string;
+      o?: number;
+      c?: number;
+      x?: number;
+    };
+    if (!parsed.u || !parsed.e || !parsed.x || !Number.isFinite(parsed.x)) return null;
+    return {
+      userId: String(parsed.u),
+      email: String(parsed.e).toLowerCase(),
+      displayName: String(parsed.n || parsed.e.split("@")[0] || "DPX Trader"),
+      handle: String(parsed.h || "trader"),
+      role: parsed.r === "admin" ? "admin" : "member",
+      onboardingCompleted: Boolean(parsed.o),
+      startingCapitalUsd:
+        Number.isFinite(Number(parsed.c)) && Number(parsed.c) >= 15 ? Number(parsed.c) : 100,
+      expiresMs: Number(parsed.x),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function signToken(tokenId: string): string {
   const sig = crypto
     .createHmac("sha256", tokenSigningSecret)
@@ -567,7 +662,12 @@ function loadLocalState(): void {
     if (!fileToLoad) return;
     const raw = JSON.parse(fs.readFileSync(fileToLoad, "utf-8"));
 
-    if (typeof raw.tokenSigningSecret === "string" && raw.tokenSigningSecret.length >= 16) {
+    if (
+      !IS_VERCEL_RUNTIME &&
+      !getSigningSeedFromEnv() &&
+      typeof raw.tokenSigningSecret === "string" &&
+      raw.tokenSigningSecret.length >= 16
+    ) {
       tokenSigningSecret = raw.tokenSigningSecret;
     }
 
@@ -712,9 +812,11 @@ function saveLocalState(): void {
 
 loadLocalState();
 
+const pendingConvexWrites = new Set<Promise<unknown>>();
+
 function fireConvexWrite(op: () => Promise<unknown>): void {
   if (!convexClient) return;
-  void op()
+  const tracked = op()
     .then(() => {
       convexSynced = true;
       lastConvexError = null;
@@ -722,7 +824,19 @@ function fireConvexWrite(op: () => Promise<unknown>): void {
     .catch((err) => {
       lastConvexError = err instanceof Error ? err.message : String(err);
       console.warn("[Convex] Background sync warning:", lastConvexError);
+    })
+    .finally(() => {
+      pendingConvexWrites.delete(tracked);
     });
+  pendingConvexWrites.add(tracked);
+}
+
+export async function flushConvexWrites(timeoutMs = 1500): Promise<void> {
+  if (pendingConvexWrites.size === 0) return;
+  await Promise.race([
+    Promise.allSettled(Array.from(pendingConvexWrites)),
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
 }
 
 function syncUserToConvex(user: StoredUserRecord): void {
@@ -1037,7 +1151,7 @@ export function registerUser(params: {
   const ws = createEmptyWorkspace(userId, 100);
   workspacesByUser.set(userId, ws);
 
-  const tokenId = `tok_${crypto.randomUUID().replace(/-/g, "")}`;
+  const tokenId = buildSessionTokenId(userRec);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   authSessions.set(tokenId, { tokenId, userId, createdAt: now, expiresAt });
 
@@ -1088,7 +1202,7 @@ export function loginUser(params: {
   }
 
   const now = new Date().toISOString();
-  const tokenId = `tok_${crypto.randomUUID().replace(/-/g, "")}`;
+  const tokenId = buildSessionTokenId(rec);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   authSessions.set(tokenId, { tokenId, userId: rec.id, createdAt: now, expiresAt });
   saveLocalState();
@@ -1225,7 +1339,7 @@ export function loginOrRegisterGoogleUser(params: {
     }
   }
 
-  const tokenId = `tok_${crypto.randomUUID().replace(/-/g, "")}`;
+  const tokenId = buildSessionTokenId(rec);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   authSessions.set(tokenId, { tokenId, userId: rec.id, createdAt: now, expiresAt });
   saveLocalState();
@@ -1245,21 +1359,73 @@ export function loginOrRegisterGoogleUser(params: {
 export function verifyAuthToken(rawToken: string): UserProfile | null {
   if (!rawToken) return null;
   const tokenId = verifyTokenSignature(rawToken.trim());
-  if (!tokenId) return null;
+  if (!tokenId || revokedTokenIds.has(tokenId)) return null;
+
   const sess = authSessions.get(tokenId);
-  if (!sess) return null;
-  if (Date.parse(sess.expiresAt) < Date.now()) {
-    authSessions.delete(tokenId);
-    saveLocalState();
-    return null;
+  if (sess) {
+    if (Date.parse(sess.expiresAt) < Date.now()) {
+      authSessions.delete(tokenId);
+      saveLocalState();
+      return null;
+    }
+    const existing = usersById.get(sess.userId);
+    if (existing) return sanitizeUser(existing);
   }
-  const user = usersById.get(sess.userId);
-  return user ? sanitizeUser(user) : null;
+
+  // Stateless HMAC-verified token hydration across cold-started serverless instances
+  const claims = parseSessionTokenClaims(tokenId);
+  if (!claims || claims.expiresMs < Date.now()) return null;
+
+  let user = usersById.get(claims.userId) ?? (() => {
+    const mappedId = userIdByEmail.get(claims.email);
+    return mappedId ? usersById.get(mappedId) : undefined;
+  })();
+
+  if (!user) {
+    const now = new Date().toISOString();
+    user = {
+      id: claims.userId,
+      email: claims.email,
+      passwordHash: "",
+      displayName: claims.displayName,
+      handle: claims.handle,
+      bio: "Precision market analyst on DPX Trading Signals.",
+      avatarColor: AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length],
+      role: claims.role === "admin" || getRealUsers().length === 0 ? "admin" : "member",
+      experienceLevel: "Intermediate",
+      tradingStyle: "Intraday",
+      preferredMarkets: ["Crypto", "Forex"],
+      preferredPlatform: "TradingView",
+      preferredAnalysisMode: "ict_smc",
+      defaultRiskPct: 1.0,
+      startingCapitalUsd: claims.startingCapitalUsd,
+      accountCurrency: "USD",
+      onboardingCompleted: claims.onboardingCompleted,
+      authProvider: "google",
+      hasPassword: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    usersById.set(user.id, user);
+    userIdByEmail.set(user.email, user.id);
+    if (!workspacesByUser.has(user.id)) {
+      workspacesByUser.set(user.id, createEmptyWorkspace(user.id, user.startingCapitalUsd));
+    }
+  }
+
+  authSessions.set(tokenId, {
+    tokenId,
+    userId: user.id,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(claims.expiresMs).toISOString(),
+  });
+  return sanitizeUser(user);
 }
 
 export function logoutAuthToken(rawToken: string): void {
   const tokenId = verifyTokenSignature(rawToken.trim());
   if (!tokenId) return;
+  revokedTokenIds.add(tokenId);
   authSessions.delete(tokenId);
   saveLocalState();
   fireConvexWrite(() =>
@@ -1387,7 +1553,7 @@ export function completeUserOnboarding(
     startingCapitalUsd: number;
     accountCurrency?: string;
   }
-): { user: UserProfile; wallet: PaperWalletState } {
+): { user: UserProfile; wallet: PaperWalletState; token?: string } {
   const capital = Number(input.startingCapitalUsd);
   if (!Number.isFinite(capital) || capital < 15) {
     throw new Error("Starting wallet capital must be at least $15.00.");
@@ -1415,7 +1581,26 @@ export function completeUserOnboarding(
     })
   );
 
-  return { user, wallet: walletOut.wallet };
+  const rec = usersById.get(userId);
+  let token: string | undefined;
+  if (rec) {
+    const tokenId = buildSessionTokenId(rec);
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    authSessions.set(tokenId, { tokenId, userId: rec.id, createdAt: now, expiresAt });
+    saveLocalState();
+    fireConvexWrite(() =>
+      convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+        tokenId,
+        userId: rec.id,
+        createdAt: now,
+        expiresAt,
+      })
+    );
+    token = signToken(tokenId);
+  }
+
+  return { user, wallet: walletOut.wallet, token };
 }
 
 export function changeUserPassword(

@@ -760,7 +760,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
       )}
 
       {/* Interactive Category Toggles */}
-      <div className="px-4 py-2.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-black/60 flex flex-wrap gap-1.5">
+      <div className="px-3 sm:px-4 py-2 sm:py-2.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-black/60 flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1.5">
         {CATEGORY_META.map((cat) => {
           const count = localDrawings.filter((d) => d.category === cat.id).length;
           const active = enabledCats[cat.id];
@@ -770,7 +770,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
               type="button"
               onClick={() => toggleCategory(cat.id)}
               aria-pressed={active}
-              className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer whitespace-nowrap ${
+              className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer whitespace-nowrap shrink-0 ${
                 active
                   ? "border-neutral-900 dark:border-emerald-500/60 bg-neutral-900 text-white dark:bg-emerald-500/15 dark:text-emerald-300"
                   : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
@@ -785,7 +785,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
       </div>
 
       {/* TradingView Lightweight Charts Canvas + SVG Zone Overlay */}
-      <div className="relative w-full h-[430px]">
+      <div className="relative w-full h-[300px] sm:h-[430px]">
         <div ref={containerRef} className="w-full h-full" data-testid="ict-lightweight-chart" />
         <svg
           className="pointer-events-none absolute inset-0 w-full h-full overflow-hidden"

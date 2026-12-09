@@ -73,10 +73,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   }, []);
 
   return (
-    <div className="min-h-screen bg-white text-neutral-950 dark:bg-black dark:text-neutral-100">
+    <div className="min-h-[100dvh] bg-white text-neutral-950 dark:bg-black dark:text-neutral-100 overflow-x-clip">
       {/* Strict 3-Zone Navigation Header */}
       <header className="sticky top-0 z-40 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-900">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-6 md:gap-8">
           <DpxLogo size="md" />
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-neutral-600 dark:text-neutral-400">
@@ -106,11 +106,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onToggleTheme}
-              className="p-2 rounded-lg border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white hover:border-neutral-300 dark:hover:border-neutral-700 transition cursor-pointer shrink-0"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 rounded-lg border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white hover:border-neutral-300 dark:hover:border-neutral-700 transition cursor-pointer shrink-0"
               aria-label="Toggle color theme"
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -118,31 +118,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onOpenAuth("login")}
-              className="text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white px-3 py-2 transition whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[40px] text-xs sm:text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white px-2.5 sm:px-3 py-2 transition whitespace-nowrap shrink-0 cursor-pointer"
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={() => onOpenAuth("register")}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black text-sm font-semibold hover:bg-neutral-800 dark:hover:bg-emerald-400 transition whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black text-xs sm:text-sm font-semibold hover:bg-neutral-800 dark:hover:bg-emerald-400 transition whitespace-nowrap shrink-0 cursor-pointer"
             >
               Get Started
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3.5 h-3.5 hidden min-[390px]:inline-block" />
             </button>
           </div>
         </div>
       </header>
 
       {/* Hero Section */}
-      <section className="max-w-7xl mx-auto px-5 sm:px-8 pt-14 pb-16 lg:pt-20 lg:pb-24">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          <div className="lg:col-span-6 space-y-6">
-            <div className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400">
+      <section className="max-w-7xl mx-auto px-4 sm:px-8 pt-10 pb-14 lg:pt-20 lg:pb-24">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="lg:col-span-6 min-w-0 space-y-5 sm:space-y-6">
+            <div className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] sm:tracking-[0.18em] text-emerald-600 dark:text-emerald-400">
               DPX Trading Signals · Multi-Asset Research Terminal
             </div>
 
-            <h1 className="text-4xl sm:text-5xl lg:text-[3.25rem] font-display font-bold tracking-tight leading-[1.07] text-balance text-neutral-950 dark:text-white">
+            <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-display font-bold tracking-tight leading-[1.08] text-balance text-neutral-950 dark:text-white">
               Institutional chart intelligence, sized to your real wallet.
             </h1>
 
@@ -191,7 +191,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-6 space-y-4">
+          <div className="lg:col-span-6 min-w-0 space-y-4">
             <div className="rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-950 aspect-16/10 relative">
               <img
                 src={heroTerminalImg}
@@ -256,7 +256,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               ))}
             </div>
           ) : scanError && liveItems.length === 0 ? (
-            <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-4 text-xs text-neutral-600 dark:text-neutral-400 flex items-center justify-between">
+            <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-4 text-xs text-neutral-600 dark:text-neutral-400 flex flex-wrap items-center justify-between gap-2">
               <span>{scanError}</span>
               <button
                 type="button"
@@ -267,7 +267,56 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]">
+            <>
+              <div className="sm:hidden grid grid-cols-1 gap-2.5 font-mono tabular-nums">
+                {liveItems.map((item) => {
+                  const up = item.changePct >= 0;
+                  return (
+                    <div
+                      key={item.symbol}
+                      className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-3.5 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-neutral-950 dark:text-white">
+                            {item.symbol} <span className="text-neutral-400 font-normal text-xs">· {item.timeframe.toUpperCase()}</span>
+                          </div>
+                          <div className="text-[11px] font-sans text-neutral-500">
+                            {item.trend} · {item.lastEvent}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-sm font-semibold text-neutral-950 dark:text-white">
+                            ${formatPrice(item.lastPrice)}
+                          </div>
+                          <div className={`text-xs font-semibold ${up ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500"}`}>
+                            {up ? "+" : ""}
+                            {item.changePct.toFixed(2)}%
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-neutral-100 dark:border-neutral-900">
+                        <span
+                          className={`font-semibold ${
+                            item.quantBias === "Bullish"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : item.quantBias === "Bearish"
+                                ? "text-rose-500"
+                                : "text-neutral-500"
+                          }`}
+                        >
+                          {item.quantBias} ({item.score >= 0 ? "+" : ""}{item.score})
+                        </span>
+                        <span className="text-neutral-500">
+                          RSI {item.rsi14.toFixed(1)} · {item.source}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden sm:block overflow-x-auto rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]">
               <table className="w-full text-left border-collapse text-xs font-mono tabular-nums">
                 <thead>
                   <tr className="border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase text-[11px]">
@@ -326,7 +375,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       </section>
@@ -455,9 +505,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       {/* Feature Band: Micro-Capital Precision ($15+) */}
-      <section id="capital" className="max-w-7xl mx-auto px-5 sm:px-8 py-16 lg:py-24">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          <div className="lg:col-span-6 order-2 lg:order-1">
+      <section id="capital" className="max-w-7xl mx-auto px-4 sm:px-8 py-14 lg:py-24">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="lg:col-span-6 min-w-0 order-2 lg:order-1">
             <div className="rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-950 aspect-4/3">
               <img
                 src={capitalPrecisionImg}
@@ -468,11 +518,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-6 order-1 lg:order-2 space-y-5">
+          <div className="lg:col-span-6 min-w-0 order-1 lg:order-2 space-y-5">
             <div className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-600 dark:text-emerald-400">
               Micro-Account Friendly · Starting at $15.00
             </div>
-            <h2 className="text-3xl font-display font-bold tracking-tight text-balance text-neutral-950 dark:text-white">
+            <h2 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-balance text-neutral-950 dark:text-white">
               Most trading tools assume $10,000. DPX builds plans for $15 wallets too.
             </h2>
             <p className="text-sm sm:text-base text-neutral-600 dark:text-neutral-400 leading-relaxed">
@@ -497,13 +547,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       {/* Feature Band: Quant Studio, Multi-Provider AI & Data Honesty */}
-      <section className="border-t border-neutral-200 dark:border-neutral-900 bg-neutral-50/50 dark:bg-[#060606] py-16 lg:py-24">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          <div className="lg:col-span-6 space-y-5">
+      <section className="border-t border-neutral-200 dark:border-neutral-900 bg-neutral-50/50 dark:bg-[#060606] py-14 lg:py-24">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="lg:col-span-6 min-w-0 space-y-5">
             <div className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-600 dark:text-emerald-400">
               Live Data Honesty &amp; Quant Depth
             </div>
-            <h2 className="text-3xl font-display font-bold tracking-tight text-balance text-neutral-950 dark:text-white">
+            <h2 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-balance text-neutral-950 dark:text-white">
               Transparent market feeds, cross-asset Quant Lab, and zero fabricated candles.
             </h2>
             <p className="text-sm sm:text-base text-neutral-600 dark:text-neutral-400 leading-relaxed">
@@ -531,7 +581,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-6 flex justify-center lg:justify-end">
+          <div className="lg:col-span-6 min-w-0 flex justify-center lg:justify-end">
             <div className="w-full max-w-md rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-950">
               <div className="aspect-square overflow-hidden">
                 <img
