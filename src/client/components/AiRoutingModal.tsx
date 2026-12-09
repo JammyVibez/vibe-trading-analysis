@@ -36,6 +36,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<AiProviderId | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [pingResults, setPingResults] = useState<Partial<Record<AiProviderId, PingResult>>>({});
   const [draftModels, setDraftModels] = useState<Partial<Record<AiProviderId, string>>>({});
 
@@ -50,14 +51,37 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
   if (!open || !status) return null;
 
   const { providers, routing, configuredCount } = status;
-  const activePrimary = providers.find((p) => p.enabled && p.configured) ?? null;
+  const activePrimary =
+    providers.find((p) => p.enabled && p.configured && (p.cooldownRemainingSec ?? 0) === 0) ??
+    providers.find((p) => p.enabled && p.configured) ??
+    null;
   const topEnabled = providers.find((p) => p.enabled) ?? null;
   const topSkippedReason =
     topEnabled && !topEnabled.configured
       ? `${topEnabled.label} is #1 in priority, but ${topEnabled.envVar} is not configured in Vercel/Settings Secrets — requests fall through to ${
           activePrimary ? `${activePrimary.label} (${activePrimary.selectedModel})` : "no ready provider"
         }.`
-      : null;
+      : topEnabled && topEnabled.configured && (topEnabled.cooldownRemainingSec ?? 0) > 0
+        ? `${topEnabled.label} is temporarily on cooldown (${topEnabled.cooldownRemainingSec}s remaining · ${topEnabled.cooldownReason || "rate limit"}) — requests skip directly to ${
+            activePrimary && activePrimary.id !== topEnabled.id
+              ? `${activePrimary.label} (${activePrimary.selectedModel})`
+              : "next available provider"
+          }.`
+        : null;
+
+  const refreshStatus = async () => {
+    setRefreshing(true);
+    try {
+      const { ok, data } = await fetchJsonWithWarmup("/api/ai-providers");
+      if (ok && data?.providers) {
+        onUpdated(data as AiProviderStatusResponse);
+      }
+    } catch {
+      // ignore transient refresh failure
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const persistUpdate = async (patch: {
     priorityOrder?: AiProviderId[];
@@ -154,6 +178,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
           detail: String(data.detail || ""),
         },
       }));
+      void refreshStatus();
     } catch (err) {
       setPingResults((prev) => ({
         ...prev,
@@ -163,6 +188,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
           detail: err instanceof Error ? err.message : String(err),
         },
       }));
+      void refreshStatus();
     } finally {
       setTestingId(null);
     }
@@ -223,16 +249,27 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                 </div>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 cursor-pointer shrink-0">
-                <input
-                  type="checkbox"
-                  checked={routing.autoFailover}
-                  disabled={saving}
-                  onChange={(e) => void persistUpdate({ autoFailover: e.target.checked })}
-                  className="w-4 h-4 accent-emerald-600 cursor-pointer"
-                />
-                <span>Auto-Failover Enabled</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={refreshing}
+                  onClick={() => void refreshStatus()}
+                  className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-700 text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />
+                  <span>Refresh Quotas</span>
+                </button>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={routing.autoFailover}
+                    disabled={saving}
+                    onChange={(e) => void persistUpdate({ autoFailover: e.target.checked })}
+                    className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                  />
+                  <span>Auto-Failover Enabled</span>
+                </label>
+              </div>
             </div>
 
             {topSkippedReason && (
@@ -243,7 +280,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
             )}
 
             <div className="text-[11px] text-neutral-600 dark:text-neutral-400 pt-1 border-t border-neutral-200/80 dark:border-neutral-800">
-              API keys are stored exclusively on the server in <strong>Settings &gt; Secrets</strong> (or Vercel Environment Variables) — never stored in browser storage. Add <code className="font-mono">OPENROUTER_API_KEY</code>, <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">OPENAI_API_KEY</code>, <code className="font-mono">XAI_API_KEY</code>, or <code className="font-mono">ANTHROPIC_API_KEY</code> to enable additional failover providers.
+              API keys are stored exclusively on the server in <strong>Settings &gt; Secrets</strong> (or Vercel Environment Variables). You can supply multiple keys per provider via comma-separated values or <code className="font-mono">*_KEYS</code> / <code className="font-mono">*_KEY_2</code> (e.g. <code className="font-mono">GEMINI_API_KEYS</code>, <code className="font-mono">GROQ_API_KEYS</code>) for automatic key rotation when limits hit.
             </div>
           </div>
 
@@ -299,18 +336,57 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                           <span
                             className={`text-[11px] font-mono font-semibold ${
                               provider.configured
-                                ? "text-emerald-600 dark:text-emerald-400"
+                                ? (provider.cooldownRemainingSec ?? 0) > 0
+                                  ? "text-amber-600 dark:text-amber-400"
+                                  : "text-emerald-600 dark:text-emerald-400"
                                 : "text-amber-600 dark:text-amber-400"
                             }`}
                           >
                             {provider.configured
-                              ? `${provider.envVar} ready`
+                              ? `${provider.envVar} ready${
+                                  (provider.keyCount ?? 1) > 1
+                                    ? ` (${provider.healthyKeyCount ?? provider.keyCount}/${provider.keyCount} keys healthy)`
+                                    : ""
+                                }`
                               : `Set ${provider.envVar} in Secrets`}
                           </span>
                         </div>
                         <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
                           {provider.notes}
                         </div>
+                        {((provider.cooldownRemainingSec ?? 0) > 0 ||
+                          (provider.tokenUsage && provider.tokenUsage.requests > 0) ||
+                          provider.rateLimits) && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-neutral-600 dark:text-neutral-400">
+                            {(provider.cooldownRemainingSec ?? 0) > 0 && (
+                              <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                                Cooldown {provider.cooldownRemainingSec}s ({provider.cooldownReason || "rate limit"})
+                              </span>
+                            )}
+                            {provider.tokenUsage && provider.tokenUsage.requests > 0 && (
+                              <span>
+                                Session: {provider.tokenUsage.requests} req ·{" "}
+                                {provider.tokenUsage.totalTokens.toLocaleString()} tok
+                              </span>
+                            )}
+                            {provider.rateLimits?.remainingRequests !== undefined && (
+                              <span>
+                                RPM rem: {provider.rateLimits.remainingRequests}
+                                {provider.rateLimits.limitRequests !== undefined
+                                  ? `/${provider.rateLimits.limitRequests}`
+                                  : ""}
+                              </span>
+                            )}
+                            {provider.rateLimits?.remainingTokens !== undefined && (
+                              <span>
+                                TPM rem: {provider.rateLimits.remainingTokens.toLocaleString()}
+                                {provider.rateLimits.limitTokens !== undefined
+                                  ? `/${provider.rateLimits.limitTokens.toLocaleString()}`
+                                  : ""}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 

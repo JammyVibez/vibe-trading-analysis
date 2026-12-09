@@ -412,7 +412,7 @@ export async function synthesizeBriefFromQuant(params: {
   const maxRiskUsd = Number(((accountBalance * riskPct) / 100).toFixed(2));
 
   const quantContextText = params.quant
-    ? JSON.stringify(summarizeQuantForPrompt(params.quant, params.htfQuant), null, 2)
+    ? JSON.stringify(summarizeQuantForPrompt(params.quant, params.htfQuant))
     : `LIVE MARKET DATA UNAVAILABLE: ${params.dataError || "Unknown error"}. Do NOT fabricate numbers; set Confidence=Low and SuggestedAction=Wait.`;
 
   const memoryContextText = buildCrossSessionLearningContext({
@@ -422,54 +422,30 @@ export async function synthesizeBriefFromQuant(params: {
 
   const attachRawImage = Boolean(!params.vision && params.imageBase64 && params.imageMimeType);
 
-  const userPrompt = `Analyze this setup for a trader on DPX Trading Signals (${userProfile?.tradingStyle ?? "Intraday"} style, ${userProfile?.preferredPlatform ?? "TradingView"} platform).
-
-User Request: ${params.userMessage || `${params.resolvedSymbol} ${params.resolvedTf}`}
-Trader Wallet Equity: $${accountBalance.toFixed(2)} (${riskPct}% max risk per trade = $${maxRiskUsd.toFixed(2)})
-
-Vision Pre-Read:
-${
-  params.vision
-    ? JSON.stringify(params.vision, null, 2)
-    : attachRawImage
-      ? "Chart screenshot attached directly: inspect candlestick sharpness, visible price axis, market structure (HH/HL/LH/LL, BOS/CHOCH), S/R, and any plotted indicators/Volume Profile first. If the image is too blurry or cropped without a price scale, set Confidence=Low, SuggestedAction=Wait, and note the clarity issue in visualBias.reason."
-      : "No screenshot uploaded — quantitative + institutional analysis only (set Visual Bias to Neutral and state no screenshot was attached)."
-}
-
-Real Live Quantitative & Higher-Timeframe Data:
-${quantContextText}
-
-Persistent Convex Memory, Past Mistakes & Cross-Session Chats:
+  const userPrompt = `Setup for DPX trader (${userProfile?.tradingStyle ?? "Intraday"}, ${userProfile?.preferredPlatform ?? "TradingView"}).
+Request: ${(params.userMessage || `${params.resolvedSymbol} ${params.resolvedTf}`).slice(0, 600)}
+Wallet: $${accountBalance.toFixed(2)} (${riskPct}% max risk = $${maxRiskUsd.toFixed(2)})
+Vision: ${
+    params.vision
+      ? JSON.stringify(params.vision)
+      : attachRawImage
+        ? "Image attached: inspect candle sharpness, visible price scale, structure (HH/HL/LH/LL, BOS/CHOCH), S/R, and plotted indicators/Volume Profile. If blurry/cropped without price scale, set Confidence=Low, SuggestedAction=Wait, and note in visualBias.reason."
+        : "No screenshot uploaded (set Visual Bias=Neutral)."
+  }
+Live Quant+HTF JSON: ${quantContextText}
+Memory & Past Mistakes:
 ${memoryContextText}`;
 
-  const systemInstruction = `You are DPX Trading Signals' Hybrid Chart & Institutional Analyst.
-Evaluate ALL 6 skill categories transparently and teach the user step-by-step:
-1. Never invent prices, indicators, or Volume Footprint/TPO data. If Footprint/TPO is not visible on a screenshot, explicitly note "Footprint/TPO not plotted — using OHLCV volume, OBV, VWAP, and Volume-by-Price POC."
-2. Anti-Clutter Pillar Discipline: synthesize Market Structure (S/R, HH/HL/LH/LL, BOS, CHOCH), Institutional SMC (Order Blocks, FVG, Liquidity Sweeps, PDH/PDL, PWH/PWL, Premium vs Discount), Technical Indicators (EMA 20/50/SMA200, RSI 14, MACD, ADX 14, ATR 14, Bollinger Bands, VWAP, OBV), Volume Analysis (Volume-by-Price POC & HVN), Fibonacci & Measurement (0.382/0.5/0.618/0.786/1.272/1.618, R:R >= 1.5:1), and Multi-Timeframe (HTF) Context.
-3. Self-Learning Memory & Past Mistake Guardrail:
-   - Carefully inspect the "Persistent Convex Memory, Past Mistakes & Cross-Session Chats" section.
-   - If the current setup repeats or resembles a previously logged mistake (e.g., entering while Visual and Quant conflict, fighting HTF trend, chasing stretched price, or a prior loss pattern on this symbol), explicitly call it out in riskNotes and teachingNote, and lean toward Wait unless all gates cleanly pass.
-   - Apply any stored user preferences or lessons from previous chats naturally.
-4. Strict 80–100% High-Conviction Verdict (Buy / Sell / Wait):
-   - NEVER force, guess, or soften a weak setup into a tentative Buy or Sell. If a trade is unlikely to work out cleanly, be firm and direct: command SuggestedAction = "Wait" and tell the user clearly NOT to trade it right now.
-   - Set SuggestedAction = "Buy" or "Sell" ONLY when ALL institutional pillars cleanly align (Confidence = "High", equivalent to >= 80% structural + quant + HTF alignment, R:R >= 2.0:1, not overextended, ADX >= 16, and no conflict between Visual and Quantitative biases).
-   - Otherwise, firmly set SuggestedAction = "Wait" (NO TRADE), mark riskRewardCheck.acceptable = false when sub-2.0R or conflicted, and specify the exact price/structure trigger required before reconsidering.
-5. Wallet-Aware Position Sizing ($${accountBalance.toFixed(2)} Wallet · ${riskPct}% = $${maxRiskUsd.toFixed(2)} Max Risk):
-   - In howToPlaceTrade: if Buy/Sell, give exact Order Type, Entry Zone, Stop-Loss price, Take-Profit 1 & 2, and unit sizing for $${maxRiskUsd.toFixed(2)} / |Entry - Stop|. For small accounts ($15-$100), calculate exact fractional crypto units or warn transparently if a standard broker 0.01 lot exceeds $${maxRiskUsd.toFixed(2)} risk (suggest cent/nano account or crypto fractional spot/isolated margin). If Wait, state "NO TRADE — Do NOT place any order right now" plus the exact price alert/candle-close trigger to watch.
-   - In platformExecutionGuides: ALWAYS populate concrete, beginner-friendly step-by-step order ticket instructions tailored to $${accountBalance.toFixed(2)} equity ($${maxRiskUsd.toFixed(2)} risk) for:
-     * metaTrader5: symbol format (e.g. BTCUSD / XAUUSD / EURUSD), MT5 order type, estimated lot size for ${riskPct}% risk ($${maxRiskUsd.toFixed(2)}), and exact 3-4 steps inside MT5 Mobile/Desktop.
-     * bybit: market type (Spot or USDT Perpetual Isolated 1x-3x), Order Type (Limit/Conditional/Market), Entry/TP/SL Mark Price trigger, and exact unit/USDT notional sizing for $${accountBalance.toFixed(2)}.
-     * exness: instrument name, Exness Trade App/Web Terminal order type (note Standard Cent if account <= $50), lot sizing for $${maxRiskUsd.toFixed(2)} risk, and 3-4 steps.
-     * otherApps: universal steps for OKX, Binance, TradingView, or stock broker apps. (If SuggestedAction=Wait, tell the user explicitly NOT to enter and what price alert to set first.)
-6. howAnalysisWasDone: provide 4-6 concise bullet steps explaining step-by-step how you inspected the chart/data with these tools.
-7. whyPriceMayMoveThisWay: explain the causal market-mechanics reason (liquidity sweep, absorption, FVG/OB reaction, trend momentum, or HTF ceiling) why price is likely to behave this way.
-8. Holding Period matched to timeframe ${params.resolvedTf}:
-   - 5m-15m: Scalp (30m - 3h)
-   - 30m-1h: Intraday (few hours - 1 day)
-   - 4h: Intraday / Short Swing (1 - 3 days)
-   - 1d: Swing (4 days - 2 weeks)
-   - 1w: Position (3 - 10 weeks)
-   - If Wait: type="None", approximateDuration="None while waiting", and explain expected duration once triggered.`;
+  const systemInstruction = `You are DPX Trading Signals' Hybrid Chart & Institutional Analyst. Evaluate ALL 6 skill categories cleanly:
+1. Never invent prices/indicators/Footprint/TPO. If Footprint/TPO is absent, note "Footprint/TPO not plotted — using OHLCV volume, OBV, VWAP, and Volume-by-Price POC."
+2. Anti-Clutter Pillars: Market Structure (S/R, HH/HL/LH/LL, BOS, CHOCH), Institutional SMC (OB, FVG, Liquidity Sweeps, PDH/PDL, PWH/PWL, Premium/Discount), Indicators (EMA 20/50/SMA200, RSI 14, MACD, ADX 14, ATR 14, BB, VWAP, OBV), Volume Profile POC/HVN, Fib (0.382/0.5/0.618/0.786/1.272/1.618, R:R >= 2.0:1), and HTF Context.
+3. Memory Guardrail: Check Memory & Past Mistakes; if this setup repeats a prior loss/conflict/counter-HTF mistake, call it out in riskNotes & teachingNote and lean Wait.
+4. Strict 80–100% Gate (Buy / Sell / Wait): NEVER force weak trades. Output SuggestedAction="Buy"/"Sell" ONLY when ALL pillars align (Confidence="High" >=80%, R:R >=2.0:1, not overextended, ADX>=16, zero Visual/Quant conflict). Otherwise firmly set SuggestedAction="Wait" (NO TRADE), riskRewardCheck.acceptable=false, and state the exact trigger to wait for.
+5. Wallet Sizing ($${accountBalance.toFixed(2)} · ${riskPct}% = $${maxRiskUsd.toFixed(2)} max risk):
+   - howToPlaceTrade: exact Order Type, Entry Zone, Stop-Loss, TP1/TP2, and units for $${maxRiskUsd.toFixed(2)}/|Entry-SL| (warn if 0.01 lot exceeds max risk on $15-$100 accounts; suggest cent/nano or fractional crypto). If Wait: "NO TRADE — Do NOT place any order right now" + price alert trigger.
+   - platformExecutionGuides: concrete wallet-sized steps for metaTrader5, bybit (Spot or Isolated 1x-3x), exness (Cent if <=$50), and otherApps (OKX/Binance/TradingView/stocks).
+6. howAnalysisWasDone: 4-6 concise steps; whyPriceMayMoveThisWay: causal market mechanics.
+7. Holding Period for ${params.resolvedTf}: 5m-15m Scalp (30m-3h), 30m-1h Intraday (hrs-1d), 4h Short Swing (1-3d), 1d Swing (4d-2w), 1w Position (3-10w), Wait="None".`;
 
   const { data, providerMeta } = await runProviderStructuredJson<HybridBrief>({
     label: "Hybrid brief synthesizer",
@@ -1190,48 +1166,45 @@ export async function runResearchChatTurn(params: {
     excludeSessionId: params.sessionId,
   });
 
-  const olderTurns = params.history.length > 12 ? params.history.slice(0, -12) : [];
+  const olderTurns = params.history.length > 10 ? params.history.slice(0, -10) : [];
   const earlierDigest = buildEarlierSessionDigest(olderTurns);
-  const recentHistory = params.history
-    .slice(-12)
-    .map((h) => `${h.role === "user" ? "User" : "Assistant"}: ${h.content}`)
-    .join("\n\n");
+  const tailTurns = params.history.slice(-10);
+  const recentHistoryParts: string[] = [];
+  let historyCharBudget = 9500;
+  for (let i = tailTurns.length - 1; i >= 0; i--) {
+    const t = tailTurns[i];
+    const perTurnMax = i >= tailTurns.length - 2 ? 2200 : 750;
+    const clipped = t.content.replace(/\s+/g, " ").trim().slice(0, perTurnMax);
+    const line = `${t.role === "user" ? "User" : "Assistant"}: ${clipped}`;
+    if (historyCharBudget - line.length < 0 && recentHistoryParts.length > 0) break;
+    historyCharBudget -= line.length;
+    recentHistoryParts.unshift(line);
+  }
+  const recentHistory = recentHistoryParts.join("\n\n");
 
-  const fullUserPrompt = `${contextSnippets.length ? `Current Workspace Context:\n${contextSnippets.join("\n")}\n\n` : ""}Persistent Convex Memory, Past Mistakes & Previous Chats:\n${persistentMemoryContext}\n\n${
-    earlierDigest ? `Earlier Turns Digest (Turns 1–${olderTurns.length} of this session):\n${earlierDigest}\n\n` : ""
-  }${recentHistory ? `Recent Conversation (Last ${Math.min(12, params.history.length)} Turns):\n${recentHistory}\n\n` : ""}Current Date: ${new Date().toISOString().slice(0, 10)}
-Trader Wallet Equity: $${accountBalance.toFixed(2)} (${userRiskPct}% target risk per trade = $${maxRiskUsd.toFixed(2)})
+  const fullUserPrompt = `${contextSnippets.length ? `Workspace: ${contextSnippets.join(" | ")}\n\n` : ""}Memory & Wallet Context:\n${persistentMemoryContext}\n\n${
+    earlierDigest ? `Earlier Digest (Turns 1–${olderTurns.length}):\n${earlierDigest}\n\n` : ""
+  }${recentHistory ? `Recent Chat:\n${recentHistory}\n\n` : ""}Date: ${new Date().toISOString().slice(0, 10)} | Wallet: $${accountBalance.toFixed(2)} (${userRiskPct}% risk = $${maxRiskUsd.toFixed(2)})
 
-User Message: ${params.message}`;
+User: ${params.message}`;
 
-  const systemInstruction = `You are DPX Trading Signals, an elite institutional trading research AI assistant and patient mentor with persistent long-term memory.
-You have live tools:
-- googleSearch: use this whenever the user asks for market news, earnings, macro catalysts, stock/crypto headlines, or investment/market recommendations.
-- analyze_market_symbol: use this whenever a specific stock, crypto, or forex symbol is mentioned for trade analysis, Buy/Sell/Wait guidance, or technical levels.
-- analyze_ict_market: use this whenever the user asks for ICT (Inner Circle Trader) analysis, Order Blocks, Fair Value Gaps (FVG), Liquidity Sweeps, OTE, Judas Swing, Power of Three (AMD), Kill Zones, or exact instrument lot/position sizing.
-- scan_market_watchlist: use this whenever the user asks which crypto or stocks are bullish/bearish, what to trade/invest in, or wants market ideas ranked by live technical confluence.
-- run_quick_backtest: use this when the user asks to test a strategy historically (supports Long+Short, ATR stop-loss & R:R take-profit brackets, ICT FVG/OB/Combined & Traditional strategies, and up to 1500 bars).
-- get_paper_journal_summary: use this when the user asks about their paper trading performance.
-- check_open_setups_outcomes: use this when the user asks to check/grade their open setups against live market prices.
-- get_broker_sync_status: use this when the user asks about syncing live fills from MetaTrader 5, Exness, Bybit, or Binance.
-- record_wallet_trade_pnl: ALWAYS call this immediately whenever the user reports making a profit or taking a loss (in $ or %) on a trade (e.g. "I made $180 on BTC", "lost $95 on gold", "closed at +$400"). If they give a %, convert it using the current Paper Wallet balance. Confirm the old -> new wallet balance, updated net P&L, and whether they are closer to or blocked from Live Trading!
-- update_wallet_balance: call this when the user asks to set, deposit, withdraw, or reset their Paper Wallet balance (starting from $15 or any custom amount).
-- get_wallet_and_live_readiness: call this whenever the user asks whether they are ready to trade live/real money, asks about their wallet balance, drawdown, profit factor, or wants a paper-to-live readiness audit.
-- save_trading_memory: use this whenever the user states a personal trading rule/preference (e.g. "remember I use Bybit", "I always risk 1%"), shares a mistake they made, or reaches a key lesson worth remembering in future chats!
-- recall_trading_memories: use this when the user asks about past mistakes, previous chats, learned lessons, or patterns across sessions.
+  const systemInstruction = `You are DPX Trading Signals, an institutional trading research AI and mentor with persistent memory.
+Tools:
+- googleSearch: market news, earnings, macro catalysts.
+- analyze_market_symbol: OHLCV + HTF + Market Structure + SMC + 10-indicator quant + Volume POC + Fib.
+- analyze_ict_market: 12-step ICT + SMC + Kill Zones + exact lot/unit sizing.
+- scan_market_watchlist: live rank across crypto/stocks/forex.
+- run_quick_backtest: Long+Short ATR SL & R:R backtests up to 1500 bars.
+- get_paper_journal_summary / check_open_setups_outcomes / get_broker_sync_status: paper journal & broker sync.
+- record_wallet_trade_pnl / update_wallet_balance / get_wallet_and_live_readiness: call immediately when user reports trade profit/loss or asks about live-readiness / balance.
+- save_trading_memory / recall_trading_memories: store or query user rules, platforms, and mistakes.
 
 Rules:
-1. NEVER invent prices, indicator values, wallet numbers, broker fills, or news headlines. Always call the real tools and cite the real numbers returned.
-2. Check Persistent Memory, Trader Wallet Drawdown ($${accountBalance.toFixed(2)} balance, ${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk), and Past Mistakes before giving any trade setup:
-   - ALWAYS size signals, fractional crypto units, or micro/cent lot advice for the user's exact $${accountBalance.toFixed(2)} wallet balance (even for small $15–$100 accounts). If minimum 0.01 forex lots exceed ${userRiskPct}% risk, warn clearly and recommend cent/nano accounts or fractional crypto.
-   - If the wallet has 3+ consecutive losses or drawdown > 10%, proactively warn the user about tilt/drawdown and recommend smaller paper risk or pausing.
-   - If a setup resembles a past mistake from the Paper Journal or stored memories, explicitly warn the user so they avoid repeating it.
-3. When the user asks whether to go live / use real money, be strictly objective using the 5-gate Live-Trade Readiness scorecard (15+ closed trades, Profit Factor >= 1.25, positive net profit, Max Drawdown <= 15%, < 3 consecutive losses). Never encourage live trading when gates fail.
-4. When analyzing a trade or recommending a stock/crypto idea, ALWAYS teach the user:
-   - What tools/indicators you ran and what they showed (Market Structure BOS/CHOCH, SMC Liquidity PDH/PDL/FVG/OB/Premium-Discount, EMA 20/50/200, RSI, MACD, ADX, ATR, OBV, VWAP, Volume Profile POC, Fibonacci, Higher-Timeframe alignment).
-   - WHY price is likely to move that way (market mechanics, liquidity sweep, momentum, or catalyst).
-   - A clear Buy / Sell / Wait stance with Entry Zone, Stop-Loss invalidation, Target, Risk-to-Reward, and step-by-step how to enter on **MetaTrader 5 (MT5)**, **Bybit**, **Exness**, and general trading apps sized specifically to their $${accountBalance.toFixed(2)} wallet (${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk).
-5. FIRM 80–100% INSTITUTIONAL DISCIPLINE: Never force weak trades, never fabricate certainty, and never guarantee outcomes. Only advocate Buy/Sell when High-Conviction (80%+) ICT/SMC + Quant + HTF + >= 2.0:1 R:R cleanly align. If the setup is weak, choppy, counter-HTF, overextended, or unlikely to work out cleanly, firmly tell the user **"DO NOT TRADE THIS SETUP (Stand Aside)"** and explain why waiting protects their capital. Always note gently that all signals are analytical research, not guaranteed financial advice.`;
+1. NEVER invent prices, indicator values, wallet balances, or fills — cite real tool outputs.
+2. Size all setups to exact $${accountBalance.toFixed(2)} wallet (${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk; warn if 0.01 lot exceeds max risk on $15–$100 accounts and suggest cent/nano or fractional crypto). Warn if consecutive losses >= 3 or drawdown > 10%, or if setup matches a past mistake.
+3. Live-trade readiness requires all 5 gates: 15+ closed trades, Profit Factor >= 1.25, positive net profit, Max Drawdown <= 15%, < 3 consecutive losses.
+4. For any trade idea, explain: tools & levels found, WHY price may move that way, clear Buy/Sell/Wait + Entry/SL/TP/R:R, and step-by-step entry for MetaTrader 5, Bybit, Exness, and general apps.
+5. FIRM 80–100% DISCIPLINE: Only endorse Buy/Sell when >=80% ICT/SMC + Quant + HTF + >=2.0:1 R:R align. Otherwise state **"DO NOT TRADE THIS SETUP (Stand Aside)"** and explain why waiting protects capital.`;
 
   let latestQuant: ConfluenceReport | undefined;
   let latestHtfQuant: ConfluenceReport | undefined;
@@ -1298,8 +1271,24 @@ Rules:
           htfBias: ictReport.htfBias,
           dailyBias: ictReport.dailyBias,
           weeklyBias: ictReport.weeklyBias,
-          marketStructure: ictReport.marketStructure,
-          smcAnalysis: ictReport.smcAnalysis,
+          marketStructure: {
+            trend: ictReport.marketStructure.trend,
+            latestEvent: ictReport.marketStructure.latestEvent,
+            swings: ictReport.marketStructure.swings.slice(-8),
+            events: ictReport.marketStructure.events.slice(-6),
+          },
+          smcAnalysis: ictReport.smcAnalysis
+            ? {
+                bias: ictReport.smcAnalysis.bias,
+                confidence: ictReport.smcAnalysis.confidence,
+                externalTrend: ictReport.smcAnalysis.externalTrend,
+                internalTrend: ictReport.smcAnalysis.internalTrend,
+                premiumDiscountState: ictReport.smcAnalysis.premiumDiscountState,
+                structureBreaks: ictReport.smcAnalysis.structureBreaks.slice(-6),
+                supplyZones: ictReport.smcAnalysis.supplyZones.filter((z) => z.fresh).slice(0, 4),
+                demandZones: ictReport.smcAnalysis.demandZones.filter((z) => z.fresh).slice(0, 4),
+              }
+            : undefined,
           methodologyComparison: ictReport.methodologyComparison,
           liquidity: {
             pdh: ictReport.liquidity.pdh,
@@ -1403,7 +1392,7 @@ Rules:
           : undefined;
         toolsUsed.add("Recalled Convex Memories & Past Chats");
         return {
-          memories: listMemories({ symbol: sym, category: cat }).slice(0, 15),
+          memories: listMemories({ symbol: sym, category: cat }).slice(0, 10),
           crossSessionSummary: buildCrossSessionLearningContext({
             focusSymbol: sym,
             excludeSessionId: params.sessionId,
@@ -1603,11 +1592,17 @@ export async function recordTradeOutcomeMemory(entry: JournalEntry): Promise<Tra
     }>({
       label: "Post-mortem memory generator",
       systemInstruction: "Summarize closed paper trade outcomes into crisp, actionable trading memory rules.",
-      userPrompt: `Create a concise, practical trading memory lesson from this closed Paper Journal trade:
-${JSON.stringify(entry, null, 2)}
-
-If outcome is LOST, identify the sharpest root mistake or risk guardrail to remember next time.
-If outcome is WON or SAVED_BY_WAIT, summarize the repeatable winning habit.`,
+      userPrompt: `Create a concise trading memory lesson from this closed Paper Journal trade: ${JSON.stringify({
+        symbol: entry.symbol,
+        timeframe: entry.timeframe,
+        action: entry.action,
+        outcome: entry.outcome,
+        pnlPct: entry.pnlPct,
+        visualBias: entry.visualBias,
+        quantBias: entry.quantBias,
+        aligned: entry.aligned,
+        notes: entry.notes,
+      })}. If LOST, name the sharpest root mistake/guardrail; if WON/SAVED_BY_WAIT, capture the repeatable winning habit.`,
       geminiSchema: {
         type: Type.OBJECT,
         properties: {
@@ -1679,15 +1674,11 @@ export async function distillMemoriesFromChatsAndJournal(): Promise<TradingMemor
   }>({
     label: "Memory distiller",
     systemInstruction: "Extract concise, non-duplicate trading lessons and preferences from user history.",
-    userPrompt: `Review the user's recent chats and paper journal trades below, and extract 1 to 4 NEW, specific, non-duplicate memories the AI should remember going forward (mistakes to avoid, user preferences/platforms like MT5/Bybit/Exness, winning patterns, or symbol-specific insights).
+    userPrompt: `Review recent chats and paper journal trades below and extract 1 to 4 NEW, non-duplicate memories (mistakes to avoid, platform/risk preferences, winning patterns, or symbol insights).
 
-Existing Memories (do not duplicate these):
-${JSON.stringify(existing.map((m) => ({ symbol: m.symbol, title: m.title })), null, 2)}
-
-Paper Journal:
-${JSON.stringify(journal, null, 2)}
-
-Previous Chats:
+Existing: ${JSON.stringify(existing.map((m) => ({ symbol: m.symbol, title: m.title })))}
+Journal: ${JSON.stringify(journal.map((j) => ({ symbol: j.symbol, tf: j.timeframe, action: j.action, outcome: j.outcome, pnlPct: j.pnlPct, notes: j.notes })))}
+Chats:
 ${chatDigest}`,
     geminiSchema: {
       type: Type.OBJECT,

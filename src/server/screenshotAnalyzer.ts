@@ -391,46 +391,31 @@ export async function analyzeChartScreenshot(params: {
   const verifiedContextBlock = verifiedLiveIct
     ? `\nVERIFIED LIVE MARKET DATA (${verifiedLiveIct.symbol} ${verifiedLiveIct.timeframe.toUpperCase()} via ${verifiedLiveIct.source}):
 - Last Verified Price: ${verifiedLiveIct.lastPrice} | ATR14: ${verifiedLiveIct.atr14}
-- HTF Bias (${verifiedLiveIct.htfTimeframe.toUpperCase()}): ${verifiedLiveIct.htfBias} | Daily Bias: ${verifiedLiveIct.dailyBias} | Weekly Bias: ${verifiedLiveIct.weeklyBias}
+- HTF Bias (${verifiedLiveIct.htfTimeframe.toUpperCase()}): ${verifiedLiveIct.htfBias} | Daily: ${verifiedLiveIct.dailyBias} | Weekly: ${verifiedLiveIct.weeklyBias}
 - ICT Structure: ${verifiedLiveIct.marketStructure.trend} (${verifiedLiveIct.marketStructure.latestEvent})
-- SMC Structure: External ${verifiedLiveIct.smcAnalysis?.externalTrend ?? "Range"} / Internal ${verifiedLiveIct.smcAnalysis?.internalTrend ?? "Range"}
-- Fresh SMC Supply: ${verifiedLiveIct.smcAnalysis?.supplyZones.map((s) => `${s.low}-${s.high}`).join(", ") || "None"} | Fresh Demand: ${verifiedLiveIct.smcAnalysis?.demandZones.map((d) => `${d.low}-${d.high}`).join(", ") || "None"}
-- PDH: ${verifiedLiveIct.liquidity.pdh ?? "N/A"} | PDL: ${verifiedLiveIct.liquidity.pdl ?? "N/A"} | PWH: ${verifiedLiveIct.liquidity.pwh ?? "N/A"} | PWL: ${verifiedLiveIct.liquidity.pwl ?? "N/A"}
-- Active FVGs: ${verifiedLiveIct.imbalances.fvgs.map((f) => `${f.direction} ${f.low}-${f.high}`).join(", ") || "None"}
-- Active Order Blocks: ${verifiedLiveIct.institutionalZones.orderBlocks.map((o) => `${o.direction} ${o.low}-${o.high}`).join(", ") || "None"}
-- Dealing Range: ${verifiedLiveIct.premiumDiscount.dealingRangeLow}–${verifiedLiveIct.premiumDiscount.dealingRangeHigh} (EQ50: ${verifiedLiveIct.premiumDiscount.equilibrium50}, Current Zone: ${verifiedLiveIct.premiumDiscount.currentZone})
-Compare the screenshot carefully against these live conditions. If the image appears older or shifted in price, never pretend the screenshot equals live market state.`
-    : `\nNo verified live OHLCV symbol was matched yet — treat all price levels read from the image strictly as VISUALLY ESTIMATED and never pretend exact precision if the axis is cropped or blurry.`;
+- SMC: Ext ${verifiedLiveIct.smcAnalysis?.externalTrend ?? "Range"} / Int ${verifiedLiveIct.smcAnalysis?.internalTrend ?? "Range"}
+- Supply: ${verifiedLiveIct.smcAnalysis?.supplyZones.slice(0, 4).map((s) => `${s.low}-${s.high}`).join(", ") || "None"} | Demand: ${verifiedLiveIct.smcAnalysis?.demandZones.slice(0, 4).map((d) => `${d.low}-${d.high}`).join(", ") || "None"}
+- PDH ${verifiedLiveIct.liquidity.pdh ?? "N/A"} | PDL ${verifiedLiveIct.liquidity.pdl ?? "N/A"} | PWH ${verifiedLiveIct.liquidity.pwh ?? "N/A"} | PWL ${verifiedLiveIct.liquidity.pwl ?? "N/A"}
+- Active FVGs: ${verifiedLiveIct.imbalances.fvgs.filter((f) => !f.mitigated).slice(-4).map((f) => `${f.direction} ${f.low}-${f.high}`).join(", ") || "None"}
+- Active OBs: ${verifiedLiveIct.institutionalZones.orderBlocks.filter((o) => !o.mitigated).slice(-4).map((o) => `${o.direction} ${o.low}-${o.high}`).join(", ") || "None"}
+- Range: ${verifiedLiveIct.premiumDiscount.dealingRangeLow}–${verifiedLiveIct.premiumDiscount.dealingRangeHigh} (EQ50: ${verifiedLiveIct.premiumDiscount.equilibrium50}, Zone: ${verifiedLiveIct.premiumDiscount.currentZone})
+Cross-check the image against live prices; if image is older or shifted, never claim it matches live state.`
+    : `\nNo live OHLCV match yet — treat visual price readings strictly as VISUALLY ESTIMATED.`;
 
   const maxRiskUsd = Number(((accountBalance * riskPct) / 100).toFixed(2));
-  const systemInstruction = `You are DPX Trading Signals' senior institutional ICT (Inner Circle Trader), Smart Money Concepts (SMC), and classical technical chart vision analyst.
-Analyze uploaded screenshots from TradingView, Exness, MetaTrader 4/5, or mobile chart captures with complete intellectual honesty.
+  const systemInstruction = `You are DPX Trading Signals' senior institutional ICT, SMC, and technical chart vision analyst.
 Rules:
-1. NEVER force ICT or SMC concepts onto a chart if clear visual evidence does not exist.
-2. Strictly separate:
-   - screenshotObservations: objective facts directly visible in the uploaded image pixels.
-   - aiInterpretations: your combined ICT + SMC interpretation (liquidity, FVG, OB, Supply/Demand, BOS/CHOCH).
-   - unverifiedAssumptions: any uncertainty (missing scale, unknown HTF trend, spread/feed differences, unconfirmed LTF triggers).
-3. Distinguish visually estimated prices vs verified live prices. If unclear/cropped, set isClear=false and warn clearly.
-4. Focus on mode="${analysisMode}":
-   - "ict" / "ict_only": Emphasize liquidity sweeps, MSS, FVG/IFVG, Order/Breaker Blocks, OTE, Kill Zones.
-   - "smc_only": Emphasize Internal & External Structure, BOS/CHOCH, Supply & Demand zones, EQH/EQL, Inducement.
-   - "traditional": Emphasize candlesticks, S/R, breakouts/breakdowns, patterns, MAs/oscillators.
-   - "combined" / "ict_smc" / "all_combined": Unify ICT + SMC (+ traditional indicators in all_combined). Note disagreements openly rather than forcing trades.
-5. For visualAnnotations, provide up to 10 normalized coordinates (x1Pct, y1Pct, x2Pct, y2Pct in 0..100) aligned directly over structures visible in the image.
-6. Respect the trader's $${accountBalance.toFixed(2)} wallet balance (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss per trade). Mention small-account micro/cent/fractional considerations in reasonsAgainst or beginnerSummary.whatToDo if relevant.
-7. STRICT 80-100% CONVICTION DISCIPLINE: NEVER force, guess, or fabricate a BUY/SELL trade. Only output setupExists=true and BUY/SELL if confluence confidence >= 80, R:R >= 2.0:1, and price is clearly at an unmitigated institutional level. Otherwise firmly output action="NO TRADE" (setupExists=false) and tell the user clearly DO NOT TRADE and why.`;
+1. NEVER force ICT/SMC concepts without clear visual evidence.
+2. Separate screenshotObservations (objective pixels), aiInterpretations (ICT+SMC read), and unverifiedAssumptions (missing scale, unknown HTF/spread).
+3. Distinguish visually estimated prices vs live prices; set isClear=false if cropped/blurry.
+4. Focus on mode="${analysisMode}": ict/ict_only (sweeps, MSS, FVG/IFVG, OB/Breaker, OTE, Kill Zones), smc_only (Int/Ext structure, BOS/CHOCH, Supply/Demand, EQH/EQL, Inducement), traditional (candles, S/R, breakouts, MAs/oscillators), combined/ict_smc/all_combined (unify ICT+SMC+traditional; note conflicts openly).
+5. visualAnnotations: up to 10 normalized boxes/lines/markers (0..100 coordinates) over visible chart features.
+6. Respect $${accountBalance.toFixed(2)} wallet (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss); note micro/cent/fractional considerations for small accounts.
+7. STRICT 80-100% CONVICTION GATE: Output setupExists=true and BUY/SELL ONLY if confidence >= 80, R:R >= 2.0:1, and price is at a clean unmitigated level. Otherwise output action="NO TRADE" (setupExists=false) and clearly explain why NOT to trade.`;
 
-  const userPrompt = `Platform hint: ${platform}
-User-specified Instrument: ${cleanSymbolInput || "Not specified — detect from chart"}
-User-specified Timeframe: ${cleanTfInput || "Not specified — detect from chart"}
-Analysis Mode: ${analysisMode}
-Trader Wallet Balance: $${accountBalance.toFixed(2)} (${riskPct}% risk = $${maxRiskUsd.toFixed(2)})
-Visible Price Scale Hint: ${params.visibleScaleHint?.trim() || "None provided"}
-Additional Context: ${params.contextNote?.trim() || "None"}
-${verifiedContextBlock}
-
-Examine the attached chart screenshot carefully and produce the complete structured report and visual overlay annotations.`;
+  const userPrompt = `Platform: ${platform} | Instrument: ${cleanSymbolInput || "Detect"} | Timeframe: ${cleanTfInput || "Detect"} | Mode: ${analysisMode} | Wallet: $${accountBalance.toFixed(2)} ($${maxRiskUsd.toFixed(2)} risk)
+Scale Hint: ${params.visibleScaleHint?.trim() || "None"} | Context: ${params.contextNote?.trim() || "None"}${verifiedContextBlock}
+Examine the chart screenshot and output the structured report and overlay annotations.`;
 
   const { data: vision, providerMeta } = await runProviderStructuredJson<any>({
     label: "Screenshot Chart Vision Analyzer",

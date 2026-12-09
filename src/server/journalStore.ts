@@ -2891,14 +2891,14 @@ export function buildCrossSessionLearningContext(params?: {
       if (a.importance !== b.importance) return b.importance - a.importance;
       return b.createdAt.localeCompare(a.createdAt);
     })
-    .slice(0, 10);
+    .slice(0, 8);
 
-  const closedTrades = ws.journalEntries.filter((e) => e.outcome !== "OPEN").slice(0, 8);
+  const closedTrades = ws.journalEntries.filter((e) => e.outcome !== "OPEN").slice(0, 6);
 
   const pastChatSnippets: string[] = [];
   const sortedSessions = listAgentSessions().filter((s) => s.id !== params?.excludeSessionId);
-  for (const s of sortedSessions.slice(0, 5)) {
-    const recentTurns = s.turns.slice(-4);
+  for (const s of sortedSessions.slice(0, 3)) {
+    const recentTurns = s.turns.slice(-3);
     if (recentTurns.length === 0) continue;
     const turnSummary = recentTurns
       .map((t) => {
@@ -2906,7 +2906,7 @@ export function buildCrossSessionLearningContext(params?: {
         const briefTag = t.brief
           ? ` [${t.brief.symbolAndTimeframe}: ${t.brief.suggestedAction}, ${t.brief.confidence}]`
           : "";
-        return `  - ${prefix}${briefTag}: ${t.content.replace(/\s+/g, " ").slice(0, 180)}`;
+        return `  - ${prefix}${briefTag}: ${t.content.replace(/\s+/g, " ").slice(0, 140)}`;
       })
       .join("\n");
     pastChatSnippets.push(`Session "${s.title}" (${s.updatedAt.slice(0, 10)}):\n${turnSummary}`);
@@ -2916,9 +2916,7 @@ export function buildCrossSessionLearningContext(params?: {
 
   if (profile) {
     sections.push(
-      `TRADER PROFILE:\n` +
-        `- Name: ${profile.displayName} (@${profile.handle}) | Experience: ${profile.experienceLevel} | Style: ${profile.tradingStyle}\n` +
-        `- Preferred Markets: ${profile.preferredMarkets.join(", ")} | Primary Platform: ${profile.preferredPlatform} | Default Risk/Trade: ${profile.defaultRiskPct}%`
+      `TRADER: ${profile.displayName} (@${profile.handle}) | ${profile.experienceLevel} | ${profile.tradingStyle} | Markets: ${profile.preferredMarkets.join(", ")} | Platform: ${profile.preferredPlatform} | Default Risk: ${profile.defaultRiskPct}%`
     );
   }
 
@@ -2926,21 +2924,16 @@ export function buildCrossSessionLearningContext(params?: {
   const maxRiskUsd = Number(((wallet.balance * riskPct) / 100).toFixed(2));
 
   sections.push(
-    `TRADER WALLET & LIVE-TRADE READINESS:\n` +
-      `- Current Wallet Balance: $${wallet.balance.toFixed(2)} (Starting Capital: $${wallet.startingBalance.toFixed(2)}, Peak: $${wallet.peakBalance.toFixed(2)})\n` +
-      `- Target Risk Per Trade (${riskPct}%): $${maxRiskUsd.toFixed(2)} — ALWAYS calibrate signal lot/unit sizing, stop-loss dollar risk, and platform tips to this exact $${wallet.balance.toFixed(2)} account size!\n` +
-      `- Realized Net P&L: ${wallet.netPnlUsd >= 0 ? "+" : ""}$${wallet.netPnlUsd.toFixed(2)} (${wallet.netReturnPct >= 0 ? "+" : ""}${wallet.netReturnPct}%) | Profit: +$${wallet.totalRealizedProfitUsd.toFixed(2)} | Loss: -$${wallet.totalRealizedLossUsd.toFixed(2)}\n` +
-      `- Max Drawdown: ${wallet.maxDrawdownPct}% | Current Drawdown: ${wallet.currentDrawdownPct}% | Consecutive Losses: ${wallet.consecutiveLosses}\n` +
-      `- Live Readiness Verdict: ${readiness.verdict} (Score ${readiness.score}/100) — ${readiness.headline}`
+    `WALLET & READINESS: Balance $${wallet.balance.toFixed(2)} (Start $${wallet.startingBalance.toFixed(2)}, Peak $${wallet.peakBalance.toFixed(2)}) | Target ${riskPct}% Risk = $${maxRiskUsd.toFixed(2)} (ALWAYS calibrate sizing to $${wallet.balance.toFixed(2)}) | Net P&L: ${wallet.netPnlUsd >= 0 ? "+" : ""}$${wallet.netPnlUsd.toFixed(2)} (${wallet.netReturnPct >= 0 ? "+" : ""}${wallet.netReturnPct}%) | MaxDD ${wallet.maxDrawdownPct}% | Streak ${wallet.consecutiveLosses}L | Readiness: ${readiness.verdict} (${readiness.score}/100) — ${readiness.headline}`
   );
 
   if (rankedMemories.length > 0) {
     sections.push(
-      `LEARNED AI MEMORIES & MISTAKE RULES (${rankedMemories.length}):\n` +
+      `LEARNED MEMORIES (${rankedMemories.length}):\n` +
         rankedMemories
           .map(
             (m) =>
-              `- [${m.category.toUpperCase()} | ${m.symbol} ${m.timeframe} | Priority ${m.importance}/5] ${m.title}: ${m.lesson}${m.mistakeTag ? ` (Tag: ${m.mistakeTag})` : ""}`
+              `- [${m.category.toUpperCase()} | ${m.symbol} ${m.timeframe} | P${m.importance}] ${m.title}: ${m.lesson.slice(0, 220)}${m.mistakeTag ? ` (${m.mistakeTag})` : ""}`
           )
           .join("\n")
     );
@@ -2948,21 +2941,21 @@ export function buildCrossSessionLearningContext(params?: {
 
   if (closedTrades.length > 0) {
     sections.push(
-      `RECENT PAPER JOURNAL OUTCOMES (${closedTrades.length}):\n` +
+      `CLOSED JOURNAL (${closedTrades.length}):\n` +
         closedTrades
           .map(
             (e) =>
-              `- ${e.createdAt.slice(0, 10)} ${e.symbol} ${e.timeframe} ${e.action} -> ${e.outcome} (${e.pnlPct >= 0 ? "+" : ""}${e.pnlPct}%), Visual=${e.visualBias}, Quant=${e.quantBias}, Aligned=${e.aligned}${e.notes ? ` | Note: ${e.notes}` : ""}`
+              `- ${e.createdAt.slice(0, 10)} ${e.symbol} ${e.timeframe} ${e.action}->${e.outcome} (${e.pnlPct >= 0 ? "+" : ""}${e.pnlPct}%), Vis=${e.visualBias}/Q=${e.quantBias}${e.notes ? ` | ${e.notes.slice(0, 100)}` : ""}`
           )
           .join("\n")
     );
   }
 
   if (pastChatSnippets.length > 0) {
-    sections.push(`RECENT CROSS-SESSION CHATS:\n${pastChatSnippets.join("\n")}`);
+    sections.push(`RECENT SESSIONS:\n${pastChatSnippets.join("\n")}`);
   }
 
-  return sections.join("\n\n");
+  return sections.join("\n\n").slice(0, 4500);
 }
 
 // --- Notifications & Autonomous AI Radar Preferences ---

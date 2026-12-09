@@ -525,6 +525,25 @@ export interface WalletUpdateSummary {
 
 export type AiProviderId = "gemini" | "openrouter" | "groq" | "openai" | "xai" | "anthropic";
 
+export interface ProviderRateLimitSnapshot {
+  limitRequests?: number;
+  remainingRequests?: number;
+  limitTokens?: number;
+  remainingTokens?: number;
+  resetAt?: string;
+  resetRequestsRaw?: string;
+  resetTokensRaw?: string;
+  updatedAt: string;
+}
+
+export interface ProviderTokenUsageSnapshot {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  requests: number;
+  lastUpdatedAt?: string;
+}
+
 export interface AiProviderPublicStatus {
   id: AiProviderId;
   label: string;
@@ -544,6 +563,13 @@ export interface AiProviderPublicStatus {
   enabled: boolean;
   priority: number;
   selectedModel: string;
+  keyCount?: number;
+  healthyKeyCount?: number;
+  cooldownUntil?: string | null;
+  cooldownRemainingSec?: number;
+  cooldownReason?: string | null;
+  tokenUsage?: ProviderTokenUsageSnapshot;
+  rateLimits?: ProviderRateLimitSnapshot;
 }
 
 export interface AiProviderRoutingConfig {

@@ -173,6 +173,10 @@ function mapApiError(err: unknown): { status: number; detail: string } {
   if (rawMsg.includes("No enabled AI provider") || rawMsg.includes("GEMINI_API_KEY is not configured")) {
     return { status: 503, detail: cleanMsg };
   }
+  if (rawMsg.includes("All enabled AI providers are currently unavailable")) {
+    const is429 = /\b429\b|rate|quota|TPM|RPM|cooldown/i.test(rawMsg);
+    return { status: is429 ? 429 : 503, detail: cleanMsg };
+  }
   if (rawMsg.includes("Please specify a symbol") || rawMsg.includes("Unsupported") || rawMsg.includes("Could not load")) {
     return { status: 400, detail: cleanMsg };
   }
@@ -182,13 +186,15 @@ function mapApiError(err: unknown): { status: number; detail: string } {
       detail: `${cleanMsg} (Add backup AI keys like OPENROUTER_API_KEY or GROQ_API_KEY in Settings > Secrets for automatic failover.)`,
     };
   }
-  if (/\b429\b|RESOURCE_EXHAUSTED|quota/i.test(rawMsg)) {
+  if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate[ _-]?limit|cooldown/i.test(rawMsg)) {
     const statusInfo = listAiProvidersStatus();
-    const activeFirst = statusInfo.providers.find((p) => p.enabled && p.configured);
+    const activeFirst = statusInfo.providers.find(
+      (p) => p.enabled && p.configured && (p.healthyKeyCount ?? 1) > 0
+    ) || statusInfo.providers.find((p) => p.enabled && p.configured);
     const activeLabel = activeFirst ? `${activeFirst.label} (${activeFirst.selectedModel})` : "AI provider";
     return {
       status: 429,
-      detail: `AI Quota / Rate Limit (429) on ${activeLabel}: ${cleanMsg} Wait ~60s, add another provider key (GROQ_API_KEY / OPENROUTER_API_KEY) in Vercel/Settings > Secrets, or switch provider/model in AI Routing.`,
+      detail: `AI Quota / Rate Limit (429) on ${activeLabel}: ${cleanMsg} Wait for cooldown reset, add backup or multi-key secrets (e.g. GROQ_API_KEY / OPENROUTER_API_KEY / GEMINI_API_KEYS) in Settings > Secrets, or switch provider/model in AI Routing.`,
     };
   }
   if (/401|402|403|API_KEY_INVALID|PERMISSION_DENIED|API key/i.test(rawMsg)) {
