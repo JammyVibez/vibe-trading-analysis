@@ -14,6 +14,7 @@ import {
   Menu,
   MessageSquarePlus,
   Moon,
+  ShieldCheck,
   Sun,
   Trash2,
   UserCheck,
@@ -21,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { clearAuthToken, fetchJsonWithWarmup, getAuthToken } from "./apiClient";
+import { AdminView } from "./components/AdminView";
 import { AiRoutingModal } from "./components/AiRoutingModal";
 import { AuthView } from "./components/AuthView";
 import { BacktestView } from "./components/BacktestView";
@@ -62,12 +64,14 @@ type NavSection =
   | "journal"
   | "memory"
   | "quant"
-  | "portfolio";
+  | "portfolio"
+  | "admin";
 
 const NAV_ITEMS: Array<{
   id: NavSection;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
 }> = [
   { id: "studio", label: "DPX Signal Studio", icon: CandlestickChart },
   { id: "ict", label: "ICT Market & Signals", icon: Compass },
@@ -77,6 +81,7 @@ const NAV_ITEMS: Array<{
   { id: "memory", label: "AI Memory", icon: Brain },
   { id: "quant", label: "Quant Studio", icon: FlaskConical },
   { id: "portfolio", label: "Profile & Portfolio", icon: UserCheck },
+  { id: "admin", label: "Admin Console", icon: ShieldCheck, adminOnly: true },
 ];
 
 export const App: React.FC = () => {
@@ -165,6 +170,21 @@ export const App: React.FC = () => {
       // ignore storage failure
     }
   }, [dark]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const activeLabel = user?.onboardingCompleted
+      ? NAV_ITEMS.find((n) => n.id === nav)?.label
+      : undefined;
+    document.title = activeLabel
+      ? `${activeLabel} — DPX Trading Signals`
+      : "DPX Trading Signals — Institutional AI & ICT Signal Studio";
+    const currentUrl = window.location.origin + window.location.pathname;
+    const canonical = document.querySelector('link[rel="canonical"]');
+    if (canonical) canonical.setAttribute("href", currentUrl);
+    const ogUrl = document.querySelector('meta[property="og:url"]');
+    if (ogUrl) ogUrl.setAttribute("content", currentUrl);
+  }, [nav, user?.onboardingCompleted]);
 
   const loadMemories = async () => {
     try {
@@ -717,7 +737,7 @@ export const App: React.FC = () => {
       </div>
 
       <div className="p-3 space-y-1">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => !item.adminOnly || user.role === "admin").map((item) => {
           const Icon = item.icon;
           const active = nav === item.id;
           return (
@@ -887,8 +907,13 @@ export const App: React.FC = () => {
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-neutral-950 dark:text-neutral-100 truncate">
-              {user.displayName}
+            <div className="text-xs font-semibold text-neutral-950 dark:text-neutral-100 truncate flex items-center gap-1.5">
+              <span className="truncate">{user.displayName}</span>
+              {user.role === "admin" && (
+                <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-mono text-[9px] font-bold uppercase shrink-0">
+                  Admin
+                </span>
+              )}
             </div>
             <div className="text-[11px] text-neutral-500 dark:text-neutral-500 truncate">
               @{user.handle}
@@ -1097,6 +1122,14 @@ export const App: React.FC = () => {
               onWorkspaceImported={reloadAllState}
               onLogout={handleLogout}
             />
+          )}
+          {nav === "admin" && user.role === "admin" && (
+            <div className="max-w-6xl mx-auto py-2">
+              <AdminView
+                currentUser={user}
+                onCurrentUserRoleSync={(updated) => setUser(updated)}
+              />
+            </div>
           )}
         </main>
       </div>

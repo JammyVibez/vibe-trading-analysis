@@ -219,6 +219,8 @@ export interface GroundedSource {
   uri: string;
 }
 
+export type UserRole = "admin" | "member";
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -226,6 +228,7 @@ export interface UserProfile {
   handle: string;
   bio: string;
   avatarColor: string;
+  role?: UserRole;
   experienceLevel: "Beginner" | "Intermediate" | "Systematic";
   tradingStyle: "Scalp" | "Intraday" | "Swing" | "Position";
   preferredMarkets: string[];
@@ -240,6 +243,45 @@ export interface UserProfile {
   avatarUrl?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  authProvider: "password" | "google" | "both";
+  avatarColor: string;
+  avatarUrl?: string;
+  onboardingCompleted: boolean;
+  experienceLevel: UserProfile["experienceLevel"];
+  tradingStyle: UserProfile["tradingStyle"];
+  preferredPlatform: UserProfile["preferredPlatform"];
+  walletBalanceUsd: number;
+  startingCapitalUsd: number;
+  netPnlUsd: number;
+  journalCount: number;
+  sessionCount: number;
+  notificationCount: number;
+  radarEnabled: boolean;
+  lastScanAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminOverviewData {
+  stats: {
+    totalUsers: number;
+    adminCount: number;
+    memberCount: number;
+    onboardedCount: number;
+    totalCapitalManagedUsd: number;
+    totalJournalTrades: number;
+    totalChatSessions: number;
+    activeRadars: number;
+  };
+  users: AdminUserSummary[];
 }
 
 export interface AuthResponse {

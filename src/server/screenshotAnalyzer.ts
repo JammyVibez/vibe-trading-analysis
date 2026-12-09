@@ -541,16 +541,24 @@ Examine the attached chart screenshot carefully and produce the complete structu
   const estSl = Number(vision.estimatedStopLoss);
   const estTp1 = Number(vision.estimatedTakeProfit1);
 
-  const entryTrigger =
-    Number.isFinite(estEntryLow) && Number.isFinite(estEntryHigh) && estEntryLow > 0 && estEntryHigh > 0
+  const entryTrigger = !isClear
+    ? null
+    : Number.isFinite(estEntryLow) && Number.isFinite(estEntryHigh) && estEntryLow > 0 && estEntryHigh > 0
       ? roundPrice((estEntryLow + estEntryHigh) / 2)
       : Number.isFinite(estLast) && estLast > 0
         ? roundPrice(estLast)
         : verifiedLiveIct?.lastPrice ?? null;
 
-  const stopLoss = Number.isFinite(estSl) && estSl > 0 ? roundPrice(estSl) : verifiedLiveIct?.setup.stopLoss ?? null;
-  const takeProfit1 =
-    Number.isFinite(estTp1) && estTp1 > 0 ? roundPrice(estTp1) : verifiedLiveIct?.setup.takeProfit1 ?? null;
+  const stopLoss = !isClear
+    ? null
+    : Number.isFinite(estSl) && estSl > 0
+      ? roundPrice(estSl)
+      : verifiedLiveIct?.setup.stopLoss ?? null;
+  const takeProfit1 = !isClear
+    ? null
+    : Number.isFinite(estTp1) && estTp1 > 0
+      ? roundPrice(estTp1)
+      : verifiedLiveIct?.setup.takeProfit1 ?? null;
 
   let riskRewardRatio: number | null = null;
   if (entryTrigger && stopLoss && takeProfit1) {
@@ -587,15 +595,23 @@ Examine the attached chart screenshot carefully and produce the complete structu
     );
   }
 
+  if (!isClear) {
+    rawConfidence = Math.min(rawConfidence, 38);
+    extraRejectReasons.push(
+      "FIRM NO TRADE: Chart screenshot is blurry, cropped, or missing legible candlesticks/price scale. DPX will never guess or fake levels — entering anyway is strictly at your own risk."
+    );
+    action = "NO TRADE";
+  }
+
   if (action !== "NO TRADE") {
     if (rawConfidence < 80) {
       extraRejectReasons.push(
-        `FIRM NO TRADE: Setup scored ${rawConfidence}/100 (below strict 80% institutional threshold). Stand aside.`
+        `FIRM NO TRADE: Setup scored ${rawConfidence}/100 (below strict 80–100% institutional threshold). Do NOT trade — entering anyway is strictly at your own risk.`
       );
       action = "NO TRADE";
     } else if (riskRewardRatio === null || riskRewardRatio < 2.0) {
       extraRejectReasons.push(
-        `FIRM NO TRADE: Risk-to-Reward (${riskRewardRatio ?? "unconfirmed"}:1) is below strict 2.0:1 minimum.`
+        `FIRM NO TRADE: Risk-to-Reward (${riskRewardRatio ?? "unconfirmed"}:1) is below strict 2.0:1 minimum. Do NOT trade — entering anyway is strictly at your own risk.`
       );
       action = "NO TRADE";
     } else if (extraRejectReasons.length > 0) {
@@ -632,7 +648,9 @@ Examine the attached chart screenshot carefully and produce the complete structu
     },
     entryConfirmationConditions:
       action === "NO TRADE"
-        ? ["DO NOT ENTER — setup rejected under DPX strict 80%+ confluence & live verification gate."]
+        ? [
+            "FIRM NO TRADE — Do NOT enter. Setup failed DPX's strict 80–100% institutional accuracy gate. If you still choose to enter, you do so strictly at your own risk.",
+          ]
         : [
             `Confirm reaction inside entry zone (${priceOriginDefault === "verified_ohlc" ? "cross-check live quote" : "visually estimated"})`,
             "Wait for lower-timeframe MSS/engulfing confirmation before execution",
@@ -696,14 +714,14 @@ Examine the attached chart screenshot carefully and produce the complete structu
   const beginnerSummary = {
     headline:
       action === "BUY"
-        ? "Chart Looks Bullish — Look For Pullback Confirmation"
+        ? `High-Conviction Buy Setup (${rawConfidence}%) — Confirm Pullback`
         : action === "SELL"
-          ? "Chart Looks Bearish — Watch Overhead Supply/Resistance"
-          : "No Clear Trade Yet — Wait For Better Confirmation",
+          ? `High-Conviction Sell Setup (${rawConfidence}%) — Watch Supply Rejection`
+          : `DO NOT TRADE (${rawConfidence}% Conviction) — Fails 80% Gate`,
     whatYouSee: String(vision.marketBehavior || "Price structure and institutional zones mapped from your screenshot."),
     whatToDo:
       action === "NO TRADE"
-        ? "Wait patiently. Do not guess entries from an unclear or conflicted chart."
+        ? "FIRM DECISION: Do NOT trade this chart right now. The setup lacks 80–100% institutional alignment or acceptable 2.0:1+ R:R. If you choose to enter anyway, it is strictly at your own risk."
         : `Wait for price near ${setup.entryZone.low}–${setup.entryZone.high}, verify live broker price matches${feedDiscrepancies.hasDiscrepancy ? " (WARNING: live price shifted since screenshot)" : ""}, and protect with Stop Loss ${stopLoss ?? "below swing"}.`,
   };
 

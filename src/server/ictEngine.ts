@@ -2307,7 +2307,24 @@ export function analyzeIctOnBars(params: {
     confidenceScore = smcAnalysis.confidence;
   } else if (analysisMode === "existing") {
     marketDirection = existingBias;
-    confidenceScore = existingBias === "Neutral" ? 42 : htfBias === existingBias ? 76 : 62;
+    const alignedPillars = [
+      quant.pillarVotes.structure,
+      quant.pillarVotes.trendStrength,
+      quant.pillarVotes.momentum,
+      quant.pillarVotes.volumeFlow,
+    ].filter((v) => v === existingBias).length;
+    const strongQuantTrend =
+      quant.indicators.adx14.adx >= 18 &&
+      alignedPillars >= 3 &&
+      !quant.indicators.overextended;
+    confidenceScore =
+      existingBias === "Neutral"
+        ? 42
+        : htfBias === existingBias
+          ? strongQuantTrend
+            ? 84
+            : 72
+          : 58;
   } else if (analysisMode === "ict_smc") {
     if (methodologyConflictBlocked) {
       marketDirection = "Neutral";
@@ -2432,23 +2449,41 @@ export function analyzeIctOnBars(params: {
       tp2 = roundPrice(Math.max(tp1 + slDist * 1.0, quant.institutional.pwh ?? triggerPrice + slDist * 3.0));
       riskRewardRatio = Number(((tp1 - triggerPrice) / Math.max(1e-9, triggerPrice - stopLoss)).toFixed(2));
 
-      if (riskRewardRatio >= 1.8 && confidenceScore >= 52 && premiumDiscount.currentZone !== "Premium") {
+      const htfOpposesLong = htfBias !== "Neutral" && htfBias !== "Bullish";
+      if (
+        riskRewardRatio >= 2.0 &&
+        confidenceScore >= 80 &&
+        premiumDiscount.currentZone !== "Premium" &&
+        !htfOpposesLong
+      ) {
         action = "BUY";
         setupType = bullFvg
-          ? "ICT Liquidity Sweep / Discount FVG Continuation"
+          ? "ICT Liquidity Sweep / Discount FVG Continuation (80%+ Verified)"
           : bullOb
-            ? "ICT Bullish Order Block + Structure Reversal"
-            : "ICT OTE Discount Long";
+            ? "ICT Bullish Order Block + Structure Reversal (80%+ Verified)"
+            : "ICT OTE Discount Long (80%+ Verified)";
         entryConfirmations.push(
           `Wait for LTF tap into ${entryLow}–${entryHigh}`,
           "Confirm lower-timeframe MSS/displacement candle close before entry",
           `Avoid entry if ${stopLoss} invalidates before fill`
         );
       } else {
+        const blockReasons: string[] = [];
+        if (premiumDiscount.currentZone === "Premium") {
+          blockReasons.push("price is in Premium (>50% EQ) — longs are unsafe here");
+        }
+        if (htfOpposesLong) {
+          blockReasons.push(`higher timeframe (${htfTimeframe.toUpperCase()}) is ${htfBias}`);
+        }
+        if (confidenceScore < 80) {
+          blockReasons.push(`confidence is ${confidenceScore}% (below strict 80–100% gate)`);
+        }
+        if (riskRewardRatio < 2.0) {
+          blockReasons.push(`R:R is ${riskRewardRatio}:1 (below 2.0:1 minimum)`);
+        }
+        setupType = "DO NOT TRADE — Fails 80% Institutional Gate";
         reasonsAgainst.push(
-          premiumDiscount.currentZone === "Premium"
-            ? "Setup rejected (NO TRADE): longs are not taken in Premium — wait for retracement into Discount/FVG."
-            : `Setup filtered (NO TRADE): R:R (${riskRewardRatio}:1) or confidence (${confidenceScore}/100) below execution threshold.`
+          `FIRM NO TRADE: This setup is unlikely to play out cleanly because ${blockReasons.join("; ")}. Do NOT trade it. If you still choose to enter, you do so strictly at your own risk.`
         );
       }
     } else {
@@ -2530,23 +2565,41 @@ export function analyzeIctOnBars(params: {
       );
       riskRewardRatio = Number(((triggerPrice - tp1) / Math.max(1e-9, stopLoss - triggerPrice)).toFixed(2));
 
-      if (riskRewardRatio >= 1.8 && confidenceScore >= 52 && premiumDiscount.currentZone !== "Discount") {
+      const htfOpposesShort = htfBias !== "Neutral" && htfBias !== "Bearish";
+      if (
+        riskRewardRatio >= 2.0 &&
+        confidenceScore >= 80 &&
+        premiumDiscount.currentZone !== "Discount" &&
+        !htfOpposesShort
+      ) {
         action = "SELL";
         setupType = bearFvg
-          ? "ICT Liquidity Sweep / Premium FVG Short"
+          ? "ICT Liquidity Sweep / Premium FVG Short (80%+ Verified)"
           : bearOb
-            ? "ICT Bearish Order Block Breakdown"
-            : "ICT OTE Premium Short";
+            ? "ICT Bearish Order Block Breakdown (80%+ Verified)"
+            : "ICT OTE Premium Short (80%+ Verified)";
         entryConfirmations.push(
           `Wait for rally into ${entryLow}–${entryHigh}`,
           "Confirm LTF bearish MSS/displacement close below recent micro low",
           `Cancel setup if price closes above ${stopLoss}`
         );
       } else {
+        const blockReasons: string[] = [];
+        if (premiumDiscount.currentZone === "Discount") {
+          blockReasons.push("price is in Discount (<50% EQ) — shorts are unsafe here");
+        }
+        if (htfOpposesShort) {
+          blockReasons.push(`higher timeframe (${htfTimeframe.toUpperCase()}) is ${htfBias}`);
+        }
+        if (confidenceScore < 80) {
+          blockReasons.push(`confidence is ${confidenceScore}% (below strict 80–100% gate)`);
+        }
+        if (riskRewardRatio < 2.0) {
+          blockReasons.push(`R:R is ${riskRewardRatio}:1 (below 2.0:1 minimum)`);
+        }
+        setupType = "DO NOT TRADE — Fails 80% Institutional Gate";
         reasonsAgainst.push(
-          premiumDiscount.currentZone === "Discount"
-            ? "Setup rejected (NO TRADE): shorts are not taken in Discount — wait for retracement into Premium/FVG."
-            : `Setup filtered (NO TRADE): R:R (${riskRewardRatio}:1) or confidence (${confidenceScore}/100) below execution threshold.`
+          `FIRM NO TRADE: This setup is unlikely to play out cleanly because ${blockReasons.join("; ")}. Do NOT trade it. If you still choose to enter, you do so strictly at your own risk.`
         );
       }
     } else {
@@ -2588,7 +2641,9 @@ export function analyzeIctOnBars(params: {
     entryConfirmationConditions:
       entryConfirmations.length > 0
         ? entryConfirmations
-        : ["Stand aside (NO TRADE) until clear liquidity sweep and displacement MSS print."],
+        : [
+            "FIRM NO TRADE: Do NOT enter this setup (fails 80–100% institutional gate). If you choose to trade anyway, it is strictly at your own risk.",
+          ],
     stopLoss,
     takeProfit1: tp1,
     takeProfit2: tp2,
@@ -2750,7 +2805,7 @@ export function analyzeIctOnBars(params: {
           : `Right now ${instrument.display} does not have clean agreement across trend, price zones, and liquidity. Waiting protects your money from choppy fake-outs.`,
     actionGuidance:
       action === "NO TRADE"
-        ? "Do NOT force a trade right now. Wait for price to reach a clear zone and show strong candle confirmation first."
+        ? `FIRM NO TRADE (${confidenceScore}% conviction): Do NOT trade ${instrument.display} right now — the setup fails our strict 80–100% institutional gate. Wait for clean structure & liquidity alignment. Entering anyway is strictly at your own risk.`
         : `Look for price to reach ${entryLow}–${entryHigh} and confirm with a strong ${action === "BUY" ? "upward" : "downward"} candle before entering. Place your safety stop-loss at ${stopLoss}.`,
     keyZoneToWatch:
       action !== "NO TRADE"

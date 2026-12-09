@@ -628,6 +628,16 @@ const AnnotatedScreenshotReportCard: React.FC<{
             </button>
           </div>
         </div>
+        {report.setup.action === "NO TRADE" && (
+          <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-900 dark:text-rose-200 text-xs space-y-1">
+            <div className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+              FIRM NO-TRADE DECISION — DO NOT TRADE ({report.setup.confidenceScore}% &lt; 80% GATE)
+            </div>
+            <p className="leading-relaxed">
+              This chart failed the strict 80–100% accuracy &amp; R:R gate. Stand aside — DPX never fakes signals. Entering anyway is <strong>strictly at your own risk</strong>.
+            </p>
+          </div>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums text-[11px] text-neutral-700 dark:text-neutral-300">
           <div>
             Entry: {report.setup.entryZone.low} – {report.setup.entryZone.high}

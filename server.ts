@@ -56,6 +56,7 @@ import {
   deleteMemory,
   deleteNotification,
   exportFullState,
+  getAdminOverviewForAdmin,
   getAgentSession,
   getAlertPreferences,
   getAnalysisReport,
@@ -85,6 +86,7 @@ import {
   resetPasswordWithToken,
   runWithUserContext,
   saveAnalysisReport,
+  setUserRoleByAdmin,
   signOAuthState,
   subscribeUserNotifications,
   updateAiProviderRoutingConfig,
@@ -93,6 +95,7 @@ import {
   updateUserProfile,
   updateWalletBalance,
   UserProfile,
+  UserRole,
   verifyAuthToken,
   verifyOAuthState,
 } from "./src/server/journalStore.js";
@@ -416,7 +419,51 @@ async function startServer() {
     }
   });
 
-  // --- Google OAuth 2.0 (Popup Flow for Iframe Preview & Production) ---
+  // --- Admin Governance (First User = Admin, Can Grant/Revoke Admin) ---
+  app.get("/api/admin/overview", (_req: Request, res: Response) => {
+    try {
+      const current = getCurrentUserProfile();
+      if (!current) {
+        res.status(401).json({ detail: "Authentication required" });
+        return;
+      }
+      if (current.role !== "admin") {
+        res.status(403).json({ detail: "Admin privileges required." });
+        return;
+      }
+      const overview = getAdminOverviewForAdmin(current.id);
+      res.json(overview);
+    } catch (err) {
+      res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.patch("/api/admin/users/:id/role", (req: Request, res: Response) => {
+    try {
+      const current = getCurrentUserProfile();
+      if (!current) {
+        res.status(401).json({ detail: "Authentication required" });
+        return;
+      }
+      if (current.role !== "admin") {
+        res.status(403).json({ detail: "Admin privileges required." });
+        return;
+      }
+      const targetUserId = String(req.params.id || "").trim();
+      const rawRole = String(req.body?.role || "").trim().toLowerCase();
+      if (!targetUserId || (rawRole !== "admin" && rawRole !== "member")) {
+        res.status(400).json({ detail: "Valid target user id and role ('admin' or 'member') are required." });
+        return;
+      }
+      const result = setUserRoleByAdmin(current.id, targetUserId, rawRole as UserRole);
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(msg.includes("privileges") ? 403 : 400).json({ detail: msg });
+    }
+  });
+
+  // --- Google OAuth 2.0 (Popup Flow for Iframe Preview & Production / Vercel) ---
   const resolveGoogleOrigin = (req: Request, requestedOrigin?: string): string => {
     const clean = (val: string) => val.trim().replace(/\/+$/, "");
     if (requestedOrigin) {
@@ -426,6 +473,7 @@ async function startServer() {
           u.hostname === "localhost" ||
           u.hostname === "127.0.0.1" ||
           u.hostname.endsWith(".run.app") ||
+          u.hostname.endsWith(".vercel.app") ||
           (process.env.APP_URL && clean(process.env.APP_URL).startsWith(u.origin));
         if (hostOk && (u.protocol === "https:" || u.protocol === "http:")) {
           return u.origin;
@@ -491,11 +539,8 @@ async function startServer() {
     const requestedOrigin = typeof req.query.origin === "string" ? req.query.origin : undefined;
     const origin = resolveGoogleOrigin(req, requestedOrigin);
     const primaryCallback = `${origin}/auth/google/callback`;
-    const devCallback =
-      "https://ais-dev-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback";
-    const sharedCallback =
-      "https://ais-pre-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback";
-    const redirectUris = Array.from(new Set([primaryCallback, devCallback, sharedCallback]));
+    const vercelCallback = "https://dpx-trading-signals.vercel.app/auth/google/callback";
+    const redirectUris = Array.from(new Set([primaryCallback, vercelCallback]));
     res.json({
       configured: cfg.configured,
       missingEnvVars: cfg.missingEnvVars,

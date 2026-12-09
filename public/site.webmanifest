@@ -1,0 +1,17 @@
+{
+  "name": "DPX Trading Signals",
+  "short_name": "DPX Signals",
+  "description": "Institutional-grade AI & ICT Trading Signal Studio with 80-100% conviction execution gate, live market feeds, chart vision analysis, and wallet-exact risk sizing.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

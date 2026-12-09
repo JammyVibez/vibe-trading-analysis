@@ -38,9 +38,8 @@ interface AuthViewProps {
 
 const DEFAULT_REDIRECT_URIS = [
   "https://dpx-trading-signals.vercel.app/auth/google/callback",
-  "https://ais-dev-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback",
-  "https://ais-pre-cvfk2proqsem2jetjy47gf-746090480823.europe-west1.run.app/auth/google/callback",
-];
+  typeof window !== "undefined" ? `${window.location.origin}/auth/google/callback` : "",
+].filter(Boolean);
 
 const GoogleMark: React.FC = () => (
   <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">

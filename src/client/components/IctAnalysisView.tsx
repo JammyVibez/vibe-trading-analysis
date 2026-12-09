@@ -530,6 +530,20 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
       {/* SUB-TAB 1: Unified Chart + Analysis Engine */}
       {subTab === "market" && report && (
         <div className="space-y-5">
+          {report.setup.action === "NO TRADE" && (
+            <div className="px-4 py-3 rounded-xl border border-rose-300 dark:border-rose-900/70 bg-rose-50/90 dark:bg-rose-950/30 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+              <div className="space-y-0.5">
+                <div className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+                  FIRM NO-TRADE DECISION — DO NOT TRADE ({report.setup.confidenceScore}% &lt; 80% GATE)
+                </div>
+                <p className="leading-relaxed">
+                  Setup did not pass the 80–100% conviction &amp; R:R &ge; 2.0:1 execution gate. Stand aside until structure and higher-timeframe bias align — trading anyway is <strong>strictly at your own risk</strong>.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Beginner Plain-English Guide Panel */}
           {experienceMode === "beginner" && report.beginnerSummary && (
             <div className="border border-emerald-200 dark:border-emerald-900/60 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/15 p-4 space-y-3">
@@ -1237,9 +1251,12 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
             </div>
 
             {activeSetup.action === "NO TRADE" && (
-              <div className="px-3.5 py-2.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+              <div className="px-3.5 py-3 rounded-lg border border-rose-300 dark:border-rose-900/70 bg-rose-50/80 dark:bg-rose-950/25 text-xs text-rose-900 dark:text-rose-200 space-y-1.5">
+                <div className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+                  FIRM NO-TRADE DECISION — DO NOT ENTER ({activeSetup.confidenceScore}% &lt; 80% GATE)
+                </div>
                 <div>
-                  No clean alignment exists right now across the selected strategy mode ({activeModeMeta.label}). Reference levels below are shown strictly for monitoring until confirmation prints.
+                  No clean 80–100% setup exists right now across the selected strategy mode ({activeModeMeta.label}). DPX will not force or fake a trade signal. Entering anyway is <strong>strictly at your own risk</strong>; reference zones below are for monitoring only.
                 </div>
                 {report?.methodologyComparison?.disagreements && report.methodologyComparison.disagreements.length > 0 && (
                   <div className="font-medium">

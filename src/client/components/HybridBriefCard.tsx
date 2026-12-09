@@ -100,6 +100,17 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
         </button>
       </div>
 
+      {brief.suggestedAction === "Wait" && (
+        <div className="px-5 py-3.5 bg-rose-50/90 dark:bg-rose-950/30 border-b border-rose-200 dark:border-rose-900/70 text-xs text-rose-900 dark:text-rose-200 space-y-1">
+          <div className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+            FIRM NO-TRADE DECISION — BELOW 80–100% ACCURACY GATE
+          </div>
+          <p className="leading-relaxed">
+            Do <strong>NOT</strong> trade this setup. DPX AI will never force or fabricate a signal when higher-timeframe alignment, structural confirmation, or risk-reward (&ge; 2.0:1) is missing. If you still choose to enter, you do so <strong>strictly at your own risk</strong>.
+          </p>
+        </div>
+      )}
+
       {/* Visual vs Quantitative vs HTF */}
       <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-neutral-200 dark:divide-neutral-800">
         <div className="p-4 space-y-1.5">

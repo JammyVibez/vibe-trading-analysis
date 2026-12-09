@@ -536,15 +536,22 @@ function enforceStrictHybridBriefGate(
       `Conviction is ${brief.confidence} (below our strict High 80–100% institutional execution standard).`
     );
   }
-  if (!brief.riskRewardCheck.acceptable) {
-    reasonsToBlock.push("Risk-to-Reward profile failed acceptable institutional minimum (>= 2.0:1).");
+  const parsedRrMatch = String(brief.riskRewardCheck?.ratio || "").match(/(\d+(?:\.\d+)?)\s*:/);
+  const parsedRr = parsedRrMatch ? Number(parsedRrMatch[1]) : null;
+  if (!brief.riskRewardCheck.acceptable || (parsedRr !== null && parsedRr < 2.0)) {
+    reasonsToBlock.push(
+      `Risk-to-Reward profile (${brief.riskRewardCheck?.ratio || "unconfirmed"}) is below the strict 2.0:1 institutional minimum.`
+    );
   }
 
-  if (reasonsToBlock.length === 0 || brief.suggestedAction === "Wait") {
+  if (reasonsToBlock.length === 0 && brief.suggestedAction !== "Wait") {
     return brief;
   }
 
-  const firmBlockReason = `FIRM NO TRADE OVERRIDE: ${reasonsToBlock.join(" ")} Do NOT trade this setup right now — preserve your capital until clean 80%+ confluence returns.`;
+  const firmBlockReason =
+    reasonsToBlock.length > 0
+      ? `FIRM NO TRADE — DO NOT ENTER: ${reasonsToBlock.join(" ")} Do NOT take this trade. If you choose to enter anyway, you do so strictly at your own risk — DPX will never fake or force a setup.`
+      : `FIRM NO TRADE — DO NOT ENTER: Conditions are not clean enough for an 80–100% conviction execution. Stand aside; entering anyway is strictly at your own risk.`;
 
   return {
     ...brief,
@@ -552,17 +559,20 @@ function enforceStrictHybridBriefGate(
     riskRewardCheck: {
       ...brief.riskRewardCheck,
       acceptable: false,
-      ratio: `${brief.riskRewardCheck.ratio} (Blocked — <80% Gate)`,
+      ratio: brief.riskRewardCheck.ratio.includes("Blocked")
+        ? brief.riskRewardCheck.ratio
+        : `${brief.riskRewardCheck.ratio} (Blocked — <80% Gate)`,
     },
     howToPlaceTrade: {
       ...brief.howToPlaceTrade,
-      orderType: "NO TRADE — Stand Aside (Fails 80% Institutional Gate)",
-      recommendedUnits: "0 units (Do NOT enter)",
+      orderType: "NO TRADE — Do NOT Enter (Fails 80–100% Accuracy Gate)",
+      recommendedUnits: "0 units (Stand aside — own risk if entered)",
     },
     holdingPeriod: {
       type: "None",
       approximateDuration: "None while waiting",
-      reasoningAndExample: "Setup rejected under DPX strict 80%+ institutional conviction gate.",
+      reasoningAndExample:
+        "Setup rejected under DPX strict 80–100% institutional conviction gate. Entering anyway is strictly at your own risk.",
     },
     riskNotes: `${firmBlockReason} ${brief.riskNotes}`.trim(),
     summary: `${firmBlockReason}\n\n${brief.summary}`.trim(),
