@@ -58,9 +58,9 @@ export const PROVIDER_CATALOG: Record<AiProviderId, AiProviderMetadata> = {
     docsUrl: "https://aistudio.google.com/apikey",
     defaultModel: GEMINI_MODEL,
     visionModel: GEMINI_MODEL,
-    presetModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-4-neon"],
+    presetModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
     capabilities: { vision: true, tools: true, structuredJson: true, webSearch: true },
-    notes: "Official @google/genai SDK with native Search grounding, Vision, and structured schema.",
+    notes: "Official @google/genai SDK with Search grounding, Vision, structured JSON, and automatic Flash-Lite fallback.",
   },
   openrouter: {
     id: "openrouter",
@@ -210,6 +210,39 @@ export function isModelNotFoundError(err: unknown): boolean {
   return /model[_ ]not[_ ]found|does not exist|decommissioned|no longer supported|not found.*model/i.test(
     msg
   );
+}
+
+export function isQuotaOrRateLimitError(err: unknown): boolean {
+  const e = err as ProviderHttpError | undefined;
+  const status = typeof e?.status === "number" ? e.status : Number(e?.code);
+  if (status === 429) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b429\b|RESOURCE_EXHAUSTED|quota|rate[ _-]?limit/i.test(msg);
+}
+
+export function formatProviderErrorMessage(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err || "")).trim();
+  if (!raw) return "Unexpected AI provider error.";
+  const jsonStart = raw.indexOf("{");
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart)) as {
+        code?: number;
+        error?: { code?: number; message?: string; status?: string };
+        message?: string;
+        detail?: string;
+      };
+      const inner = parsed?.error?.message || parsed?.message || parsed?.detail;
+      if (typeof inner === "string" && inner.trim()) {
+        const cleanInner = inner.replace(/\s+/g, " ").trim();
+        const code = parsed?.error?.code ?? parsed?.code;
+        return code ? `HTTP ${code}: ${cleanInner}` : cleanInner;
+      }
+    } catch {
+      // keep raw cleanup below
+    }
+  }
+  return raw.replace(/\s+/g, " ").trim();
 }
 
 function isTransientStatusOrMsg(err: unknown): boolean {
@@ -447,24 +480,30 @@ async function geminiGenerateWithTransientRetry(
   ai: GoogleGenAI,
   request: Parameters<GoogleGenAI["models"]["generateContent"]>[0],
   allowModelFallback: boolean
-) {
+): Promise<{ resp: Awaited<ReturnType<GoogleGenAI["models"]["generateContent"]>>; actualModel: string }> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      return await ai.models.generateContent(request);
+      const resp = await ai.models.generateContent(request);
+      return { resp, actualModel: request.model };
     } catch (err) {
       lastError = err;
       if (!isTransientStatusOrMsg(err) || attempt === 1) break;
       await new Promise((r) => setTimeout(r, 750));
     }
   }
-  if (allowModelFallback && request.model === GEMINI_MODEL && isTransientStatusOrMsg(lastError)) {
+  if (
+    allowModelFallback &&
+    request.model === GEMINI_MODEL &&
+    (isTransientStatusOrMsg(lastError) || isQuotaOrRateLimitError(lastError))
+  ) {
     try {
-      console.warn(`[Gemini] ${GEMINI_MODEL} unavailable; trying ${GEMINI_FALLBACK_MODEL}`);
-      return await ai.models.generateContent({
+      console.warn(`[Gemini] ${GEMINI_MODEL} unavailable/rate-limited; trying ${GEMINI_FALLBACK_MODEL}`);
+      const resp = await ai.models.generateContent({
         ...request,
         model: GEMINI_FALLBACK_MODEL,
       });
+      return { resp, actualModel: GEMINI_FALLBACK_MODEL };
     } catch (fbErr) {
       const msg = fbErr instanceof Error ? fbErr.message : String(fbErr);
       if (/\b400\b|INVALID_ARGUMENT|not supported/i.test(msg)) {
@@ -729,7 +768,7 @@ export async function runProviderStructuredJson<T>(params: {
         }
         parts.push({ text: params.userPrompt });
 
-        const resp = await geminiGenerateWithTransientRetry(
+        const { resp, actualModel } = await geminiGenerateWithTransientRetry(
           ai,
           {
             model: activeModel,
@@ -745,7 +784,7 @@ export async function runProviderStructuredJson<T>(params: {
 
         return {
           result: safeParseProviderJson<T>(resp.text, `${candidate.label} (${params.label})`),
-          actualModel: activeModel,
+          actualModel,
         };
       }
 
@@ -904,12 +943,13 @@ export async function runProviderChatWithTools(params: {
         const allSources: GroundedSourceLink[] = [];
         const seenUris = new Set<string>();
         let finalText = "";
+        let currentGeminiModel = model;
 
         for (let step = 0; step < 4; step++) {
-          const resp = await geminiGenerateWithTransientRetry(
+          const gen = await geminiGenerateWithTransientRetry(
             ai,
             {
-              model,
+              model: currentGeminiModel,
               contents,
               config: {
                 systemInstruction: params.systemInstruction,
@@ -919,6 +959,8 @@ export async function runProviderChatWithTools(params: {
             },
             true
           );
+          currentGeminiModel = gen.actualModel;
+          const resp = gen.resp;
 
           for (const s of extractGeminiSources(resp)) {
             if (!seenUris.has(s.uri)) {
@@ -957,7 +999,7 @@ export async function runProviderChatWithTools(params: {
 
         return {
           result: { text: finalText, sources: allSources },
-          actualModel: model,
+          actualModel: currentGeminiModel,
         };
       }
 
@@ -1107,17 +1149,21 @@ export async function pingAiProvider(providerId: AiProviderId): Promise<{
   try {
     if (providerId === "gemini") {
       const ai = createGeminiClient(apiKey);
-      const resp = await ai.models.generateContent({
-        model,
-        contents: "Reply with OK.",
-      });
+      const { resp, actualModel } = await geminiGenerateWithTransientRetry(
+        ai,
+        {
+          model,
+          contents: "Reply with OK.",
+        },
+        true
+      );
       return {
         ok: true,
         providerId,
         label: meta.label,
-        model,
+        model: actualModel,
         latencyMs: Date.now() - start,
-        detail: `Connected (${(resp.text || "OK").trim().slice(0, 40)})`,
+        detail: `Connected via ${actualModel} (${(resp.text || "OK").trim().slice(0, 40)})`,
       };
     }
 

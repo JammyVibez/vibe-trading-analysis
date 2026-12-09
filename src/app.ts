@@ -14,7 +14,11 @@ import {
   getRadarStatusForUser,
   runAutonomousAiMarketScanForUser,
 } from "./server/aiAlertEngine.js";
-import { listAiProvidersStatus, pingAiProvider } from "./server/aiProviders.js";
+import {
+  formatProviderErrorMessage,
+  listAiProvidersStatus,
+  pingAiProvider,
+} from "./server/aiProviders.js";
 import {
   BacktestDirection,
   compareStrategiesOnLiveMarket,
@@ -160,32 +164,33 @@ function parsePreferredExchange(raw: unknown): PreferredExchange {
 }
 
 function mapApiError(err: unknown): { status: number; detail: string } {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes("No enabled AI provider") || msg.includes("GEMINI_API_KEY is not configured")) {
-    return { status: 503, detail: msg };
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const cleanMsg = formatProviderErrorMessage(err);
+  if (rawMsg.includes("No enabled AI provider") || rawMsg.includes("GEMINI_API_KEY is not configured")) {
+    return { status: 503, detail: cleanMsg };
   }
-  if (msg.includes("Please specify a symbol") || msg.includes("Unsupported") || msg.includes("Could not load")) {
-    return { status: 400, detail: msg };
+  if (rawMsg.includes("Please specify a symbol") || rawMsg.includes("Unsupported") || rawMsg.includes("Could not load")) {
+    return { status: 400, detail: cleanMsg };
   }
-  if (/\b503\b|UNAVAILABLE|high demand|overloaded/i.test(msg)) {
+  if (/\b503\b|UNAVAILABLE|high demand|overloaded/i.test(rawMsg)) {
     return {
       status: 503,
-      detail: `${msg} (Add backup AI keys like OPENROUTER_API_KEY or GROQ_API_KEY in Settings > Secrets for automatic failover.)`,
+      detail: `${cleanMsg} (Add backup AI keys like OPENROUTER_API_KEY or GROQ_API_KEY in Settings > Secrets for automatic failover.)`,
     };
   }
-  if (/\b429\b|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+  if (/\b429\b|RESOURCE_EXHAUSTED|quota/i.test(rawMsg)) {
     return {
       status: 429,
-      detail: `${msg} (Add another AI provider key in Settings > Secrets or change provider priority in AI Routing.)`,
+      detail: `AI Quota / Rate Limit (429): ${cleanMsg} Wait ~60s, select a billing-enabled GEMINI_API_KEY in Settings > Secrets, switch Gemini to gemini-3.1-flash-lite, or place Groq/OpenRouter first in AI Routing.`,
     };
   }
-  if (/401|402|403|API_KEY_INVALID|PERMISSION_DENIED|API key/i.test(msg)) {
+  if (/401|402|403|API_KEY_INVALID|PERMISSION_DENIED|API key/i.test(rawMsg)) {
     return {
       status: 502,
-      detail: `AI provider auth/billing error: ${msg}. Verify your provider secret in Settings > Secrets.`,
+      detail: `AI provider auth/billing error: ${cleanMsg}. Verify your provider secret in Settings > Secrets.`,
     };
   }
-  return { status: 500, detail: msg || "Unexpected server error" };
+  return { status: 500, detail: cleanMsg || "Unexpected server error" };
 }
 
 export function attachFinalErrorHandler(app: Express): void {

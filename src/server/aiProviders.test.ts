@@ -6,8 +6,10 @@ import {
   convertDeclarationsToAnthropicTools,
   convertDeclarationsToOpenAiTools,
   convertGeminiSchemaToJsonSchema,
+  formatProviderErrorMessage,
   isFailoverWorthyError,
   isModelNotFoundError,
+  isQuotaOrRateLimitError,
   normalizeProviderModel,
   ProviderHttpError,
   runWithProviderFailover,
@@ -206,4 +208,10 @@ test("normalizeProviderModel migrates deprecated Groq model overrides and detect
   );
   assert.equal(isModelNotFoundError(err404), true);
   assert.equal(isFailoverWorthyError(err404), true);
+
+  const raw429 = new Error(
+    'error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED"}'
+  );
+  assert.equal(isQuotaOrRateLimitError(raw429), true);
+  assert.match(formatProviderErrorMessage(raw429), /^HTTP 429: You exceeded your current quota/);
 });

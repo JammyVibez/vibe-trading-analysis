@@ -1,5 +1,9 @@
 import { Type } from "@google/genai";
-import { listAiProvidersStatus, runProviderStructuredJson } from "./aiProviders.js";
+import {
+  isQuotaOrRateLimitError,
+  listAiProvidersStatus,
+  runProviderStructuredJson,
+} from "./aiProviders.js";
 import { IctAnalysisReport, runLiveIctAnalysis } from "./ictEngine.js";
 import {
   addNotification,
@@ -42,6 +46,7 @@ export interface RadarStatusSnapshot {
 const lastStatusByUser = new Map<string, RadarStatusSnapshot>();
 const activeUserScans = new Set<string>();
 let globalSweepRunning = false;
+let radarAiQuotaCooldownUntil = 0;
 
 function formatPriceClean(n: number | null | undefined): string {
   if (typeof n !== "number" || !Number.isFinite(n)) return "—";
@@ -298,7 +303,8 @@ export async function runAutonomousAiMarketScanForUser(
     >();
 
     const aiStatus = listAiProvidersStatus();
-    if (candidates.length > 0 && aiStatus.configuredCount > 0) {
+    const inBackgroundCooldown = !options?.manual && Date.now() < radarAiQuotaCooldownUntil;
+    if (candidates.length > 0 && aiStatus.configuredCount > 0 && !inBackgroundCooldown) {
       try {
         const candidateBriefs = candidates.map((c) => {
           const r = c.report;
@@ -363,6 +369,9 @@ export async function runAutonomousAiMarketScanForUser(
           }
         }
       } catch (err) {
+        if (isQuotaOrRateLimitError(err)) {
+          radarAiQuotaCooldownUntil = Date.now() + 30 * 60_000;
+        }
         console.warn(
           "[AI Market Radar] AI review fallback to deterministic ICT+Quant:",
           err instanceof Error ? err.message : String(err)
