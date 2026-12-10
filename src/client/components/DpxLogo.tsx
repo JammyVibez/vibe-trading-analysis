@@ -42,27 +42,27 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="dpxGoldGrad" x1="6" y1="38" x2="42" y2="8" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#B8831A" />
-          <stop offset="50%" stopColor="#E6B951" />
-          <stop offset="100%" stopColor="#F5D37A" />
+        <linearGradient id="dpxBrandGrad" x1="6" y1="38" x2="42" y2="8" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#0B847A" />
+          <stop offset="50%" stopColor="#17C6B8" />
+          <stop offset="100%" stopColor="#5EEAD4" />
         </linearGradient>
       </defs>
       {/* Rising candlesticks / bars */}
-      <rect x="8" y="27" width="5" height="11" rx="1.2" fill="url(#dpxGoldGrad)" fillOpacity="0.82" />
-      <rect x="16" y="22" width="5" height="16" rx="1.2" fill="url(#dpxGoldGrad)" fillOpacity="0.92" />
-      <rect x="24" y="16" width="5" height="22" rx="1.2" fill="url(#dpxGoldGrad)" />
+      <rect x="8" y="27" width="5" height="11" rx="1.2" fill="url(#dpxBrandGrad)" fillOpacity="0.82" />
+      <rect x="16" y="22" width="5" height="16" rx="1.2" fill="url(#dpxBrandGrad)" fillOpacity="0.92" />
+      <rect x="24" y="16" width="5" height="22" rx="1.2" fill="url(#dpxBrandGrad)" />
       {/* Bold sweeping arrow */}
       <path
         d="M7 28L18 19L24 23L39 9"
-        stroke="url(#dpxGoldGrad)"
+        stroke="url(#dpxBrandGrad)"
         strokeWidth="3.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M30 9H39V18"
-        stroke="url(#dpxGoldGrad)"
+        stroke="url(#dpxBrandGrad)"
         strokeWidth="3.6"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -75,12 +75,12 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
       <div className="inline-flex flex-col items-center text-center select-none">
         <div className={`${boxSize} flex items-center justify-center mb-1.5`}>{svgIcon}</div>
         <div
-          className={`${textSize} font-display font-bold bg-gradient-to-b from-[#F5D37A] via-[#D6A63D] to-[#9E7116] bg-clip-text text-transparent`}
+          className={`${textSize} font-display font-bold bg-gradient-to-b from-[#5EEAD4] via-[#17C6B8] to-[#0B847A] bg-clip-text text-transparent`}
         >
           DPX
         </div>
         {showSubtitle && (
-          <div className="mt-1 text-xs sm:text-sm font-medium text-[#5C6472] dark:text-[#9299A3]">
+          <div className="mt-1 text-xs sm:text-sm font-medium text-[#5C6472] dark:text-[#8B93A1]">
             {subtitle}
           </div>
         )}
@@ -91,7 +91,7 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
   return (
     <div className="inline-flex items-center gap-2.5 shrink-0 select-none min-w-0">
       <div
-        className={`${boxSize} rounded-xl bg-[#0D1016] dark:bg-[#111317] border border-[#D6A63D]/30 flex items-center justify-center p-1.5 shadow-xs shrink-0`}
+        className={`${boxSize} rounded-xl bg-[#0D1016] dark:bg-[#0E1014] border border-[#17C6B8]/30 flex items-center justify-center p-1.5 shadow-xs shrink-0`}
       >
         {svgIcon}
       </div>
@@ -101,13 +101,13 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
           <div
             className={`${textSize} font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] flex items-center gap-1.5 whitespace-nowrap`}
           >
-            <span className="text-[#C69122] dark:text-[#D6A63D]">DPX</span>
-            <span className="font-semibold text-[#5C6472] dark:text-[#9299A3] text-xs sm:text-sm hidden min-[420px]:inline">
+            <span className="text-[#0B847A] dark:text-[#17C6B8]">DPX</span>
+            <span className="font-semibold text-[#5C6472] dark:text-[#8B93A1] text-xs sm:text-sm hidden min-[420px]:inline">
               Academy &amp; Signals
             </span>
           </div>
           {showSubtitle && (
-            <div className="text-[11px] font-medium text-[#0E9F93] dark:text-[#17C6B8] whitespace-nowrap truncate">
+            <div className="text-[11px] font-medium text-[#0B847A] dark:text-[#17C6B8] whitespace-nowrap truncate">
               {subtitle}
             </div>
           )}

@@ -139,7 +139,7 @@ export const BacktestView: React.FC = () => {
 
       <form
         onSubmit={handleRun}
-        className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-5 space-y-4"
+        className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -329,7 +329,7 @@ export const BacktestView: React.FC = () => {
       </form>
 
       {comparison && (
-        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] overflow-hidden">
           <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -412,7 +412,7 @@ export const BacktestView: React.FC = () => {
       {result && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-6 gap-px bg-neutral-200 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden">
-            <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-4 bg-white dark:bg-[#0E1014]">
               <div className="text-xs text-neutral-500 dark:text-neutral-400">Total Return</div>
               <div
                 className={`text-xl font-bold font-mono tabular-nums mt-1 ${
@@ -427,7 +427,7 @@ export const BacktestView: React.FC = () => {
                 Final ${result.metrics.final_value.toLocaleString()}
               </div>
             </div>
-            <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-4 bg-white dark:bg-[#0E1014]">
               <div className="text-xs text-neutral-500 dark:text-neutral-400">Buy &amp; Hold</div>
               <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {(result.metrics.benchmark_return * 100).toFixed(2)}%
@@ -436,7 +436,7 @@ export const BacktestView: React.FC = () => {
                 {result.bars_tested} bars · {result.source}
               </div>
             </div>
-            <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-4 bg-white dark:bg-[#0E1014]">
               <div className="text-xs text-neutral-500 dark:text-neutral-400">Profit Factor · Avg R:R</div>
               <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {result.metrics.profit_factor !== undefined
@@ -449,7 +449,7 @@ export const BacktestView: React.FC = () => {
                 Avg {result.metrics.avg_rr_achieved ?? "—"}R · Sharpe {result.metrics.sharpe}
               </div>
             </div>
-            <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-4 bg-white dark:bg-[#0E1014]">
               <div className="text-xs text-neutral-500 dark:text-neutral-400">Max Drawdown</div>
               <div className="text-xl font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400 mt-1">
                 {(result.metrics.max_drawdown * 100).toFixed(2)}%
@@ -458,7 +458,7 @@ export const BacktestView: React.FC = () => {
                 SL {result.config?.stop_loss_atr ?? 1.5}x ATR · TP {result.config?.take_profit_rr ?? 2}R
               </div>
             </div>
-            <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-4 bg-white dark:bg-[#0E1014]">
               <div className="text-xs text-neutral-500 dark:text-neutral-400">Win Rate · Freq</div>
               <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {(result.metrics.win_rate * 100).toFixed(1)}%
@@ -467,7 +467,7 @@ export const BacktestView: React.FC = () => {
                 {result.metrics.trade_count} trades ({result.metrics.setup_frequency_pct ?? 0}% bars)
               </div>
             </div>
-            <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-4 bg-white dark:bg-[#0E1014]">
               <div className="text-xs text-neutral-500 dark:text-neutral-400">False Positives &amp; Fees</div>
               <div className="text-xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
                 {result.metrics.false_positives ?? 0} ({result.metrics.false_positive_rate ?? 0}%)
@@ -478,7 +478,7 @@ export const BacktestView: React.FC = () => {
             </div>
           </div>
 
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
               <span className="font-semibold text-neutral-900 dark:text-neutral-100">
                 Equity Curve vs. Buy &amp; Hold ({result.symbol} · {result.timeframe.toUpperCase()} ·{" "}
@@ -491,7 +491,7 @@ export const BacktestView: React.FC = () => {
             <EquityCurveChart curve={result.equity_curve} />
           </div>
 
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] overflow-hidden">
             <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Trade Log ({result.trade_log.length})
             </div>

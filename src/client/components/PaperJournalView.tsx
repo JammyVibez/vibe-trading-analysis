@@ -307,7 +307,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
     <div className="space-y-6">
       {/* Paper Wallet & Live-Trade Readiness Gate */}
       {wallet && liveReadiness && (
-        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-5 space-y-5">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-5 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
@@ -530,7 +530,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
 
       {/* 2-4 Week Paper Audit KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-px bg-neutral-200 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden">
-        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 bg-white dark:bg-[#0E1014]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Overall Win Rate</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
             {stats.winRate}%
@@ -539,7 +539,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
             {stats.closedTrades} closed · {stats.openTrades} open
           </div>
         </div>
-        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 bg-white dark:bg-[#0E1014]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Expectancy / Trade</div>
           <div
             className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
@@ -553,14 +553,14 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
           </div>
           <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">1% virtual risk model</div>
         </div>
-        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 bg-white dark:bg-[#0E1014]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Aligned Signal Win Rate</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
             {stats.alignedWinRate}%
           </div>
           <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Visual + Quant agree</div>
         </div>
-        <div className="p-4 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 bg-white dark:bg-[#0E1014]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Saved by &quot;Wait&quot;</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-1">
             {stats.savedByWait}
@@ -569,7 +569,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
             {stats.totalWaits} Wait calls logged
           </div>
         </div>
-        <div className="col-span-2 md:col-span-1 p-4 bg-white dark:bg-[#0A0A0A]">
+        <div className="col-span-2 md:col-span-1 p-4 bg-white dark:bg-[#0E1014]">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Total Logged Setups</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
             {stats.totalLogged}
@@ -589,7 +589,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
               className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
                 filter === tab
                   ? "bg-neutral-900 text-white border-neutral-900 dark:bg-emerald-500 dark:text-neutral-950 dark:border-emerald-500"
-                  : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                  : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
               }`}
             >
               {tab === "ALL" ? "All Setups" : tab}
@@ -602,7 +602,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
             type="button"
             disabled={autoCheckBusy}
             onClick={handleAutoCheckOutcomes}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0E1014] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
           >
             {autoCheckBusy ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -615,7 +615,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
           <button
             type="button"
             onClick={() => setShowBrokerSync((v) => !v)}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0E1014] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
             {showBrokerSync ? "Hide Broker Sync" : "Import Broker Fills"}
@@ -640,7 +640,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
 
       {/* Broker CSV Import & Read-Only Exchange API Sync */}
       {showBrokerSync && (
-        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-5 space-y-4">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -752,7 +752,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
       {showForm && (
         <form
           onSubmit={handleCreate}
-          className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 grid grid-cols-1 md:grid-cols-6 gap-3"
+          className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 grid grid-cols-1 md:grid-cols-6 gap-3"
         >
           <input
             type="text"
@@ -815,7 +815,7 @@ export const PaperJournalView: React.FC<PaperJournalViewProps> = ({
       )}
 
       {/* Journal Cards (Mobile) + Table (Desktop) */}
-      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] overflow-hidden">
         {filtered.length === 0 ? (
           <div className="p-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
             No paper journal entries yet. Analyze a chart in <strong>DPX Signal Studio</strong> and click{" "}

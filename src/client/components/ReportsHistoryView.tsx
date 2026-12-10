@@ -48,7 +48,7 @@ export const ReportsHistoryView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
             Historical Analysis Reports
@@ -92,7 +92,7 @@ export const ReportsHistoryView: React.FC = () => {
           <Loader2 className="w-4 h-4 animate-spin mr-2" /> Loading historical reports...
         </div>
       ) : reports.length === 0 ? (
-        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-10 text-center space-y-2">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-10 text-center space-y-2">
           <FileSearch className="w-7 h-7 mx-auto text-neutral-400" />
           <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
             No saved analysis reports yet
@@ -103,7 +103,7 @@ export const ReportsHistoryView: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-5 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden max-h-[640px] overflow-y-auto">
+          <div className="lg:col-span-5 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden max-h-[640px] overflow-y-auto">
             {reports.map((r) => {
               const isSelected = selected?.id === r.id;
               return (
@@ -163,7 +163,7 @@ export const ReportsHistoryView: React.FC = () => {
             })}
           </div>
 
-          <div className="lg:col-span-7 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-4">
+          <div className="lg:col-span-7 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-4">
             {selected && (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-200 dark:border-neutral-800">

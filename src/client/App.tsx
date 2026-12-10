@@ -97,14 +97,15 @@ const NAV_ITEMS: Array<{
 ];
 
 const MOBILE_BAR_TABS: Array<{
-  id: "home" | "community" | "signals" | "academy";
+  id: "home" | "community" | "stream" | "academy" | "challenges";
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "home", label: "Home", icon: Home },
-  { id: "community", label: "Community", icon: Users },
-  { id: "signals", label: "Signals", icon: Compass },
+  { id: "community", label: "Messages", icon: MessageSquare },
+  { id: "stream", label: "Stream", icon: Play },
   { id: "academy", label: "Academy", icon: BookOpen },
+  { id: "challenges", label: "Challenges", icon: Award },
 ];
 
 function readPreAuthStorage(): PreAuthOnboardingData | null {
@@ -783,7 +784,7 @@ export const App: React.FC = () => {
         <div className="flex flex-col items-center gap-4">
           <DpxLogo size="lg" stacked />
           <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-dpx-muted">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-gold" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" />
             Restoring your DPX workspace...
           </div>
         </div>
@@ -886,12 +887,12 @@ export const App: React.FC = () => {
               onClick={() => handleNavigate(item.id)}
               className={`w-full min-h-[40px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap ${
                 active
-                  ? "bg-dpx-gold text-black font-semibold"
+                  ? "bg-dpx-teal text-black font-semibold"
                   : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
               }`}
             >
               <span className="flex items-center gap-2.5 truncate">
-                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-gold"}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-teal"}`} />
                 <span className="truncate">{item.label}</span>
               </span>
               {item.id === "journal" && journalStats.totalLogged > 0 && (
@@ -900,7 +901,7 @@ export const App: React.FC = () => {
                 </span>
               )}
               {item.id === "membership" && !isPremium && (
-                <span className={`text-[10px] font-mono font-bold ${active ? "text-black" : "text-dpx-gold"}`}>
+                <span className={`text-[10px] font-mono font-bold ${active ? "text-black" : "text-dpx-teal"}`}>
                   ₦5k
                 </span>
               )}
@@ -930,7 +931,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => handleNavigate("profile")}
-            className="w-full p-2.5 rounded-xl bg-neutral-50 dark:bg-dpx-elevated flex items-center gap-2.5 text-left hover:border-dpx-gold border border-transparent transition cursor-pointer"
+            className="w-full p-2.5 rounded-xl bg-neutral-50 dark:bg-dpx-elevated flex items-center gap-2.5 text-left hover:border-dpx-teal border border-transparent transition cursor-pointer"
           >
             {user.avatarUrl ? (
               <img
@@ -942,7 +943,7 @@ export const App: React.FC = () => {
             ) : (
               <div
                 className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-black shrink-0"
-                style={{ backgroundColor: user.avatarColor || "#D6A63D" }}
+                style={{ backgroundColor: user.avatarColor || "#17C6B8" }}
               >
                 {initials}
               </div>
@@ -977,7 +978,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleNavigate("membership")}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-dpx-gold text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-dpx-teal text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Crown className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Go Premium</span>
@@ -989,10 +990,10 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setAiModalOpen(true)}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
                 title="Admin AI Provider Routing"
               >
-                <Cpu className="w-3.5 h-3.5 text-dpx-gold" />
+                <Cpu className="w-3.5 h-3.5 text-dpx-teal" />
                 <span className="hidden md:inline">AI Routing</span>
               </button>
             )}
@@ -1000,12 +1001,12 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="relative min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold whitespace-nowrap shrink-0 cursor-pointer"
+              className="relative min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Notifications"
             >
-              <Bell className={`w-3.5 h-3.5 ${unreadNotifCount > 0 ? "text-dpx-gold" : ""}`} />
+              <Bell className={`w-3.5 h-3.5 ${unreadNotifCount > 0 ? "text-dpx-teal" : ""}`} />
               {unreadNotifCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-md bg-dpx-gold text-black text-[10px] font-mono font-bold tabular-nums leading-4">
+                <span className="px-1.5 py-0.2 rounded-md bg-dpx-teal text-black text-[10px] font-mono font-bold tabular-nums leading-4">
                   {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
                 </span>
               )}
@@ -1014,10 +1015,20 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Toggle color theme"
             >
               {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMoreSheetOpen((v) => !v)}
+              className="lg:hidden min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-semibold text-neutral-800 dark:text-white hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Explore all DPX tools"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-dpx-teal" />
+              <span>Menu</span>
             </button>
 
             <button
@@ -1031,7 +1042,7 @@ export const App: React.FC = () => {
               ) : (
                 <span
                   className="w-full h-full flex items-center justify-center text-[11px] font-bold text-black"
-                  style={{ backgroundColor: user.avatarColor || "#D6A63D" }}
+                  style={{ backgroundColor: user.avatarColor || "#17C6B8" }}
                 >
                   {initials}
                 </span>
@@ -1128,7 +1139,11 @@ export const App: React.FC = () => {
           )}
 
           {nav === "team_dm" && (
-            <TeamAndMessagesView user={user} initialThreadId={navContext.threadId} />
+            <TeamAndMessagesView
+              user={user}
+              initialThreadId={navContext.threadId}
+              onNavigate={handleNavigate}
+            />
           )}
 
           {nav === "membership" && (
@@ -1194,21 +1209,22 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation (5 Tabs matching reference) */}
+      {/* Mobile Bottom Navigation (5 Tabs matching reference screenshots) */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 border-t border-neutral-200 dark:border-dpx-border bg-white/95 dark:bg-dpx-surface/95 backdrop-blur px-2 grid grid-cols-5 items-center"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 pb-safe border-t border-neutral-200 dark:border-dpx-border bg-white/95 dark:bg-black/95 backdrop-blur px-2 grid grid-cols-5 items-center"
       >
         {MOBILE_BAR_TABS.map((t) => {
           const Icon = t.icon;
-          const active = nav === t.id && !moreSheetOpen;
+          const active =
+            (nav === t.id || (t.id === "community" && nav === "team_dm")) && !moreSheetOpen;
           return (
             <button
               key={t.id}
               type="button"
               onClick={() => handleNavigate(t.id)}
               className={`flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                active ? "text-dpx-gold" : "text-neutral-500 dark:text-dpx-muted"
+                active ? "text-dpx-teal font-semibold" : "text-neutral-500 dark:text-dpx-muted"
               }`}
             >
               <Icon className="w-5 h-5" />
@@ -1216,26 +1232,13 @@ export const App: React.FC = () => {
             </button>
           );
         })}
-
-        <button
-          type="button"
-          onClick={() => setMoreSheetOpen((v) => !v)}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-            moreSheetOpen || !["home", "community", "signals", "academy"].includes(nav)
-              ? "text-dpx-gold"
-              : "text-neutral-500 dark:text-dpx-muted"
-          }`}
-        >
-          <LayoutGrid className="w-5 h-5" />
-          <span>More</span>
-        </button>
       </nav>
 
-      {/* Mobile "More" Drawer Sheet */}
+      {/* Mobile "Explore DPX" Drawer Sheet */}
       {moreSheetOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end">
-          <div className="flex-1 bg-black/60" onClick={() => setMoreSheetOpen(false)} />
-          <div className="rounded-t-3xl border-t border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 pb-8 space-y-4 max-h-[82dvh] overflow-y-auto">
+          <div className="flex-1 bg-black/70" onClick={() => setMoreSheetOpen(false)} />
+          <div className="rounded-t-3xl border-t border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-card p-5 pb-8 space-y-4 max-h-[82dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div className="text-sm font-display font-bold text-neutral-950 dark:text-white">
                 Explore DPX
@@ -1252,7 +1255,7 @@ export const App: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-2.5">
               {visibleNavItems
-                .filter((item) => !["home", "community", "signals", "academy"].includes(item.id))
+                .filter((item) => !["home", "community", "stream", "academy", "challenges"].includes(item.id))
                 .map((item) => {
                   const Icon = item.icon;
                   const active = nav === item.id;
@@ -1263,11 +1266,11 @@ export const App: React.FC = () => {
                       onClick={() => handleNavigate(item.id)}
                       className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 text-xs font-semibold cursor-pointer ${
                         active
-                          ? "bg-dpx-gold text-black border-dpx-gold"
+                          ? "bg-dpx-teal text-black border-dpx-teal"
                           : "border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-neutral-900 dark:text-white"
                       }`}
                     >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-gold"}`} />
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-teal"}`} />
                       <span className="truncate">{item.label}</span>
                     </button>
                   );

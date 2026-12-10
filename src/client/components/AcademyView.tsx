@@ -287,22 +287,22 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveCourseDetail(null)}
-            className="min-h-[40px] inline-flex items-center gap-2 text-xs font-semibold text-[#5C6472] dark:text-[#9299A3] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-2 text-xs font-semibold text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to DPX Academy
           </button>
 
           <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
-            <span className="text-[#5C6472] dark:text-[#9299A3]">
-              Progress: <strong className="text-[#C69122] dark:text-[#D6A63D]">{course.progressPct}%</strong>
+            <span className="text-[#5C6472] dark:text-[#8B93A1]">
+              Progress: <strong className="text-[#0B847A] dark:text-[#17C6B8]">{course.progressPct}%</strong>
             </span>
             {!course.enrolled && !course.locked && (
               <button
                 type="button"
                 disabled={busyAction}
                 onClick={() => void handleEnroll(course.id)}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#D6A63D] text-[#08090B] font-sans font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#17C6B8] text-[#08090B] font-sans font-semibold cursor-pointer"
               >
                 Enroll in Course
               </button>
@@ -318,19 +318,19 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
 
         {/* Completion Certificate Card */}
         {course.progressPct === 100 && (
-          <div className="rounded-2xl border border-[#D6A63D] bg-[#D6A63D]/12 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="rounded-2xl border border-[#17C6B8] bg-[#17C6B8]/12 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#D6A63D] text-[#08090B] flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-[#17C6B8] text-[#08090B] flex items-center justify-center shrink-0">
                 <Award className="w-6 h-6" />
               </div>
               <div>
-                <div className="text-xs font-semibold text-[#C69122] dark:text-[#D6A63D]">
+                <div className="text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8]">
                   Certificate of Completion
                 </div>
                 <div className="text-base font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                   {user.displayName} completed {course.title}
                 </div>
-                <div className="text-xs text-[#5C6472] dark:text-[#9299A3]">
+                <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
                   Instructor: {course.instructorName} · +{course.xpReward} XP earned
                 </div>
               </div>
@@ -340,20 +340,20 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Syllabus Sidebar */}
-          <div className="lg:col-span-4 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-4 space-y-4">
+          <div className="lg:col-span-4 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-4 space-y-4">
             <div>
-              <div className="text-xs text-[#C69122] dark:text-[#D6A63D] font-semibold">
+              <div className="text-xs text-[#0B847A] dark:text-[#17C6B8] font-semibold">
                 {course.category} · {course.level}
               </div>
               <h1 className="text-lg font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] mt-0.5">
                 {course.title}
               </h1>
-              <p className="text-xs text-[#5C6472] dark:text-[#9299A3] mt-1">{course.description}</p>
+              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] mt-1">{course.description}</p>
             </div>
 
             <div className="space-y-3">
               {modules.length === 0 && lessons.length === 0 ? (
-                <div className="text-xs text-[#5C6472] dark:text-[#9299A3]">
+                <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
                   Lessons are being prepared by {course.instructorName}.
                 </div>
               ) : (
@@ -368,7 +368,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   if (modLessons.length === 0) return null;
                   return (
                     <div key={mod.id} className="space-y-1.5">
-                      <div className="text-xs font-semibold text-[#5C6472] dark:text-[#9299A3] px-1">
+                      <div className="text-xs font-semibold text-[#5C6472] dark:text-[#8B93A1] px-1">
                         {mod.title}
                       </div>
                       {modLessons.map((les) => {
@@ -381,13 +381,13 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                             onClick={() => setActiveLessonId(les.id)}
                             className={`w-full rounded-xl border p-3 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                               selected
-                                ? "border-[#D6A63D] bg-[#D6A63D]/10"
-                                : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D]"
+                                ? "border-[#17C6B8] bg-[#17C6B8]/10"
+                                : "border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014]"
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               {les.locked ? (
-                                <Lock className="w-4 h-4 text-[#D6A63D] shrink-0" />
+                                <Lock className="w-4 h-4 text-[#17C6B8] shrink-0" />
                               ) : completed ? (
                                 <CheckCircle2 className="w-4 h-4 text-[#20B879] shrink-0" />
                               ) : (
@@ -397,7 +397,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                                 <div className="text-xs font-semibold text-[#0D1016] dark:text-[#F5F5F5] truncate">
                                   {les.title}
                                 </div>
-                                <div className="text-[11px] text-[#5C6472] dark:text-[#9299A3]">
+                                <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
                                   {les.durationMinutes} min {les.isFreePreview ? "· Free Preview" : ""}
                                 </div>
                               </div>
@@ -415,35 +415,35 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           {/* Active Lesson Player */}
           <div className="lg:col-span-8 space-y-5">
             {!activeLesson ? (
-              <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-8 text-center text-sm text-[#5C6472] dark:text-[#9299A3]">
+              <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-8 text-center text-sm text-[#5C6472] dark:text-[#8B93A1]">
                 Select a lesson from the syllabus to start learning.
               </div>
             ) : activeLesson.locked ? (
-              <div className="rounded-2xl border border-[#D6A63D]/40 bg-[#FFFFFF] dark:bg-[#111317] p-8 text-center space-y-4">
-                <Lock className="w-8 h-8 text-[#D6A63D] mx-auto" />
+              <div className="rounded-2xl border border-[#17C6B8]/40 bg-[#FFFFFF] dark:bg-[#0E1014] p-8 text-center space-y-4">
+                <Lock className="w-8 h-8 text-[#17C6B8] mx-auto" />
                 <h2 className="text-xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                   Premium Course Lesson
                 </h2>
-                <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#9299A3] max-w-md mx-auto">
+                <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#8B93A1] max-w-md mx-auto">
                   Upgrade to DPX Premium (₦5,000/month) to unlock all advanced modules, downloadable frameworks, and mentor Q&amp;A.
                 </p>
                 <button
                   type="button"
                   onClick={() => onNavigate("membership")}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-xs font-semibold cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-xs font-semibold cursor-pointer"
                 >
                   Upgrade Now
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             ) : (
-              <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-5 sm:p-6 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E3E7EE] dark:border-[#292D34]">
+              <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-5 sm:p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E3E7EE] dark:border-[#20242C]">
                   <div>
                     <h2 className="text-xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                       {activeLesson.title}
                     </h2>
-                    <div className="text-xs text-[#5C6472] dark:text-[#9299A3] mt-0.5 flex items-center gap-2">
+                    <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] mt-0.5 flex items-center gap-2">
                       <Clock className="w-3.5 h-3.5" />
                       <span>{activeLesson.durationMinutes} min</span>
                     </div>
@@ -455,7 +455,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                     className={`min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                       completedLessonIds.includes(activeLesson.id)
                         ? "bg-[#20B879]/15 text-[#169C65] dark:text-[#20B879] border border-[#20B879]/40"
-                        : "bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B]"
+                        : "bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B]"
                     }`}
                   >
                     <CheckCircle2 className="w-4 h-4" />
@@ -465,7 +465,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
 
                 {/* Video Player */}
                 {videoInfo.kind === "iframe" && (
-                  <div className="aspect-video rounded-2xl overflow-hidden border border-[#E3E7EE] dark:border-[#292D34] bg-black">
+                  <div className="aspect-video rounded-2xl overflow-hidden border border-[#E3E7EE] dark:border-[#20242C] bg-black">
                     <iframe
                       src={videoInfo.src}
                       title={activeLesson.title}
@@ -475,7 +475,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   </div>
                 )}
                 {videoInfo.kind === "video" && (
-                  <div className="aspect-video rounded-2xl overflow-hidden border border-[#E3E7EE] dark:border-[#292D34] bg-black">
+                  <div className="aspect-video rounded-2xl overflow-hidden border border-[#E3E7EE] dark:border-[#20242C] bg-black">
                     <video src={videoInfo.src} controls className="w-full h-full" />
                   </div>
                 )}
@@ -483,7 +483,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                 {/* Lesson Prose */}
                 <div className="space-y-3 text-sm leading-relaxed text-[#0D1016] dark:text-[#F5F5F5]">
                   {activeLesson.summary && (
-                    <p className="font-medium text-[#5C6472] dark:text-[#9299A3]">
+                    <p className="font-medium text-[#5C6472] dark:text-[#8B93A1]">
                       {activeLesson.summary}
                     </p>
                   )}
@@ -493,7 +493,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                 </div>
 
                 {/* Personal Lesson Notes */}
-                <div className="pt-4 border-t border-[#E3E7EE] dark:border-[#292D34] space-y-2.5">
+                <div className="pt-4 border-t border-[#E3E7EE] dark:border-[#20242C] space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="text-xs font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
                       Your Personal Lesson Notes
@@ -509,21 +509,21 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                     value={noteDraft}
                     onChange={(e) => setNoteDraft(e.target.value)}
                     placeholder="Write key takeaways from this lesson..."
-                    className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-3 text-xs text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D]"
+                    className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] p-3 text-xs text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#17C6B8]"
                   />
                   <button
                     type="button"
                     disabled={busyAction}
                     onClick={() => void handleSaveNote()}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] text-xs font-semibold hover:border-[#D6A63D] cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] text-xs font-semibold hover:border-[#17C6B8] cursor-pointer"
                   >
-                    <Save className="w-3.5 h-3.5 text-[#D6A63D]" />
+                    <Save className="w-3.5 h-3.5 text-[#17C6B8]" />
                     Save Note
                   </button>
                 </div>
 
                 {/* Lesson Q&A */}
-                <div className="pt-4 border-t border-[#E3E7EE] dark:border-[#292D34] space-y-3">
+                <div className="pt-4 border-t border-[#E3E7EE] dark:border-[#20242C] space-y-3">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
                     <MessageSquare className="w-3.5 h-3.5 text-[#17C6B8]" />
                     Lesson Q&amp;A ({activeLesson.questions.length})
@@ -532,17 +532,17 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   {activeLesson.questions.map((q) => (
                     <div
                       key={q.id}
-                      className="rounded-xl bg-[#F8F9FB] dark:bg-[#15181D] p-3 space-y-2 text-xs"
+                      className="rounded-xl bg-[#F8F9FB] dark:bg-[#0E1014] p-3 space-y-2 text-xs"
                     >
                       <div>
                         <span className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
                           {q.userName} ({formatRoleLabel(q.userRole)}):
                         </span>{" "}
-                        <span className="text-[#5C6472] dark:text-[#9299A3]">{q.question}</span>
+                        <span className="text-[#5C6472] dark:text-[#8B93A1]">{q.question}</span>
                       </div>
                       {q.answer && (
                         <div className="rounded-lg bg-[#17C6B8]/10 p-2.5 text-[#0D1016] dark:text-[#F5F5F5]">
-                          <strong className="text-[#0E9F93] dark:text-[#17C6B8]">
+                          <strong className="text-[#0B847A] dark:text-[#17C6B8]">
                             {q.answeredByName || "DPX Instructor"}:
                           </strong>{" "}
                           {q.answer}
@@ -557,12 +557,12 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                       value={questionDraft}
                       onChange={(e) => setQuestionDraft(e.target.value)}
                       placeholder="Ask the instructor a question about this lesson..."
-                      className="flex-1 min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs focus:outline-none focus:border-[#D6A63D]"
+                      className="flex-1 min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-3 text-xs focus:outline-none focus:border-[#17C6B8]"
                     />
                     <button
                       type="submit"
                       disabled={busyAction || !questionDraft.trim()}
-                      className="min-h-[40px] min-w-[40px] rounded-xl bg-[#D6A63D] text-[#08090B] inline-flex items-center justify-center cursor-pointer"
+                      className="min-h-[40px] min-w-[40px] rounded-xl bg-[#17C6B8] text-[#08090B] inline-flex items-center justify-center cursor-pointer"
                     >
                       <Send className="w-4 h-4" />
                     </button>
@@ -580,9 +580,9 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-20 lg:pb-6">
       {/* Hero Banner */}
-      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#111317] text-[#F5F5F5] overflow-hidden grid grid-cols-1 md:grid-cols-12 items-center">
+      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#0E1014] text-[#F5F5F5] overflow-hidden grid grid-cols-1 md:grid-cols-12 items-center">
         <div className="md:col-span-7 p-6 sm:p-8 space-y-3">
-          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#D6A63D]">
+          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#17C6B8]">
             DPX Academy
           </div>
           <h1 className="text-2xl sm:text-3xl font-display font-bold leading-tight text-balance">
@@ -606,7 +606,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
 
       {/* Tabs & Filters */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] self-start">
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] self-start">
           {[
             { id: "courses" as const, label: "Courses" },
             { id: "my_learning" as const, label: "My Learning" },
@@ -617,8 +617,8 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
               onClick={() => setTab(item.id)}
               className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 tab === item.id
-                  ? "bg-[#D6A63D] text-[#08090B]"
-                  : "text-[#5C6472] dark:text-[#9299A3]"
+                  ? "bg-[#17C6B8] text-[#08090B]"
+                  : "text-[#5C6472] dark:text-[#8B93A1]"
               }`}
             >
               {item.label}
@@ -626,7 +626,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           ))}
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] self-start">
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] self-start">
           {(["all", "free", "premium"] as const).map((t) => (
             <button
               key={t}
@@ -634,8 +634,8 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
               onClick={() => setTierFilter(t)}
               className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${
                 tierFilter === t
-                  ? "bg-[#F1F3F7] dark:bg-[#1C2026] text-[#0D1016] dark:text-[#F5F5F5]"
-                  : "text-[#5C6472] dark:text-[#9299A3]"
+                  ? "bg-[#F1F3F7] dark:bg-[#161920] text-[#0D1016] dark:text-[#F5F5F5]"
+                  : "text-[#5C6472] dark:text-[#8B93A1]"
               }`}
             >
               {t}
@@ -652,8 +652,8 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
             onClick={() => setCategory(cat)}
             className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
               category === cat
-                ? "bg-[#17C6B8]/15 text-[#0E9F93] dark:text-[#17C6B8] border border-[#17C6B8]/40"
-                : "border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3]"
+                ? "bg-[#17C6B8]/15 text-[#0B847A] dark:text-[#17C6B8] border border-[#17C6B8]/40"
+                : "border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] text-[#5C6472] dark:text-[#8B93A1]"
             }`}
           >
             {cat}
@@ -667,19 +667,19 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           {[0, 1, 2].map((n) => (
             <div
               key={n}
-              className="h-44 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] animate-pulse"
+              className="h-44 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] "
             />
           ))}
         </div>
       ) : filteredCourses.length === 0 ? (
-        <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] p-10 text-center space-y-2">
-          <GraduationCap className="w-8 h-8 text-[#D6A63D] mx-auto" />
+        <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-10 text-center space-y-2">
+          <GraduationCap className="w-8 h-8 text-[#17C6B8] mx-auto" />
           <div className="text-base font-display font-semibold">
             {tab === "my_learning"
               ? "You have not enrolled in any courses yet"
               : "No courses published in this track yet"}
           </div>
-          <p className="text-xs text-[#5C6472] dark:text-[#9299A3] max-w-md mx-auto">
+          <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] max-w-md mx-auto">
             DPX Instructors and Admins publish structured courses from the Admin Academy CMS.
           </p>
         </div>
@@ -688,36 +688,36 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           {filteredCourses.map((course) => (
             <div
               key={course.id}
-              className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] p-5 flex flex-col justify-between gap-4"
+              className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-5 flex flex-col justify-between gap-4"
             >
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-xs text-[#5C6472] dark:text-[#9299A3]">
+                <div className="flex items-center justify-between text-xs text-[#5C6472] dark:text-[#8B93A1]">
                   <span>
                     {course.category} · {course.level}
                   </span>
-                  <span className="font-semibold text-[#C69122] dark:text-[#D6A63D]">
+                  <span className="font-semibold text-[#0B847A] dark:text-[#17C6B8]">
                     {course.accessTier === "premium" ? "Premium" : "Free"}
                   </span>
                 </div>
                 <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                   {course.title}
                 </h2>
-                <p className="text-xs text-[#5C6472] dark:text-[#9299A3] line-clamp-2 leading-relaxed">
+                <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] line-clamp-2 leading-relaxed">
                   {course.description}
                 </p>
               </div>
 
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#5C6472] dark:text-[#9299A3]">
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#5C6472] dark:text-[#8B93A1]">
                     <span>
                       {course.lessonCount} lessons · {course.totalMinutes} min
                     </span>
                     <span>{course.progressPct}%</span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#F1F3F7] dark:bg-[#1C2026] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-[#F1F3F7] dark:bg-[#161920] overflow-hidden">
                     <div
-                      className="h-full bg-[#D6A63D] rounded-full"
+                      className="h-full bg-[#17C6B8] rounded-full"
                       style={{ width: `${course.progressPct}%` }}
                     />
                   </div>
@@ -727,7 +727,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigate("membership")}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#D6A63D] text-[#08090B] text-xs font-semibold cursor-pointer"
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#17C6B8] text-[#08090B] text-xs font-semibold cursor-pointer"
                   >
                     <Lock className="w-3.5 h-3.5" />
                     Unlock with Premium
@@ -736,7 +736,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void openCourse(course.id)}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] hover:border-[#D6A63D] text-xs font-semibold cursor-pointer"
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] hover:border-[#17C6B8] text-xs font-semibold cursor-pointer"
                   >
                     <PlayCircle className="w-4 h-4 text-[#17C6B8]" />
                     {course.enrolled ? "Continue Course" : "Open Curriculum"}
@@ -758,15 +758,15 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
             {classes.map((cls) => (
               <div
                 key={cls.id}
-                className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] p-4 flex items-center justify-between gap-3"
+                className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-4 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#D6A63D]/14 text-[#C69122] dark:text-[#D6A63D] flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#17C6B8]/14 text-[#0B847A] dark:text-[#17C6B8] flex items-center justify-center shrink-0">
                     <Calendar className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate">{cls.title}</div>
-                    <div className="text-xs text-[#5C6472] dark:text-[#9299A3] truncate">
+                    <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate">
                       {new Date(cls.scheduledAt).toLocaleString()} · {cls.instructorName}
                     </div>
                   </div>
@@ -776,8 +776,8 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   onClick={() => void handleToggleClassRemind(cls.id)}
                   className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                     cls.reminded
-                      ? "bg-[#17C6B8]/15 text-[#0E9F93] dark:text-[#17C6B8]"
-                      : "bg-[#D6A63D] text-[#08090B]"
+                      ? "bg-[#17C6B8]/15 text-[#0B847A] dark:text-[#17C6B8]"
+                      : "bg-[#17C6B8] text-[#08090B]"
                   }`}
                 >
                   {cls.reminded ? "Reminded" : "Remind Me"}

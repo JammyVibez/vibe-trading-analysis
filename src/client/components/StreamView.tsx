@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
+  CheckCircle2,
   Flag,
+  Flame,
   Heart,
   Lock,
   MessageCircle,
@@ -9,12 +11,19 @@ import {
   Plus,
   Send,
   Share2,
+  Trophy,
   UserCheck,
   UserPlus,
   X,
 } from "lucide-react";
-import { apiRequest, isClientStaffRole } from "../apiClient";
-import { PlatformViewTab, StreamVideoView, UserProfile } from "../types";
+import { apiRequest, formatRoleLabel, isClientStaffRole } from "../apiClient";
+import {
+  CommunityMessageView,
+  CommunitySpaceView,
+  PlatformViewTab,
+  StreamVideoView,
+  UserProfile,
+} from "../types";
 
 interface StreamViewProps {
   user: UserProfile;
@@ -50,9 +59,18 @@ function toEmbedUrl(url: string): { kind: "iframe" | "video"; src: string } {
   return { kind: "video", src: url };
 }
 
+function relativeTimeLabel(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return `${diffSec}s`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
+  return `${Math.floor(diffSec / 86400)}d`;
+}
+
 export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
   const isStaff = isClientStaffRole(user.role);
 
+  const [section, setSection] = useState<"stream" | "stories">("stream");
   const [tab, setTab] = useState<"for_you" | "following" | "educational" | "trending">("for_you");
   const [videos, setVideos] = useState<StreamVideoView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,6 +79,16 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Success Stories (real community space messages)
+  const [storiesSpaceId, setStoriesSpaceId] = useState<string>("");
+  const [stories, setStories] = useState<CommunityMessageView[]>([]);
+  const [storiesLoading, setStoriesLoading] = useState(false);
+  const [followedAuthors, setFollowedAuthors] = useState<Record<string, boolean>>({});
+  const [winComposerOpen, setWinComposerOpen] = useState(false);
+  const [winText, setWinText] = useState("");
+  const [winSubmitting, setWinSubmitting] = useState(false);
+
+  // Staff video upload modal
   const [uploadOpen, setUploadOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newCaption, setNewCaption] = useState("");
@@ -83,9 +111,44 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
     }
   };
 
+  const loadSuccessStories = async () => {
+    setStoriesLoading(true);
+    try {
+      const spRes = await apiRequest<{ spaces: CommunitySpaceView[] }>("/api/community/spaces");
+      const target =
+        (spRes.spaces || []).find(
+          (s) =>
+            s.category === "Success Stories" ||
+            s.name.toLowerCase().includes("success") ||
+            s.id === "spc_success_stories"
+        ) || (spRes.spaces || [])[0];
+      if (!target) {
+        setStories([]);
+        return;
+      }
+      setStoriesSpaceId(target.id);
+      if (!target.locked) {
+        const msgRes = await apiRequest<{ messages: CommunityMessageView[] }>(
+          `/api/community/spaces/${target.id}/messages`
+        );
+        setStories([...(msgRes.messages || [])].reverse());
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStoriesLoading(false);
+    }
+  };
+
   useEffect(() => {
     void loadVideos(tab);
   }, [tab]);
+
+  useEffect(() => {
+    if (section === "stories") {
+      void loadSuccessStories();
+    }
+  }, [section]);
 
   const handleToggleLike = async (videoId: string) => {
     try {
@@ -109,6 +172,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
         `/api/members/${creatorId}/follow`,
         "POST"
       );
+      setFollowedAuthors((prev) => ({ ...prev, [creatorId]: out.following }));
       setVideos((prev) =>
         prev.map((v) =>
           v.creatorId === creatorId ? { ...v, followingCreator: out.following } : v
@@ -189,51 +253,108 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
     }
   };
 
+  const handleReactStory = async (msgId: string, emoji: string) => {
+    if (!storiesSpaceId) return;
+    try {
+      const out = await apiRequest<{ message: CommunityMessageView }>(
+        `/api/community/spaces/${storiesSpaceId}/messages/${msgId}/react`,
+        "POST",
+        { emoji }
+      );
+      setStories((prev) => prev.map((m) => (m.id === msgId ? out.message : m)));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleShareWin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!storiesSpaceId || !winText.trim()) return;
+    setWinSubmitting(true);
+    try {
+      const res = await apiRequest<{ message: CommunityMessageView }>(
+        `/api/community/spaces/${storiesSpaceId}/messages`,
+        "POST",
+        { text: winText.trim() }
+      );
+      setStories((prev) => [res.message, ...prev]);
+      setWinText("");
+      setWinComposerOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWinSubmitting(false);
+    }
+  };
+
   const activeCommentVideo = videos.find((v) => v.id === commentDrawerId) || null;
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 pb-20 lg:pb-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#C69122] dark:text-[#D6A63D]">
-            DPX Stream
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] mt-1">
-            Short Educational Market Clips
-          </h1>
+    <div className="max-w-6xl mx-auto space-y-5 pb-20 lg:pb-6">
+      {/* Top Centered Dual Tabs matching reference Stream & Success Stories screenshot */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="hidden sm:block text-xs font-mono uppercase tracking-wider text-[#17C6B8] font-bold">
+          DPX MEDIA
         </div>
-        {isStaff && (
-          <button
-            type="button"
-            onClick={() => setUploadOpen(true)}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-xs font-semibold cursor-pointer self-start"
-          >
-            <Plus className="w-4 h-4" />
-            Publish Video
-          </button>
-        )}
-      </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {STREAM_TABS.map((t) => (
+        <div className="flex items-center gap-6 mx-auto sm:mx-0">
           <button
-            key={t.id}
             type="button"
-            onClick={() => setTab(t.id)}
-            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
-              tab === t.id
-                ? "bg-[#D6A63D] text-[#08090B]"
-                : "border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3]"
+            onClick={() => setSection("stream")}
+            className={`pb-2 text-sm sm:text-base font-display font-bold relative cursor-pointer transition ${
+              section === "stream"
+                ? "text-[#0D1016] dark:text-white"
+                : "text-[#5C6472] dark:text-[#8B93A1]"
             }`}
           >
-            {t.label}
+            Stream
+            {section === "stream" && (
+              <span className="absolute bottom-0 inset-x-0 h-0.5 rounded-full bg-[#0D1016] dark:bg-white" />
+            )}
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => setSection("stories")}
+            className={`pb-2 text-sm sm:text-base font-display font-bold relative cursor-pointer transition ${
+              section === "stories"
+                ? "text-[#0D1016] dark:text-white"
+                : "text-[#5C6472] dark:text-[#8B93A1]"
+            }`}
+          >
+            Success Stories
+            {section === "stories" && (
+              <span className="absolute bottom-0 inset-x-0 h-0.5 rounded-full bg-[#0D1016] dark:bg-white" />
+            )}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {section === "stories" ? (
+            <button
+              type="button"
+              onClick={() => setWinComposerOpen(true)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#17C6B8] text-black text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Share a Win
+            </button>
+          ) : (
+            isStaff && (
+              <button
+                type="button"
+                onClick={() => setUploadOpen(true)}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#17C6B8] text-black text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Publish Clip
+              </button>
+            )
+          )}
+        </div>
       </div>
 
       {shareNote && (
-        <div className="rounded-xl border border-[#17C6B8]/40 bg-[#17C6B8]/10 px-4 py-2.5 text-xs text-[#0E9F93] dark:text-[#17C6B8]">
+        <div className="rounded-xl border border-[#17C6B8]/40 bg-[#17C6B8]/10 px-4 py-2.5 text-xs text-[#0B847A] dark:text-[#17C6B8]">
           {shareNote}
         </div>
       )}
@@ -244,167 +365,392 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
         </div>
       )}
 
-      {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[0, 1, 2].map((n) => (
-            <div
-              key={n}
-              className="h-72 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] animate-pulse"
-            />
-          ))}
-        </div>
-      ) : videos.length === 0 ? (
-        <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] p-10 text-center space-y-2">
-          <Play className="w-8 h-8 text-[#17C6B8] mx-auto" />
-          <div className="text-base font-display font-semibold">No stream clips in this feed yet</div>
-          <p className="text-xs text-[#5C6472] dark:text-[#9299A3] max-w-md mx-auto">
-            Short-form market structure and trading psychology videos published by DPX Instructors appear here.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {videos.map((vid) => {
-            const media = vid.locked ? null : toEmbedUrl(vid.videoUrl);
-            return (
-              <div
-                key={vid.id}
-                className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] overflow-hidden flex flex-col justify-between"
+      {section === "stream" ? (
+        <>
+          {/* Filter Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {STREAM_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                  tab === t.id
+                    ? "bg-[#17C6B8] text-black font-bold"
+                    : "border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] text-[#5C6472] dark:text-[#8B93A1]"
+                }`}
               >
-                {vid.locked ? (
-                  <div className="aspect-video bg-[#15181D] p-6 flex flex-col items-center justify-center text-center space-y-3">
-                    <Lock className="w-7 h-7 text-[#D6A63D]" />
-                    <div className="text-xs font-semibold text-[#F5F5F5]">Premium Stream Video</div>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate("membership")}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#D6A63D] text-[#08090B] text-xs font-semibold cursor-pointer"
-                    >
-                      Upgrade Now
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : media?.kind === "iframe" ? (
-                  <div className="aspect-video bg-black">
-                    <iframe
-                      src={media.src}
-                      title={vid.title}
-                      className="w-full h-full"
-                      allowFullScreen
-                    />
-                  </div>
-                ) : (
-                  <div className="aspect-video bg-black">
-                    <video
-                      src={media?.src}
-                      poster={vid.thumbnailUrl}
-                      controls
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                )}
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-                <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-[#5C6472] dark:text-[#9299A3]">
-                      <span>{vid.category}</span>
-                      <span>{vid.accessTier === "premium" ? "Premium" : "Open"}</span>
-                    </div>
-                    <h2 className="text-sm font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
-                      {vid.title}
-                    </h2>
-                    {vid.caption && (
-                      <p className="text-xs text-[#5C6472] dark:text-[#9299A3] line-clamp-2">
-                        {vid.caption}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="space-y-3 pt-2 border-t border-[#E3E7EE] dark:border-[#292D34]">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs min-w-0">
-                        <div className="font-semibold text-[#0D1016] dark:text-[#F5F5F5] truncate">
-                          {vid.creatorName}
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {[0, 1, 2].map((n) => (
+                <div
+                  key={n}
+                  className="aspect-[9/14] rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
+                />
+              ))}
+            </div>
+          ) : videos.length === 0 ? (
+            <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-10 text-center space-y-2">
+              <Play className="w-8 h-8 text-[#17C6B8] mx-auto" />
+              <div className="text-base font-display font-semibold">
+                No stream clips in this feed yet
+              </div>
+              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] max-w-md mx-auto">
+                Short-form market structure and trading psychology videos published by DPX Instructors appear here.
+              </p>
+            </div>
+          ) : (
+            /* Vertical 9:16 Reel Cards matching reference video feed */
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {videos.map((vid) => {
+                const media = vid.locked ? null : toEmbedUrl(vid.videoUrl);
+                return (
+                  <div
+                    key={vid.id}
+                    className="relative rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#000000] overflow-hidden aspect-[9/14] flex flex-col justify-between"
+                  >
+                    <div className="absolute inset-0">
+                      {vid.locked ? (
+                        <div className="w-full h-full bg-[#0E1014] p-6 flex flex-col items-center justify-center text-center space-y-3">
+                          <Lock className="w-8 h-8 text-[#17C6B8]" />
+                          <div className="text-sm font-bold text-white">Premium Stream Clip</div>
+                          <button
+                            type="button"
+                            onClick={() => onNavigate("membership")}
+                            className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
+                          >
+                            Upgrade Now
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
                         </div>
-                        <div className="text-[11px] text-[#5C6472] dark:text-[#9299A3]">
-                          @{vid.creatorHandle}
-                        </div>
-                      </div>
-                      {vid.creatorId !== user.id && (
-                        <button
-                          type="button"
-                          onClick={() => void handleFollowCreator(vid.creatorId)}
-                          className={`min-h-[34px] inline-flex items-center gap-1 px-3 rounded-xl text-xs font-semibold cursor-pointer ${
-                            vid.followingCreator
-                              ? "border border-[#E3E7EE] dark:border-[#292D34]"
-                              : "bg-[#D6A63D] text-[#08090B]"
-                          }`}
-                        >
-                          {vid.followingCreator ? (
-                            <>
-                              <UserCheck className="w-3.5 h-3.5" />
-                              Following
-                            </>
-                          ) : (
-                            <>
-                              <UserPlus className="w-3.5 h-3.5" />
-                              Follow
-                            </>
-                          )}
-                        </button>
+                      ) : media?.kind === "iframe" ? (
+                        <iframe
+                          src={media.src}
+                          title={vid.title}
+                          className="w-full h-full"
+                          allowFullScreen
+                        />
+                      ) : (
+                        <video
+                          src={media?.src}
+                          poster={vid.thumbnailUrl}
+                          controls
+                          className="w-full h-full object-cover"
+                        />
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between text-xs text-[#5C6472] dark:text-[#9299A3] tabular-nums">
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleLike(vid.id)}
-                        className={`inline-flex items-center gap-1.5 cursor-pointer ${
-                          vid.likedByMe ? "text-[#E05C65] font-semibold" : "hover:text-[#0D1016] dark:hover:text-[#F5F5F5]"
-                        }`}
-                      >
-                        <Heart className="w-4 h-4" />
-                        {vid.likesCount}
-                      </button>
+                    {/* Top Category Tag */}
+                    <div className="relative z-10 p-3 flex items-center justify-between pointer-events-none">
+                      <span className="px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-xs text-[10px] font-semibold text-[#17C6B8]">
+                        {vid.category}
+                      </span>
+                      {vid.accessTier === "premium" && (
+                        <span className="px-2.5 py-1 rounded-full bg-[#17C6B8] text-black text-[10px] font-bold uppercase">
+                          PRO
+                        </span>
+                      )}
+                    </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setCommentDrawerId(vid.id)}
-                        className="inline-flex items-center gap-1.5 hover:text-[#0D1016] dark:hover:text-[#F5F5F5] cursor-pointer"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        {vid.comments.length}
-                      </button>
+                    {/* Bottom Gradient Overlay + Vertical Action Rail */}
+                    <div className="relative z-10 mt-auto bg-gradient-to-t from-black/95 via-black/65 to-transparent p-4 pt-12 flex items-end justify-between gap-3">
+                      <div className="min-w-0 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-white truncate">
+                            @{vid.creatorHandle}
+                          </span>
+                          {vid.creatorId !== user.id && (
+                            <button
+                              type="button"
+                              onClick={() => void handleFollowCreator(vid.creatorId)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                                vid.followingCreator
+                                  ? "border border-white/30 text-white"
+                                  : "bg-[#17C6B8] text-black"
+                              }`}
+                            >
+                              {vid.followingCreator ? "Following" : "Follow"}
+                            </button>
+                          )}
+                        </div>
+                        <h2 className="text-sm font-display font-bold text-white line-clamp-2">
+                          {vid.title}
+                        </h2>
+                        {vid.caption && (
+                          <p className="text-xs text-neutral-300 line-clamp-2">{vid.caption}</p>
+                        )}
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleShare(vid)}
-                        className="inline-flex items-center gap-1.5 hover:text-[#0D1016] dark:hover:text-[#F5F5F5] cursor-pointer"
-                      >
-                        <Share2 className="w-4 h-4" />
-                        {vid.sharesCount}
-                      </button>
+                      {/* Right Vertical Action Rail */}
+                      <div className="flex flex-col items-center gap-3 text-white text-[11px] font-mono tabular-nums shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleLike(vid.id)}
+                          className="flex flex-col items-center gap-0.5 cursor-pointer"
+                        >
+                          <span
+                            className={`w-10 h-10 rounded-full bg-black/55 backdrop-blur-xs flex items-center justify-center ${
+                              vid.likedByMe ? "text-rose-500" : "text-white"
+                            }`}
+                          >
+                            <Heart className="w-4 h-4" />
+                          </span>
+                          <span>{vid.likesCount}</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleReportVideo(vid)}
-                        aria-label="Report video"
-                        className="hover:text-[#E05C65] cursor-pointer"
-                      >
-                        <Flag className="w-3.5 h-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setCommentDrawerId(vid.id)}
+                          className="flex flex-col items-center gap-0.5 cursor-pointer"
+                        >
+                          <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-xs flex items-center justify-center">
+                            <MessageCircle className="w-4 h-4" />
+                          </span>
+                          <span>{vid.comments.length}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleShare(vid)}
+                          className="flex flex-col items-center gap-0.5 cursor-pointer"
+                        >
+                          <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-xs flex items-center justify-center">
+                            <Share2 className="w-4 h-4" />
+                          </span>
+                          <span>{vid.sharesCount}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleReportVideo(vid)}
+                          aria-label="Report video"
+                          className="w-8 h-8 rounded-full bg-black/55 flex items-center justify-center text-neutral-400 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      ) : (
+        /* Success Stories Twitter/X-style Feed matching Screenshot_20261209-220323 */
+        <div className="max-w-2xl mx-auto space-y-3">
+          <div className="text-center text-xs text-[#5C6472] dark:text-[#8B93A1]">
+            Real wins &amp; milestones from DPX members. Tap to react or share your own.
+          </div>
+
+          {storiesLoading ? (
+            <div className="space-y-3">
+              {[0, 1, 2].map((n) => (
+                <div
+                  key={n}
+                  className="h-32 rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
+                />
+              ))}
+            </div>
+          ) : stories.length === 0 ? (
+            <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-10 text-center space-y-3">
+              <Trophy className="w-8 h-8 text-[#17C6B8] mx-auto" />
+              <div className="text-base font-display font-bold text-[#0D1016] dark:text-white">
+                No success stories posted yet
               </div>
-            );
-          })}
+              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
+                Share your first backtest breakthrough, passed quiz, or disciplined setup review with the DPX community.
+              </p>
+              <button
+                type="button"
+                onClick={() => setWinComposerOpen(true)}
+                className="min-h-[42px] px-5 rounded-full bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
+              >
+                Share First Story
+              </button>
+            </div>
+          ) : (
+            stories.map((st) => {
+              const heartCount = (st.reactions["❤️"] || []).length;
+              const fireCount = (st.reactions["🔥"] || []).length;
+              const clapCount = (st.reactions["👏"] || []).length;
+              const isStaffAuthor = isClientStaffRole(st.userRole);
+              const following = followedAuthors[st.userId];
+              return (
+                <article
+                  key={st.id}
+                  className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-4 sm:p-5 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {st.avatarUrl ? (
+                        <img
+                          src={st.avatarUrl}
+                          alt={st.userName}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <div
+                          className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-black shrink-0"
+                          style={{ backgroundColor: st.avatarColor || "#17C6B8" }}
+                        >
+                          {st.userName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm font-bold text-[#0D1016] dark:text-white truncate">
+                            {st.userName}
+                          </span>
+                          {isStaffAuthor && (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#17C6B8] shrink-0" />
+                          )}
+                          <span className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
+                            @{st.userHandle} · {relativeTimeLabel(st.createdAt)}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
+                          {formatRoleLabel(st.userRole)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {st.userId !== user.id && (
+                      <button
+                        type="button"
+                        onClick={() => void handleFollowCreator(st.userId)}
+                        className={`min-h-[32px] inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold cursor-pointer shrink-0 ${
+                          following
+                            ? "border border-[#E3E7EE] dark:border-[#20242C] text-[#0D1016] dark:text-white"
+                            : "bg-[#17C6B8] text-black"
+                        }`}
+                      >
+                        {following ? (
+                          <>
+                            <UserCheck className="w-3 h-3" />
+                            Following
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3 h-3" />
+                            Follow
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {st.text && (
+                    <p className="text-sm text-[#0D1016] dark:text-neutral-100 whitespace-pre-wrap leading-relaxed">
+                      {st.text}
+                    </p>
+                  )}
+
+                  {st.imageUrl && (
+                    <img
+                      src={st.imageUrl}
+                      alt="Member win screenshot"
+                      referrerPolicy="no-referrer"
+                      className="rounded-2xl max-h-72 object-cover border border-[#E3E7EE] dark:border-[#20242C]"
+                    />
+                  )}
+
+                  <div className="flex items-center justify-between pt-2 border-t border-[#E3E7EE] dark:border-[#20242C] text-xs text-[#5C6472] dark:text-[#8B93A1] tabular-nums">
+                    <button
+                      type="button"
+                      onClick={() => void handleReactStory(st.id, "👏")}
+                      className="inline-flex items-center gap-1.5 hover:text-[#17C6B8] cursor-pointer"
+                    >
+                      <span>👏</span>
+                      <span>{clapCount}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleReactStory(st.id, "🔥")}
+                      className="inline-flex items-center gap-1.5 hover:text-[#17C6B8] cursor-pointer"
+                    >
+                      <Flame className="w-4 h-4" />
+                      <span>{fireCount}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleReactStory(st.id, "❤️")}
+                      className={`inline-flex items-center gap-1.5 cursor-pointer ${
+                        (st.reactions["❤️"] || []).includes(user.id)
+                          ? "text-rose-500 font-semibold"
+                          : "hover:text-rose-500"
+                      }`}
+                    >
+                      <Heart className="w-4 h-4" />
+                      <span>{heartCount}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onNavigate("community")}
+                      className="inline-flex items-center gap-1.5 hover:text-[#17C6B8] cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Open Room</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Share a Win Modal */}
+      {winComposerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleShareWin}
+            className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-display font-bold text-[#0D1016] dark:text-white">
+                Share Your Success Story
+              </h3>
+              <button
+                type="button"
+                onClick={() => setWinComposerOpen(false)}
+                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#20242C] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              rows={4}
+              required
+              value={winText}
+              onChange={(e) => setWinText(e.target.value)}
+              placeholder="Share a disciplined setup, completed module, or learning milestone..."
+              className="w-full rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] p-3.5 text-sm text-[#0D1016] dark:text-white focus:outline-none focus:border-[#17C6B8]"
+            />
+            <button
+              type="submit"
+              disabled={winSubmitting}
+              className="w-full min-h-[44px] rounded-full bg-[#17C6B8] text-black text-xs font-bold cursor-pointer disabled:opacity-60"
+            >
+              {winSubmitting ? "Posting..." : "Post to Success Stories"}
+            </button>
+          </form>
         </div>
       )}
 
       {/* Video Comments Modal */}
       {activeCommentVideo && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-display font-bold truncate">
                 Comments · {activeCommentVideo.title}
@@ -412,26 +758,26 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               <button
                 type="button"
                 onClick={() => setCommentDrawerId(null)}
-                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#292D34] cursor-pointer"
+                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#20242C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="max-h-60 overflow-y-auto space-y-2">
               {activeCommentVideo.comments.length === 0 ? (
-                <div className="text-xs text-[#5C6472] dark:text-[#9299A3]">
+                <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
                   No comments yet. Share your takeaway below.
                 </div>
               ) : (
                 activeCommentVideo.comments.map((c) => (
                   <div
                     key={c.id}
-                    className="rounded-xl bg-[#F8F9FB] dark:bg-[#15181D] p-2.5 text-xs space-y-0.5"
+                    className="rounded-xl bg-[#F8F9FB] dark:bg-[#161920] p-2.5 text-xs space-y-0.5"
                   >
-                    <div className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
+                    <div className="font-semibold text-[#0D1016] dark:text-white">
                       {c.userName}
                     </div>
-                    <div className="text-[#5C6472] dark:text-[#9299A3]">{c.text}</div>
+                    <div className="text-[#5C6472] dark:text-[#8B93A1]">{c.text}</div>
                   </div>
                 ))
               )}
@@ -442,11 +788,11 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
                 placeholder="Add a comment..."
-                className="flex-1 min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+                className="flex-1 min-h-[40px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] px-4 text-xs"
               />
               <button
                 type="submit"
-                className="min-h-[40px] min-w-[40px] rounded-xl bg-[#D6A63D] text-[#08090B] inline-flex items-center justify-center cursor-pointer"
+                className="min-h-[40px] min-w-[40px] rounded-full bg-[#17C6B8] text-black inline-flex items-center justify-center cursor-pointer"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -457,17 +803,17 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
 
       {/* Publish Video Modal (Staff) */}
       {uploadOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handlePublishVideo}
-            className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 space-y-4"
+            className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-display font-bold">Publish DPX Stream Clip</h3>
               <button
                 type="button"
                 onClick={() => setUploadOpen(false)}
-                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#292D34] cursor-pointer"
+                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#20242C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -478,7 +824,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="Video title (e.g. Master Market Structure in 3 Minutes)"
-              className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+              className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] px-3 text-xs"
             />
             <input
               type="url"
@@ -486,13 +832,13 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               value={newVideoUrl}
               onChange={(e) => setNewVideoUrl(e.target.value)}
               placeholder="YouTube, Vimeo, or MP4 video URL"
-              className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+              className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] px-3 text-xs"
             />
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value as StreamVideoView["category"])}
-                className="min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+                className="min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] px-3 text-xs"
               >
                 <option value="Educational">Educational</option>
                 <option value="Market Breakdown">Market Breakdown</option>
@@ -502,7 +848,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               <select
                 value={newTier}
                 onChange={(e) => setNewTier(e.target.value as "free" | "premium")}
-                className="min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+                className="min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] px-3 text-xs"
               >
                 <option value="free">Free</option>
                 <option value="premium">Premium</option>
@@ -513,11 +859,11 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               value={newCaption}
               onChange={(e) => setNewCaption(e.target.value)}
               placeholder="Short takeaway caption..."
-              className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-3 text-xs"
+              className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] p-3 text-xs"
             />
             <button
               type="submit"
-              className="w-full min-h-[44px] rounded-xl bg-[#D6A63D] text-[#08090B] text-xs font-semibold cursor-pointer"
+              className="w-full min-h-[44px] rounded-xl bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
             >
               Publish to DPX Stream
             </button>

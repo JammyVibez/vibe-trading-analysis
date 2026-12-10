@@ -201,7 +201,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
       aria-modal="true"
       aria-labelledby="ai-routing-title"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] shadow-xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] shadow-xl overflow-hidden">
         {/* Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -315,7 +315,7 @@ export const AiRoutingModal: React.FC<AiRoutingModalProps> = ({
                   className={`rounded-xl border p-3.5 space-y-2.5 transition ${
                     isActivePrimary
                       ? "border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/15"
-                      : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]"
+                      : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014]"
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">

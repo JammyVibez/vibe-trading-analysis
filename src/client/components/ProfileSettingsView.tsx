@@ -25,7 +25,7 @@ interface ProfileSettingsViewProps {
   onLogout: () => void;
 }
 
-const AVATAR_COLORS = ["#D6A63D", "#17C6B8", "#20B879", "#4F7BF5", "#E05C65", "#A86CF5"];
+const AVATAR_COLORS = ["#17C6B8", "#0B847A", "#20B879", "#4F7BF5", "#E05C65", "#A86CF5"];
 
 export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   user,
@@ -39,7 +39,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   const [displayName, setDisplayName] = useState(user.displayName);
   const [handle, setHandle] = useState(user.handle);
   const [bio, setBio] = useState(user.bio || "");
-  const [avatarColor, setAvatarColor] = useState(user.avatarColor || "#D6A63D");
+  const [avatarColor, setAvatarColor] = useState(user.avatarColor || "#17C6B8");
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || "");
   const [experienceLevel, setExperienceLevel] = useState(user.experienceLevel);
 
@@ -159,14 +159,14 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20 lg:pb-6">
       {/* Member Identity Card */}
-      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
         <div className="flex items-center gap-4 min-w-0">
           {avatarUrl ? (
             <img
               src={avatarUrl}
               alt={user.displayName}
               referrerPolicy="no-referrer"
-              className="w-16 h-16 rounded-full object-cover border-2 border-[#D6A63D] shrink-0"
+              className="w-16 h-16 rounded-full object-cover border-2 border-[#17C6B8] shrink-0"
             />
           ) : (
             <div
@@ -180,10 +180,10 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             <h1 className="text-xl sm:text-2xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] truncate">
               {user.displayName}
             </h1>
-            <div className="text-xs sm:text-sm text-[#5C6472] dark:text-[#9299A3]">
+            <div className="text-xs sm:text-sm text-[#5C6472] dark:text-[#8B93A1]">
               @{user.handle} · {formatRoleLabel(user.role)}
             </div>
-            <div className="mt-2 flex items-center gap-3 text-xs font-mono tabular-nums text-[#C69122] dark:text-[#D6A63D]">
+            <div className="mt-2 flex items-center gap-3 text-xs font-mono tabular-nums text-[#0B847A] dark:text-[#17C6B8]">
               <span>Level {xpLevel}</span>
               <span>{xp} XP</span>
               <span className="inline-flex items-center gap-1">
@@ -197,10 +197,10 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         <div className="w-full sm:w-56 space-y-1.5">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold">Learning Journey</span>
-            <span className="font-mono tabular-nums text-[#C69122] dark:text-[#D6A63D]">{xpPct}%</span>
+            <span className="font-mono tabular-nums text-[#0B847A] dark:text-[#17C6B8]">{xpPct}%</span>
           </div>
-          <div className="h-2 rounded-full bg-[#F1F3F7] dark:bg-[#1C2026] overflow-hidden">
-            <div className="h-full bg-[#D6A63D] rounded-full" style={{ width: `${xpPct}%` }} />
+          <div className="h-2 rounded-full bg-[#F1F3F7] dark:bg-[#161920] overflow-hidden">
+            <div className="h-full bg-[#17C6B8] rounded-full" style={{ width: `${xpPct}%` }} />
           </div>
         </div>
       </div>
@@ -210,15 +210,15 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate("membership")}
-          className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] hover:border-[#D6A63D] p-4 text-left space-y-1 cursor-pointer"
+          className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 text-left space-y-1 cursor-pointer"
         >
-          <CreditCard className="w-4 h-4 text-[#D6A63D]" />
+          <CreditCard className="w-4 h-4 text-[#17C6B8]" />
           <div className="text-xs font-semibold">{isPremium ? "Premium Active" : "Upgrade Plan"}</div>
         </button>
         <button
           type="button"
           onClick={() => onNavigate("journal")}
-          className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] hover:border-[#D6A63D] p-4 text-left space-y-1 cursor-pointer"
+          className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 text-left space-y-1 cursor-pointer"
         >
           <BookOpenCheck className="w-4 h-4 text-[#17C6B8]" />
           <div className="text-xs font-semibold">Paper Journal</div>
@@ -226,7 +226,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate("backtest")}
-          className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] hover:border-[#D6A63D] p-4 text-left space-y-1 cursor-pointer"
+          className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 text-left space-y-1 cursor-pointer"
         >
           <Activity className="w-4 h-4 text-[#17C6B8]" />
           <div className="text-xs font-semibold">Backtest Lab</div>
@@ -234,9 +234,9 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         <button
           type="button"
           onClick={onToggleTheme}
-          className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] hover:border-[#D6A63D] p-4 text-left space-y-1 cursor-pointer"
+          className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 text-left space-y-1 cursor-pointer"
         >
-          {dark ? <Sun className="w-4 h-4 text-[#D6A63D]" /> : <Moon className="w-4 h-4 text-[#D6A63D]" />}
+          {dark ? <Sun className="w-4 h-4 text-[#17C6B8]" /> : <Moon className="w-4 h-4 text-[#17C6B8]" />}
           <div className="text-xs font-semibold">{dark ? "Switch to Light" : "Switch to Dark"}</div>
         </button>
       </div>
@@ -258,7 +258,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         {/* Edit Profile + Notification & Privacy Preferences */}
         <form
           onSubmit={handleSaveProfile}
-          className="lg:col-span-7 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 space-y-5"
+          className="lg:col-span-7 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 space-y-5"
         >
           <h2 className="text-base font-display font-bold">Profile &amp; Preferences</h2>
 
@@ -277,7 +277,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 style={{ backgroundColor: c }}
               />
             ))}
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] text-xs font-medium cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] text-xs font-medium cursor-pointer">
               <Upload className="w-3.5 h-3.5" />
               Photo
               <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
@@ -286,39 +286,39 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-[#5C6472] dark:text-[#9299A3] mb-1">
+              <label className="block text-xs text-[#5C6472] dark:text-[#8B93A1] mb-1">
                 Display Name
               </label>
               <input
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+                className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-3 text-xs"
               />
             </div>
             <div>
-              <label className="block text-xs text-[#5C6472] dark:text-[#9299A3] mb-1">Handle</label>
+              <label className="block text-xs text-[#5C6472] dark:text-[#8B93A1] mb-1">Handle</label>
               <input
                 type="text"
                 value={handle}
                 onChange={(e) => setHandle(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
-                className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+                className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-3 text-xs"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs text-[#5C6472] dark:text-[#9299A3] mb-1">Bio</label>
+            <label className="block text-xs text-[#5C6472] dark:text-[#8B93A1] mb-1">Bio</label>
             <textarea
               rows={2}
               value={bio}
               onChange={(e) => setBio(e.target.value)}
-              className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-3 text-xs"
+              className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] p-3 text-xs"
             />
           </div>
 
           <div>
-            <label className="block text-xs text-[#5C6472] dark:text-[#9299A3] mb-1">
+            <label className="block text-xs text-[#5C6472] dark:text-[#8B93A1] mb-1">
               Experience Level
             </label>
             <select
@@ -326,7 +326,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               onChange={(e) =>
                 setExperienceLevel(e.target.value as UserProfile["experienceLevel"])
               }
-              className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+              className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-3 text-xs"
             >
               <option value="Beginner">Beginner</option>
               <option value="Intermediate">Intermediate</option>
@@ -334,7 +334,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
             </select>
           </div>
 
-          <div className="pt-2 border-t border-[#E3E7EE] dark:border-[#292D34] space-y-2.5 text-xs">
+          <div className="pt-2 border-t border-[#E3E7EE] dark:border-[#20242C] space-y-2.5 text-xs">
             <div className="font-semibold">Notification &amp; Privacy Settings</div>
             {[
               { key: "signals" as const, label: "Signal updates" },
@@ -343,20 +343,20 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               { key: "directMessages" as const, label: "Direct messages" },
             ].map((item) => (
               <label key={item.key} className="flex items-center justify-between cursor-pointer">
-                <span className="text-[#5C6472] dark:text-[#9299A3]">{item.label}</span>
+                <span className="text-[#5C6472] dark:text-[#8B93A1]">{item.label}</span>
                 <input
                   type="checkbox"
                   checked={Boolean(notifPrefs[item.key])}
                   onChange={(e) =>
                     setNotifPrefs((prev) => ({ ...prev, [item.key]: e.target.checked }))
                   }
-                  className="accent-[#D6A63D] w-4 h-4"
+                  className="accent-[#17C6B8] w-4 h-4"
                 />
               </label>
             ))}
 
             <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-[#5C6472] dark:text-[#9299A3]">Allow peer direct messages</span>
+              <span className="text-[#5C6472] dark:text-[#8B93A1]">Allow peer direct messages</span>
               <input
                 type="checkbox"
                 checked={Boolean(privacyPrefs.allowDirectMessages)}
@@ -367,7 +367,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               />
             </label>
             <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-[#5C6472] dark:text-[#9299A3]">Show XP on leaderboard</span>
+              <span className="text-[#5C6472] dark:text-[#8B93A1]">Show XP on leaderboard</span>
               <input
                 type="checkbox"
                 checked={Boolean(privacyPrefs.showProgressOnLeaderboard)}
@@ -385,7 +385,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           <button
             type="submit"
             disabled={saving}
-            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-xs font-semibold cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-xs font-semibold cursor-pointer"
           >
             <Save className="w-4 h-4" />
             Save Profile &amp; Preferences
@@ -396,10 +396,10 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         <div className="lg:col-span-5 space-y-5">
           <form
             onSubmit={handlePasswordChange}
-            className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 space-y-3"
+            className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 space-y-3"
           >
             <div className="flex items-center gap-2 text-sm font-display font-bold">
-              <Lock className="w-4 h-4 text-[#D6A63D]" />
+              <Lock className="w-4 h-4 text-[#17C6B8]" />
               Password &amp; Account Security
             </div>
             {user.hasPassword && (
@@ -409,7 +409,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder="Current password"
-                className="w-full min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+                className="w-full min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-3 text-xs"
               />
             )}
             <input
@@ -419,33 +419,33 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="New password (6+ chars)"
-              className="w-full min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-xs"
+              className="w-full min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-3 text-xs"
             />
             <button
               type="submit"
               disabled={saving}
-              className="w-full min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] hover:border-[#D6A63D] text-xs font-semibold cursor-pointer"
+              className="w-full min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] hover:border-[#17C6B8] text-xs font-semibold cursor-pointer"
             >
               Update Password
             </button>
           </form>
 
-          <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 space-y-3">
+          <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 space-y-3">
             <button
               type="button"
               onClick={() => setShowDisclosure((v) => !v)}
               className="w-full flex items-center justify-between text-xs font-semibold cursor-pointer"
             >
               <span className="inline-flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-[#D6A63D]" />
+                <ShieldAlert className="w-4 h-4 text-[#17C6B8]" />
                 Terms &amp; Financial Risk Disclosure
               </span>
-              <span className="text-[#C69122] dark:text-[#D6A63D]">
+              <span className="text-[#0B847A] dark:text-[#17C6B8]">
                 {showDisclosure ? "Hide" : "View"}
               </span>
             </button>
             {showDisclosure && (
-              <p className="text-xs text-[#5C6472] dark:text-[#9299A3] leading-relaxed pt-2 border-t border-[#E3E7EE] dark:border-[#292D34]">
+              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] leading-relaxed pt-2 border-t border-[#E3E7EE] dark:border-[#20242C]">
                 DPX provides educational financial content, market commentary, and practice tools.
                 Nothing on this platform is personalized financial advice or a promise of profits.
               </p>

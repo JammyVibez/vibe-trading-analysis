@@ -384,7 +384,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
       )}
 
       {/* Editorial Trader Header */}
-      <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-6 sm:p-7">
+      <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] p-6 sm:p-7">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="flex items-start gap-4 sm:gap-5">
             {user.avatarUrl ? (
@@ -618,7 +618,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
 
       {/* Single Hairline-Divided KPI Strip (Anti-Slop Dashboard Architecture) */}
       <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-200 dark:bg-neutral-800 grid grid-cols-2 lg:grid-cols-5 gap-px overflow-hidden tabular-nums">
-        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0E1014]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Wallet Equity</div>
           <div className="text-xl sm:text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
             ${balance.toFixed(2)}
@@ -628,7 +628,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0E1014]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Starting Base</div>
           <div className="text-xl sm:text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
             ${starting.toFixed(2)}
@@ -638,7 +638,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0E1014]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Net Realized P&amp;L</div>
           <div
             className={`text-xl sm:text-2xl font-mono font-bold mt-1.5 flex items-center gap-1 ${
@@ -654,7 +654,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
+        <div className="p-4 sm:p-5 bg-white dark:bg-[#0E1014]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Profit Factor</div>
           <div className="text-xl sm:text-2xl font-mono font-bold text-neutral-950 dark:text-white mt-1.5">
             {wallet?.profitFactor === 99
@@ -668,7 +668,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
           </div>
         </div>
 
-        <div className="col-span-2 lg:col-span-1 p-4 sm:p-5 bg-white dark:bg-[#0A0A0A]">
+        <div className="col-span-2 lg:col-span-1 p-4 sm:p-5 bg-white dark:bg-[#0E1014]">
           <div className="text-[11px] text-neutral-500 uppercase tracking-wider">Live Readiness</div>
           <div className="text-xl sm:text-2xl font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-1.5">
             {liveReadiness?.score ?? 0}/100
@@ -681,7 +681,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
 
       {/* Main Split: Interactive Equity Curve (7 Cols) + Wallet Capital Manager (5 Cols) */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 sm:p-6 flex flex-col justify-between space-y-4">
+        <div className="lg:col-span-7 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] p-5 sm:p-6 flex flex-col justify-between space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div>
               <h2 className="text-sm font-semibold text-neutral-950 dark:text-white">
@@ -812,7 +812,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
         </div>
 
         {/* Wallet Funding & P&L Controls */}
-        <div className="lg:col-span-5 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 sm:p-6 space-y-4">
+        <div className="lg:col-span-5 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
               <Wallet className="w-4 h-4 text-emerald-500" />
@@ -956,7 +956,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
 
       {/* 5-Gate Live Capital Readiness Scorecard */}
       {liveReadiness && (
-        <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 sm:p-6 space-y-4 text-xs">
+        <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] p-5 sm:p-6 space-y-4 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="text-sm font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
@@ -1012,7 +1012,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
 
       {/* Filterable Ledger + Security & Workspace Backup */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-8 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] overflow-hidden">
+        <div className="lg:col-span-8 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] overflow-hidden">
           <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-3">
               <span className="font-semibold text-sm text-neutral-950 dark:text-white">
@@ -1120,7 +1120,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
         <div className="lg:col-span-4 space-y-5">
           <form
             onSubmit={handlePasswordChange}
-            className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 space-y-3 text-xs"
+            className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] p-5 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between">
               <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-1.5">
@@ -1168,7 +1168,7 @@ export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
             </button>
           </form>
 
-          <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 space-y-3 text-xs">
+          <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] p-5 space-y-3 text-xs">
             <div className="font-semibold text-neutral-950 dark:text-white">
               Personal Workspace Backup
             </div>

@@ -13,11 +13,13 @@ import {
   Layers,
   Loader2,
   Play,
+  Radio,
   ShieldAlert,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
 import { fetchJsonWithWarmup } from "../apiClient";
+import { AdminSignalDraft, buildSignalDraftFromIctSetup } from "../signalExtractor";
 import {
   AnalysisMode,
   IctAnalysisReport,
@@ -31,6 +33,7 @@ interface IctAnalysisViewProps {
   accountBalance: number;
   focusTarget?: { symbol: string; timeframe: string; key: number } | null;
   onJournalLogged?: () => Promise<void> | void;
+  onAddToSignal?: (draft: AdminSignalDraft) => void;
 }
 
 type IctSubTab = "market" | "mtf" | "signals";
@@ -81,6 +84,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
   accountBalance,
   focusTarget,
   onJournalLogged,
+  onAddToSignal,
 }) => {
   const [subTab, setSubTab] = useState<IctSubTab>("market");
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("ict_smc");
@@ -297,7 +301,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Control Bar */}
-      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
@@ -557,25 +561,25 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                <div className="p-3 rounded-lg bg-white dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 space-y-1">
+                <div className="p-3 rounded-lg bg-white dark:bg-[#0E1014] border border-neutral-200 dark:border-neutral-800 space-y-1">
                   <div className="font-semibold text-neutral-900 dark:text-neutral-100">What Is Happening</div>
                   <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed">
                     {report.beginnerSummary.marketStory}
                   </p>
                 </div>
-                <div className="p-3 rounded-lg bg-white dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 space-y-1">
+                <div className="p-3 rounded-lg bg-white dark:bg-[#0E1014] border border-neutral-200 dark:border-neutral-800 space-y-1">
                   <div className="font-semibold text-neutral-900 dark:text-neutral-100">What Should You Do</div>
                   <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed">
                     {report.beginnerSummary.actionGuidance}
                   </p>
                 </div>
-                <div className="p-3 rounded-lg bg-white dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 space-y-1">
+                <div className="p-3 rounded-lg bg-white dark:bg-[#0E1014] border border-neutral-200 dark:border-neutral-800 space-y-1">
                   <div className="font-semibold text-neutral-900 dark:text-neutral-100">Key Zone to Watch</div>
                   <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed font-mono">
                     {report.beginnerSummary.keyZoneToWatch}
                   </p>
                 </div>
-                <div className="p-3 rounded-lg bg-white dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 space-y-1">
+                <div className="p-3 rounded-lg bg-white dark:bg-[#0E1014] border border-neutral-200 dark:border-neutral-800 space-y-1">
                   <div className="font-semibold text-neutral-900 dark:text-neutral-100">Risk Rule</div>
                   <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed">
                     {report.beginnerSummary.riskRule}
@@ -587,14 +591,14 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
 
           {/* Key Metrics Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-neutral-200 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden">
-            <div className="p-3.5 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-3.5 bg-white dark:bg-[#0E1014]">
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Signal Verdict</div>
               <div className={`text-lg font-bold font-mono mt-0.5 ${biasColorClass(report.setup.action)}`}>
                 {report.setup.action}
               </div>
               <div className="text-[11px] text-neutral-500 truncate">{report.setup.setupType}</div>
             </div>
-            <div className="p-3.5 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-3.5 bg-white dark:bg-[#0E1014]">
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">HTF · Daily · Weekly</div>
               <div className={`text-sm font-bold font-mono mt-1 ${biasColorClass(report.htfBias)}`}>
                 {report.htfTimeframe.toUpperCase()}: {report.htfBias}
@@ -603,7 +607,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 D: {report.dailyBias} · W: {report.weeklyBias}
               </div>
             </div>
-            <div className="p-3.5 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-3.5 bg-white dark:bg-[#0E1014]">
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Market Structure</div>
               <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mt-1">
                 {report.marketStructure.trend}
@@ -612,7 +616,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 {report.marketStructure.latestEvent}
               </div>
             </div>
-            <div className="p-3.5 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-3.5 bg-white dark:bg-[#0E1014]">
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Dealing Range &amp; OTE</div>
               <div className="text-sm font-semibold font-mono text-neutral-900 dark:text-neutral-100 mt-1">
                 {report.premiumDiscount.currentZone}
@@ -622,7 +626,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 EQ50: {report.premiumDiscount.equilibrium50}
               </div>
             </div>
-            <div className="p-3.5 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-3.5 bg-white dark:bg-[#0E1014]">
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">AMD &amp; Kill Zone</div>
               <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mt-1">
                 {report.advanced.amdPhase}
@@ -631,7 +635,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 {report.sessions.activeSessions.join(", ") || `UTC ${report.sessions.currentUtcHour}:00`}
               </div>
             </div>
-            <div className="p-3.5 bg-white dark:bg-[#0A0A0A]">
+            <div className="p-3.5 bg-white dark:bg-[#0E1014]">
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Confidence Score</div>
               <div className="text-lg font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-0.5">
                 {report.setup.confidenceScore}%
@@ -654,7 +658,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
 
           {/* Unified ICT vs SMC vs Existing Strategy Confluence & Disagreement Matrix */}
           {report.methodologyComparison && (
-            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-4">
+            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -793,7 +797,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
 
           {/* Live Order Book Depth, Recent Trades & Derivatives Microstructure */}
           {report.microstructure && (
-            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3 text-xs">
+            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -881,7 +885,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
           )}
 
           {/* 12-Step Sequential ICT Analysis */}
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 12-Step Sequential ICT Analysis Protocol
@@ -920,7 +924,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
 
           {/* Pine Script v5 Drawer */}
           {showPine && (
-            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-700 dark:text-neutral-300">
@@ -958,7 +962,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
           {/* Detailed ICT Mechanics Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Liquidity & Sweeps */}
-            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-2.5 text-xs">
+            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-2.5 text-xs">
               <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">
                 Liquidity Pools &amp; Sweeps
               </h4>
@@ -991,7 +995,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
             </div>
 
             {/* Imbalances & Institutional Blocks */}
-            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-2.5 text-xs">
+            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-2.5 text-xs">
               <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">
                 Order Blocks, Breakers &amp; FVGs
               </h4>
@@ -1039,7 +1043,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
             </div>
 
             {/* Advanced ICT Concepts & Sessions */}
-            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-2 text-xs">
+            <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-2 text-xs">
               <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">
                 Advanced ICT &amp; Session Timing
               </h4>
@@ -1080,7 +1084,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
       {/* SUB-TAB 2: Multi-Timeframe Matrix */}
       {subTab === "mtf" && (
         <div className="space-y-4">
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -1128,7 +1132,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
 
           {mtfResult && (
             <div className="space-y-4">
-              <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <div className="text-xs text-neutral-500 dark:text-neutral-400">Overall HTF → LTF Bias</div>
                   <div className={`text-xl font-bold font-mono mt-1 ${biasColorClass(mtfResult.overallBias)}`}>
@@ -1162,7 +1166,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 </div>
               </div>
 
-              <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+              <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
@@ -1216,7 +1220,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
       {subTab === "signals" && activeSetup && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Setup Card */}
-          <div className="lg:col-span-7 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-5 space-y-4">
+          <div className="lg:col-span-7 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-5 space-y-4">
             <div className="flex items-start justify-between gap-4 pb-3 border-b border-neutral-200 dark:border-neutral-800">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1333,17 +1337,27 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
               <span className="text-[11px] text-neutral-500">
                 Concepts: {activeSetup.supportingConcepts.join(" · ") || "Monitoring"}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {loggedFeedback && (
                   <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
                     {loggedFeedback}
                   </span>
                 )}
+                {onAddToSignal && (
+                  <button
+                    type="button"
+                    onClick={() => onAddToSignal(buildSignalDraftFromIctSetup(activeSetup, report ?? undefined))}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-dpx-teal hover:opacity-90 text-black text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    Add to Signal
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleLogSetup(activeSetup)}
                   disabled={loggingSetup}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
                 >
                   {loggingSetup ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
                   Log Setup to Paper Journal
@@ -1353,7 +1367,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
           </div>
 
           {/* Instrument-Calibrated Position Size Calculator */}
-          <div className="lg:col-span-5 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-5 space-y-4">
+          <div className="lg:col-span-5 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-5 space-y-4">
             <div>
               <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 Instrument-Calibrated Position Sizing

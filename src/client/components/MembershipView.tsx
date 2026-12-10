@@ -122,12 +122,12 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
   if (justUnlocked) {
     return (
       <div className="max-w-lg mx-auto py-8 pb-20">
-        <div className="rounded-3xl border border-[#D6A63D]/40 bg-[#111317] text-[#F5F5F5] p-8 text-center space-y-6">
+        <div className="rounded-3xl border border-[#17C6B8]/40 bg-[#0E1014] text-[#F5F5F5] p-8 text-center space-y-6">
           <div className="flex justify-center">
             <PremiumCrownArtwork size="lg" />
           </div>
           <div className="space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#D6A63D]">
+            <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#17C6B8]">
               Paystack Payment Verified
             </div>
             <h1 className="text-3xl font-display font-bold">Welcome to DPX Premium!</h1>
@@ -139,7 +139,7 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate("home")}
-            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-sm font-semibold cursor-pointer"
+            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-sm font-semibold cursor-pointer"
           >
             Let&apos;s Go
             <ArrowRight className="w-4 h-4" />
@@ -152,7 +152,7 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-20 lg:pb-6">
       {verifyingRef && (
-        <div className="rounded-2xl border border-[#17C6B8]/40 bg-[#17C6B8]/10 p-4 flex items-center gap-3 text-xs text-[#0E9F93] dark:text-[#17C6B8]">
+        <div className="rounded-2xl border border-[#17C6B8]/40 bg-[#17C6B8]/10 p-4 flex items-center gap-3 text-xs text-[#0B847A] dark:text-[#17C6B8]">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           Verifying your Paystack payment on the server...
         </div>
@@ -166,13 +166,13 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
       )}
 
       {authUrlFallback && (
-        <div className="rounded-2xl border border-[#D6A63D]/40 bg-[#D6A63D]/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="rounded-2xl border border-[#17C6B8]/40 bg-[#17C6B8]/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
           <span>Paystack checkout initialized. If redirect did not open automatically:</span>
           <a
             href={authUrlFallback}
             target="_top"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D6A63D] text-[#08090B] font-semibold"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#17C6B8] text-[#08090B] font-semibold"
           >
             Open Paystack Checkout
             <ExternalLink className="w-3.5 h-3.5" />
@@ -181,12 +181,12 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
       )}
 
       {/* Main Upgrade Card */}
-      <div className="rounded-3xl border border-[#D6A63D]/35 bg-[#FFFFFF] dark:bg-[#111317] p-6 sm:p-10 grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+      <div className="rounded-3xl border border-[#17C6B8]/35 bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-10 grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
         <div className="md:col-span-7 space-y-5">
           <div className="flex items-center gap-3">
             <PremiumCrownArtwork size="md" />
             <div>
-              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#C69122] dark:text-[#D6A63D]">
+              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#0B847A] dark:text-[#17C6B8]">
                 {isPremium ? "Active Subscription" : "DPX Membership"}
               </div>
               <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
@@ -195,7 +195,7 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
             </div>
           </div>
 
-          <p className="text-sm text-[#5C6472] dark:text-[#9299A3]">
+          <p className="text-sm text-[#5C6472] dark:text-[#8B93A1]">
             Unlock the full DPX financial education, signals, and community experience.
           </p>
 
@@ -212,11 +212,11 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
           </ul>
         </div>
 
-        <div className="md:col-span-5 rounded-2xl border border-[#D6A63D]/50 bg-[#F8F9FB] dark:bg-[#15181D] p-6 space-y-5 text-center">
+        <div className="md:col-span-5 rounded-2xl border border-[#17C6B8]/50 bg-[#F8F9FB] dark:bg-[#0E1014] p-6 space-y-5 text-center">
           <div className="space-y-1">
-            <div className="text-xs font-semibold text-[#C69122] dark:text-[#D6A63D]">Monthly</div>
+            <div className="text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8]">Monthly</div>
             <div className="text-3xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] tabular-nums">
-              ₦5,000 <span className="text-sm font-normal text-[#5C6472] dark:text-[#9299A3]">/ month</span>
+              ₦5,000 <span className="text-sm font-normal text-[#5C6472] dark:text-[#8B93A1]">/ month</span>
             </div>
             {isPremium && user.premiumExpiresAt && (
               <div className="text-xs text-[#169C65] dark:text-[#20B879] pt-1">
@@ -229,7 +229,7 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
             type="button"
             disabled={busyCheckout}
             onClick={() => void handleSubscribe()}
-            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] disabled:opacity-50 text-[#08090B] text-sm font-semibold transition cursor-pointer"
+            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] disabled:opacity-50 text-[#08090B] text-sm font-semibold transition cursor-pointer"
           >
             {busyCheckout ? (
               <>
@@ -249,7 +249,7 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
             )}
           </button>
 
-          <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#5C6472] dark:text-[#9299A3]">
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#17C6B8]" />
             <span>Secure &amp; Encrypted Paystack Verification</span>
           </div>
@@ -265,12 +265,12 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
       </div>
 
       {/* Billing History */}
-      <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 space-y-4">
+      <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 space-y-4">
         <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
           Billing History
         </h2>
         {transactions.length === 0 ? (
-          <p className="text-xs text-[#5C6472] dark:text-[#9299A3]">
+          <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
             No Paystack transactions recorded on this account yet.
           </p>
         ) : (
@@ -278,13 +278,13 @@ export const MembershipView: React.FC<MembershipViewProps> = ({
             {transactions.map((tx) => (
               <div
                 key={tx.id}
-                className="rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-3.5 flex flex-wrap items-center justify-between gap-2"
+                className="rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] p-3.5 flex flex-wrap items-center justify-between gap-2"
               >
                 <div>
                   <div className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
                     {tx.reference}
                   </div>
-                  <div className="text-[11px] font-sans text-[#5C6472] dark:text-[#9299A3]">
+                  <div className="text-[11px] font-sans text-[#5C6472] dark:text-[#8B93A1]">
                     {new Date(tx.createdAt).toLocaleString()} {tx.channel ? `· ${tx.channel}` : ""}
                   </div>
                 </div>

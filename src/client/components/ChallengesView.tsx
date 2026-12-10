@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
-  Award,
   CheckCircle2,
   Crown,
   Flame,
   Lock,
+  ShieldCheck,
   Trophy,
   X,
 } from "lucide-react";
@@ -16,7 +16,6 @@ import {
   PlatformViewTab,
   UserProfile,
 } from "../types";
-import { GrowTogetherArtwork } from "./DpxArtwork";
 
 interface ChallengesViewProps {
   user: UserProfile;
@@ -24,14 +23,18 @@ interface ChallengesViewProps {
   onNavigate: (tab: PlatformViewTab) => void;
 }
 
+type LeaderboardMetricTab = "points" | "active" | "streaks" | "academy";
+
 export const ChallengesView: React.FC<ChallengesViewProps> = ({
   user,
   onUserUpdated,
   onNavigate,
 }) => {
+  const [arenaMode, setArenaMode] = useState<"challenges" | "leaderboard">("challenges");
   const [challenges, setChallenges] = useState<LearningChallengeView[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntryView[]>([]);
   const [tab, setTab] = useState<"active" | "upcoming" | "past">("active");
+  const [lbMetric, setLbMetric] = useState<LeaderboardMetricTab>("points");
   const [activeChallenge, setActiveChallenge] = useState<LearningChallengeView | null>(null);
   const [answers, setAnswers] = useState<number[]>([]);
   const [reflectionNote, setReflectionNote] = useState("");
@@ -74,6 +77,18 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
     () => challenges.filter((c) => c.status === tab),
     [challenges, tab]
   );
+
+  const sortedLeaderboard = useMemo(() => {
+    const list = [...leaderboard];
+    if (lbMetric === "streaks") {
+      list.sort((a, b) => b.streakDays - a.streakDays || b.score - a.score);
+    } else if (lbMetric === "academy") {
+      list.sort((a, b) => b.lessonsCompleted - a.lessonsCompleted || b.score - a.score);
+    } else if (lbMetric === "active") {
+      list.sort((a, b) => b.challengesCompleted - a.challengesCompleted || b.score - a.score);
+    }
+    return list;
+  }, [leaderboard, lbMetric]);
 
   const openChallengeModal = (ch: LearningChallengeView) => {
     setActiveChallenge(ch);
@@ -118,85 +133,128 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-20 lg:pb-6">
-      {/* Hero Banner */}
-      <div className="rounded-3xl border border-[#D6A63D]/35 bg-gradient-to-br from-[#15181D] via-[#111317] to-[#1D1810] text-[#F5F5F5] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-        <div className="space-y-2.5 max-w-xl">
-          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#D6A63D]">
-            DPX Learning Challenges
+    <div className="max-w-5xl mx-auto space-y-6 pb-20 lg:pb-6">
+      {/* THE ARENA Aurora Hero (matching reference screenshot) */}
+      <div className="relative overflow-hidden rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#05080A] p-6 sm:p-8 space-y-5">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(85% 90% at 75% 65%, rgba(23,198,184,0.22) 0%, rgba(16,185,129,0.08) 45%, rgba(0,0,0,0) 75%)",
+          }}
+        />
+        <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-5">
+          <div className="space-y-2 max-w-xl">
+            <div className="text-[11px] font-mono font-bold uppercase tracking-[0.22em] text-[#0B847A] dark:text-[#17C6B8]">
+              THE ARENA
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-display font-extrabold tracking-tight text-[#0D1016] dark:text-white">
+              {arenaMode === "leaderboard" ? "Leaderboard." : "Challenges."}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#8B93A1] leading-relaxed">
+              {arenaMode === "leaderboard"
+                ? "Climb the ranks across XP, study streaks, and Academy mastery. Refreshed in real time."
+                : "Test your grasp of market structure, liquidity concepts, and risk discipline in weekly quizzes."}
+            </p>
+            <div className="text-xs font-mono text-[#0B847A] dark:text-[#17C6B8] tabular-nums pt-1">
+              Your Score: {(user.xpPoints || 0).toLocaleString()} XP · {user.streakDays || 1} day streak
+            </div>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold text-balance">
-            Learn. Participate. Earn educational mastery XP.
-          </h1>
-          <p className="text-xs sm:text-sm text-[#9299A3] leading-relaxed">
-            Test your grasp of market structure, liquidity concepts, and risk discipline in weekly
-            quizzes and study challenges.
-          </p>
-          <div className="text-xs font-mono text-[#17C6B8] tabular-nums pt-1">
-            Your Score: {(user.xpPoints || 0).toLocaleString()} XP · {user.streakDays || 1} day streak
+
+          {/* Segmented Pill Switch matching screenshot */}
+          <div className="inline-flex items-center p-1 rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F1F3F7] dark:bg-[#0B0D10] self-start md:self-auto">
+            <button
+              type="button"
+              onClick={() => setArenaMode("challenges")}
+              className={`min-h-[40px] px-5 rounded-full text-xs font-bold transition cursor-pointer ${
+                arenaMode === "challenges"
+                  ? "bg-[#17C6B8] text-black shadow-sm"
+                  : "text-[#5C6472] dark:text-[#8B93A1] hover:text-white"
+              }`}
+            >
+              Challenges
+            </button>
+            <button
+              type="button"
+              onClick={() => setArenaMode("leaderboard")}
+              className={`min-h-[40px] px-5 rounded-full text-xs font-bold transition cursor-pointer ${
+                arenaMode === "leaderboard"
+                  ? "bg-[#17C6B8] text-black shadow-sm"
+                  : "text-[#5C6472] dark:text-[#8B93A1] hover:text-white"
+              }`}
+            >
+              Leaderboard
+            </button>
           </div>
-        </div>
-        <div className="hidden sm:block shrink-0">
-          <GrowTogetherArtwork className="w-36 h-32" />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Challenges Column */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D]">
+      {error && (
+        <div className="rounded-xl border border-[#E05C65]/40 bg-[#E05C65]/10 px-4 py-2.5 text-xs text-[#CF444E] dark:text-[#E05C65]">
+          {error}
+        </div>
+      )}
+
+      {arenaMode === "challenges" ? (
+        <div className="space-y-4">
+          <div className="flex items-center gap-6 border-b border-[#E3E7EE] dark:border-[#20242C] px-1">
             {(["active", "upcoming", "past"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setTab(t)}
-                className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${
+                className={`pb-3 text-xs sm:text-sm font-semibold capitalize transition relative cursor-pointer ${
                   tab === t
-                    ? "bg-[#D6A63D] text-[#08090B]"
-                    : "text-[#5C6472] dark:text-[#9299A3]"
+                    ? "text-[#0D1016] dark:text-white"
+                    : "text-[#5C6472] dark:text-[#8B93A1]"
                 }`}
               >
                 {t}
+                {tab === t && (
+                  <span className="absolute bottom-0 inset-x-0 h-0.5 rounded-full bg-[#17C6B8]" />
+                )}
               </button>
             ))}
           </div>
 
-          {error && (
-            <div className="rounded-xl border border-[#E05C65]/40 bg-[#E05C65]/10 px-4 py-2.5 text-xs text-[#CF444E] dark:text-[#E05C65]">
-              {error}
-            </div>
-          )}
-
           {loading ? (
-            <div className="h-44 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] animate-pulse" />
+            <div className="h-44 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]" />
           ) : filtered.length === 0 ? (
-            <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] p-8 text-center space-y-2">
-              <Trophy className="w-7 h-7 text-[#D6A63D] mx-auto" />
-              <div className="text-sm font-semibold">No {tab} challenges right now</div>
-              <p className="text-xs text-[#5C6472] dark:text-[#9299A3]">
-                Weekly quizzes and study tasks created by DPX Educators appear here.
+            <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-10 text-center space-y-2">
+              <Trophy className="w-7 h-7 text-[#17C6B8] mx-auto" />
+              <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
+                No {tab} challenges right now
+              </div>
+              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
+                Weekly quizzes and study tasks published by DPX Educators appear here.
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {filtered.map((ch) => (
                 <div
                   key={ch.id}
-                  className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-5 flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-1.5 min-w-0">
-                    <div className="text-xs font-semibold text-[#C69122] dark:text-[#D6A63D]">
-                      {ch.type.replace("_", " ")} · +{ch.xpReward} XP ·{" "}
-                      {ch.accessTier === "premium" ? "Premium" : "Open"}
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                      <span className="text-[#0B847A] dark:text-[#17C6B8] capitalize">
+                        {ch.type.replace("_", " ")} · +{ch.xpReward} XP
+                      </span>
+                      <span className="text-[10px] font-mono uppercase text-[#17C6B8]">
+                        {ch.accessTier === "premium" ? "Premium" : "Open"}
+                      </span>
                     </div>
-                    <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
+                    <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-white">
                       {ch.title}
                     </h2>
-                    <p className="text-xs text-[#5C6472] dark:text-[#9299A3] leading-relaxed">
+                    <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] leading-relaxed">
                       {ch.description}
                     </p>
-                    <div className="text-[11px] font-mono text-[#5C6472] dark:text-[#9299A3] tabular-nums">
-                      Ends {new Date(ch.endsAt).toLocaleDateString()} · {ch.participantsCount} submissions
+                    <div className="text-[11px] font-mono text-[#5C6472] dark:text-[#8B93A1] tabular-nums pt-1">
+                      Ends {new Date(ch.endsAt).toLocaleDateString()} · {ch.participantsCount}{" "}
+                      submissions
                       {ch.mySubmission ? ` · Your score: ${ch.mySubmission.scorePct}%` : ""}
                     </div>
                   </div>
@@ -205,18 +263,18 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onNavigate("membership")}
-                      className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D6A63D] text-[#08090B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[42px] w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      Upgrade
+                      Upgrade to Join
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => openChallengeModal(ch)}
-                      className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[42px] w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#17C6B8] hover:opacity-90 text-black text-xs font-bold cursor-pointer"
                     >
-                      {ch.mySubmission ? "Review / Retake" : "Join"}
+                      {ch.mySubmission ? "Review / Retake" : "Join Challenge"}
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   )}
@@ -225,52 +283,84 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
             </div>
           )}
         </div>
-
-        {/* Educational Leaderboard */}
-        <div className="lg:col-span-5 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
-                Educational Leaderboard
-              </h2>
-              <p className="text-[11px] text-[#5C6472] dark:text-[#9299A3]">
-                Ranked by XP, study streaks, lessons, and quiz mastery
-              </p>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between px-1">
+            <div className="inline-flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-[#17C6B8]">
+              <Trophy className="w-4 h-4" />
+              THIS WEEK
             </div>
-            <Award className="w-5 h-5 text-[#D6A63D]" />
+            <span className="text-xs font-semibold text-[#17C6B8]">Live Rankings</span>
           </div>
 
-          {leaderboard.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#5C6472] dark:text-[#9299A3]">
-              Complete lessons or weekly quizzes to appear on the leaderboard.
+          <div className="flex items-center gap-6 border-b border-[#E3E7EE] dark:border-[#20242C] px-1 overflow-x-auto">
+            {(
+              [
+                { id: "points", label: "Points" },
+                { id: "active", label: "Active" },
+                { id: "streaks", label: "Streaks" },
+                { id: "academy", label: "Academy" },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setLbMetric(m.id)}
+                className={`pb-3 text-xs sm:text-sm font-semibold relative whitespace-nowrap shrink-0 cursor-pointer ${
+                  lbMetric === m.id
+                    ? "text-[#0D1016] dark:text-white"
+                    : "text-[#5C6472] dark:text-[#8B93A1]"
+                }`}
+              >
+                {m.label}
+                {lbMetric === m.id && (
+                  <span className="absolute bottom-0 inset-x-0 h-0.5 rounded-full bg-[#17C6B8]" />
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] px-1">
+            Lessons + quizzes + disciplined journaling
+          </div>
+
+          {sortedLeaderboard.length === 0 ? (
+            <div className="py-16 text-center space-y-1.5">
+              <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
+                No rankings yet
+              </div>
+              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
+                Be the first to put yourself on the board this week.
+              </p>
             </div>
           ) : (
             <div className="space-y-2 font-mono tabular-nums">
-              {leaderboard.slice(0, 15).map((row, idx) => (
+              {sortedLeaderboard.slice(0, 20).map((row, idx) => (
                 <div
                   key={row.userId}
-                  className={`rounded-xl border p-3 flex items-center justify-between gap-3 ${
+                  className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
                     row.userId === user.id
-                      ? "border-[#D6A63D] bg-[#D6A63D]/10"
-                      : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D]"
+                      ? "border-[#17C6B8] bg-[#17C6B8]/10"
+                      : "border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0 font-sans">
-                    <span className="w-5 text-xs font-mono font-bold text-[#C69122] dark:text-[#D6A63D] shrink-0">
-                      {idx + 1}
+                  <div className="flex items-center gap-3 min-w-0 font-sans">
+                    <span className="w-6 text-xs font-mono font-bold text-[#0B847A] dark:text-[#17C6B8] shrink-0">
+                      #{idx + 1}
                     </span>
-                    {idx === 0 && <Crown className="w-4 h-4 text-[#D6A63D] shrink-0" />}
+                    {idx === 0 && <Crown className="w-4 h-4 text-[#17C6B8] shrink-0" />}
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#0D1016] dark:text-[#F5F5F5] truncate">
+                      <div className="text-sm font-semibold text-[#0D1016] dark:text-white truncate">
                         {row.displayName}
                       </div>
-                      <div className="text-[11px] text-[#5C6472] dark:text-[#9299A3] inline-flex items-center gap-1.5">
-                        <Flame className="w-3 h-3 text-[#D6A63D]" />
-                        {row.streakDays}d · {row.lessonsCompleted} lessons
+                      <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1] inline-flex items-center gap-1.5">
+                        <Flame className="w-3 h-3 text-[#17C6B8]" />
+                        {row.streakDays}d streak · {row.lessonsCompleted} lessons ·{" "}
+                        {row.challengesCompleted} challenges
                       </div>
                     </div>
                   </div>
-                  <div className="text-xs font-bold text-[#0E9F93] dark:text-[#17C6B8] shrink-0">
+                  <div className="text-xs sm:text-sm font-bold text-[#0B847A] dark:text-[#17C6B8] shrink-0">
                     {row.score} pts
                   </div>
                 </div>
@@ -278,23 +368,56 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* Goal Vault Card matching bottom of reference screenshot */}
+      <div className="rounded-3xl border border-[#17C6B8]/25 bg-white dark:bg-gradient-to-r dark:from-[#0C1414] dark:to-[#0E1014] p-4 sm:p-5 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-2xl bg-[#17C6B8]/15 border border-[#17C6B8]/30 text-[#17C6B8] flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-6 h-6" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm sm:text-base font-display font-bold text-[#0D1016] dark:text-white">
+                Goal Vault
+              </span>
+              <span className="px-2 py-0.5 rounded-full border border-[#17C6B8]/40 bg-[#17C6B8]/10 text-[#0B847A] dark:text-[#17C6B8] text-[10px] font-bold uppercase">
+                NEW
+              </span>
+            </div>
+            <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate mt-0.5">
+              Discipline-first. Stay steady, track rules and equity in Paper Journal.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigate("journal")}
+          aria-label="Open Paper Journal Goal Vault"
+          className="w-11 h-11 rounded-full bg-[#17C6B8] hover:opacity-90 text-black flex items-center justify-center shrink-0 cursor-pointer"
+        >
+          <ArrowRight className="w-5 h-5" />
+        </button>
       </div>
 
       {/* Interactive Challenge Modal */}
       {activeChallenge && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-xl max-h-[85dvh] overflow-y-auto rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-xl max-h-[85dvh] overflow-y-auto rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold text-[#C69122] dark:text-[#D6A63D]">
+                <div className="text-xs font-semibold text-[#17C6B8]">
                   +{activeChallenge.xpReward} XP · {activeChallenge.badgeTitle}
                 </div>
-                <h3 className="text-lg font-display font-bold mt-0.5">{activeChallenge.title}</h3>
+                <h3 className="text-lg font-display font-bold text-[#0D1016] dark:text-white mt-0.5">
+                  {activeChallenge.title}
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveChallenge(null)}
-                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#292D34] cursor-pointer"
+                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#20242C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -312,13 +435,13 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 {submitResult.gradedAnswers.map((g, idx) => (
                   <div
                     key={g.questionId}
-                    className="rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-3.5 text-xs space-y-1"
+                    className="rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] p-3.5 text-xs space-y-1"
                   >
                     <div className="font-semibold">
                       Q{idx + 1}: {g.isCorrect ? "Correct" : "Review Answer"}
                     </div>
                     {g.explanation && (
-                      <div className="text-[#5C6472] dark:text-[#9299A3]">{g.explanation}</div>
+                      <div className="text-[#5C6472] dark:text-[#8B93A1]">{g.explanation}</div>
                     )}
                   </div>
                 ))}
@@ -326,7 +449,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveChallenge(null)}
-                  className="w-full min-h-[44px] rounded-xl bg-[#D6A63D] text-[#08090B] text-xs font-semibold cursor-pointer"
+                  className="w-full min-h-[44px] rounded-xl bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
                 >
                   Done
                 </button>
@@ -335,7 +458,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               <form onSubmit={handleSubmitChallenge} className="space-y-4">
                 {activeChallenge.questions.map((q, qIdx) => (
                   <div key={q.id} className="space-y-2">
-                    <div className="text-sm font-semibold">
+                    <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
                       {qIdx + 1}. {q.prompt}
                     </div>
                     <div className="space-y-1.5">
@@ -348,8 +471,8 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                           }
                           className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs transition cursor-pointer ${
                             answers[qIdx] === oIdx
-                              ? "border-[#D6A63D] bg-[#D6A63D]/14 font-semibold"
-                              : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D]"
+                              ? "border-[#17C6B8] bg-[#17C6B8]/14 font-semibold"
+                              : "border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920]"
                           }`}
                         >
                           {opt}
@@ -366,14 +489,14 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     value={reflectionNote}
                     onChange={(e) => setReflectionNote(e.target.value)}
                     placeholder="Write your study checklist notes or chart reflection..."
-                    className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-3 text-xs"
+                    className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] p-3 text-xs"
                   />
                 )}
 
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full min-h-[46px] rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-xs font-semibold cursor-pointer"
+                  className="w-full min-h-[46px] rounded-xl bg-[#17C6B8] hover:opacity-90 text-black text-xs font-bold cursor-pointer"
                 >
                   {submitting ? "Submitting..." : "Submit Challenge"}
                 </button>

@@ -15,6 +15,7 @@ import { apiRequest, formatRoleLabel } from "../apiClient";
 import {
   DirectMessageView,
   DirectThreadView,
+  PlatformViewTab,
   TeamContactMember,
   UserProfile,
 } from "../types";
@@ -22,6 +23,7 @@ import {
 interface TeamAndMessagesViewProps {
   user: UserProfile;
   initialThreadId?: string;
+  onNavigate?: (tab: PlatformViewTab) => void;
 }
 
 const DEPARTMENT_CARDS: Array<{
@@ -32,26 +34,26 @@ const DEPARTMENT_CARDS: Array<{
 }> = [
   {
     category: "CEO",
-    title: "CEO",
-    subtitle: "Executive leadership & platform vision",
+    title: "CEO Desk",
+    subtitle: "Executive leadership & vision",
     icon: Crown,
   },
   {
     category: "Admin",
     title: "Admin Team",
-    subtitle: "Account verification, billing & governance",
+    subtitle: "Verification & governance",
     icon: ShieldCheck,
   },
   {
     category: "Instructor",
-    title: "Mentorship & Instructors",
-    subtitle: "Get guidance from DPX educators",
+    title: "Mentorship",
+    subtitle: "Guidance from DPX educators",
     icon: GraduationCap,
   },
   {
     category: "Support",
-    title: "Customer Support",
-    subtitle: "We're here to help anytime",
+    title: "Support",
+    subtitle: "We are here to help",
     icon: Headphones,
   },
 ];
@@ -59,6 +61,7 @@ const DEPARTMENT_CARDS: Array<{
 export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
   user,
   initialThreadId,
+  onNavigate,
 }) => {
   const [team, setTeam] = useState<TeamContactMember[]>([]);
   const [threads, setThreads] = useState<DirectThreadView[]>([]);
@@ -241,14 +244,27 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-20 lg:pb-6">
-      <div>
-        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#C69122] dark:text-[#D6A63D]">
-          DPX Team &amp; Messages
+    <div className="max-w-7xl mx-auto space-y-5 pb-20 lg:pb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h1 className="text-xl sm:text-2xl font-display font-bold text-[#0D1016] dark:text-white">
+            Messages
+          </h1>
+          {onNavigate && (
+            <div className="inline-flex items-center p-1 rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => onNavigate("community")}
+                className="px-3.5 py-1 rounded-full text-[#5C6472] dark:text-[#8B93A1] hover:text-white cursor-pointer"
+              >
+                Community
+              </button>
+              <span className="px-3.5 py-1 rounded-full bg-[#17C6B8] text-black font-bold">
+                DPX Team &amp; DMs
+              </span>
+            </div>
+          )}
         </div>
-        <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] mt-1">
-          Talk to DPX Team &amp; Direct Inbox
-        </h1>
       </div>
 
       {/* DPX Team Directory Cards */}
@@ -262,17 +278,17 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
               key={dept.category}
               type="button"
               onClick={() => void openDepartmentChat(dept.category)}
-              className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] hover:border-[#D6A63D] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+              className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-[#D6A63D]/14 text-[#C69122] dark:text-[#D6A63D] flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-full bg-[#17C6B8]/15 text-[#17C6B8] flex items-center justify-center shrink-0">
                   <Icon className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#0D1016] dark:text-[#F5F5F5] truncate">
+                  <div className="text-sm font-bold text-[#0D1016] dark:text-white truncate">
                     {dept.title}
                   </div>
-                  <div className="text-xs text-[#5C6472] dark:text-[#9299A3] truncate">
+                  <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate">
                     {primary
                       ? `${primary.displayName} · ${primary.availability}`
                       : dept.subtitle}
@@ -285,7 +301,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
         })}
       </div>
 
-      {/* Individual Staff Contacts if multiple assigned */}
+      {/* Individual Staff Contacts */}
       {team.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {team
@@ -295,12 +311,12 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                 key={member.id}
                 type="button"
                 onClick={() => void openStaffMemberChat(member)}
-                className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] hover:border-[#17C6B8] text-xs cursor-pointer"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8] text-xs cursor-pointer"
               >
-                <span className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
+                <span className="font-semibold text-[#0D1016] dark:text-white">
                   {member.displayName}
                 </span>
-                <span className="text-[#5C6472] dark:text-[#9299A3]">
+                <span className="text-[#5C6472] dark:text-[#8B93A1]">
                   {member.teamTitle} · {member.availability}
                 </span>
               </button>
@@ -317,22 +333,23 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
       {/* Split DM Inbox + Thread View */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         <div
-          className={`lg:col-span-4 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-4 space-y-2.5 ${
+          className={`lg:col-span-4 rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#000000] overflow-hidden divide-y divide-[#E3E7EE] dark:divide-[#151820] ${
             mobileChatOpen ? "hidden lg:block" : "block"
           }`}
         >
-          <div className="text-xs font-semibold text-[#5C6472] dark:text-[#9299A3]">
-            Your Conversations ({threads.length})
+          <div className="px-4 py-3 text-xs font-semibold text-[#5C6472] dark:text-[#8B93A1]">
+            Direct Conversations ({threads.length})
           </div>
           {threads.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#5C6472] dark:text-[#9299A3] space-y-2">
-              <MessageSquare className="w-6 h-6 text-[#D6A63D] mx-auto" />
+            <div className="py-12 px-4 text-center text-xs text-[#5C6472] dark:text-[#8B93A1] space-y-2">
+              <MessageSquare className="w-6 h-6 text-[#17C6B8] mx-auto" />
               <div>No direct conversations yet.</div>
               <div>Select a DPX Team card above to start a private message.</div>
             </div>
           ) : (
             threads.map((t) => {
               const selected = t.id === activeThread?.id;
+              const title = t.peer?.displayName || t.subject || `DPX ${t.department || "Support"}`;
               return (
                 <button
                   key={t.id}
@@ -341,22 +358,27 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                     setActiveThreadId(t.id);
                     setMobileChatOpen(true);
                   }}
-                  className={`w-full rounded-2xl border p-3.5 text-left transition cursor-pointer flex items-center justify-between gap-3 ${
+                  className={`w-full px-4 py-3.5 text-left transition cursor-pointer flex items-center justify-between gap-3 ${
                     selected
-                      ? "border-[#D6A63D] bg-[#D6A63D]/10"
-                      : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D]"
+                      ? "bg-[#17C6B8]/8 dark:bg-[#0E1014]"
+                      : "hover:bg-[#F8F9FB] dark:hover:bg-[#0B0D11]"
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#0D1016] dark:text-[#F5F5F5] truncate">
-                      {t.peer?.displayName || t.subject || `DPX ${t.department || "Support"}`}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-[#161920] border border-[#20242C] text-[#17C6B8] flex items-center justify-center text-xs font-bold shrink-0">
+                      {title.slice(0, 1).toUpperCase()}
                     </div>
-                    <div className="text-xs text-[#5C6472] dark:text-[#9299A3] truncate mt-0.5">
-                      {t.lastMessageText || "Tap to open conversation"}
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#0D1016] dark:text-white truncate">
+                        {title}
+                      </div>
+                      <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate mt-0.5">
+                        {t.lastMessageText || "Tap to open conversation"}
+                      </div>
                     </div>
                   </div>
                   {t.unreadCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#D6A63D] text-[#08090B] text-[10px] font-mono font-bold tabular-nums shrink-0">
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#17C6B8] text-black text-[10px] font-mono font-bold flex items-center justify-center tabular-nums shrink-0">
                       {t.unreadCount}
                     </span>
                   )}
@@ -367,29 +389,29 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
         </div>
 
         <div
-          className={`lg:col-span-8 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] flex flex-col min-h-[480px] max-h-[70dvh] ${
+          className={`lg:col-span-8 rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#000000] flex flex-col min-h-[480px] max-h-[70dvh] overflow-hidden ${
             mobileChatOpen ? "flex" : "hidden lg:flex"
           }`}
         >
           {!activeThread ? (
-            <div className="m-auto p-8 text-center text-sm text-[#5C6472] dark:text-[#9299A3]">
+            <div className="m-auto p-8 text-center text-sm text-[#5C6472] dark:text-[#8B93A1]">
               Select a conversation or click any DPX Team role above to message us directly.
             </div>
           ) : (
             <>
-              <div className="p-4 border-b border-[#E3E7EE] dark:border-[#292D34] flex items-center gap-3">
+              <div className="px-4 py-3 border-b border-[#E3E7EE] dark:border-[#20242C] flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setMobileChatOpen(false)}
-                  className="lg:hidden min-h-[38px] min-w-[38px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] inline-flex items-center justify-center cursor-pointer"
+                  className="lg:hidden min-h-[38px] min-w-[38px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] inline-flex items-center justify-center cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
                 <div className="min-w-0">
-                  <div className="text-sm font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] truncate">
+                  <div className="text-sm font-display font-bold text-[#0D1016] dark:text-white truncate">
                     {activeThread.peer?.displayName || activeThread.subject || "DPX Support"}
                   </div>
-                  <div className="text-xs text-[#5C6472] dark:text-[#9299A3]">
+                  <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
                     {activeThread.peer
                       ? `${activeThread.peer.teamTitle || formatRoleLabel(activeThread.peer.role)} · ${activeThread.peer.teamAvailability || "Online"}`
                       : `${activeThread.department || "DPX"} Inbox`}
@@ -399,7 +421,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
 
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {messages.length === 0 ? (
-                  <div className="py-12 text-center text-xs text-[#5C6472] dark:text-[#9299A3]">
+                  <div className="py-12 text-center text-xs text-[#5C6472] dark:text-[#8B93A1]">
                     Send your first message below. Responses appear here in real time.
                   </div>
                 ) : (
@@ -413,13 +435,13 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                         <div
                           className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm space-y-1.5 ${
                             isMine
-                              ? "bg-[#D6A63D] text-[#08090B]"
-                              : "bg-[#F8F9FB] dark:bg-[#15181D] border border-[#E3E7EE] dark:border-[#292D34] text-[#0D1016] dark:text-[#F5F5F5]"
+                              ? "bg-[#17C6B8] text-black font-medium"
+                              : "bg-[#F8F9FB] dark:bg-[#0E1014] border border-[#E3E7EE] dark:border-[#20242C] text-[#0D1016] dark:text-white"
                           }`}
                         >
                           <div
                             className={`text-[10px] font-semibold ${
-                              isMine ? "text-[#08090B]/75" : "text-[#C69122] dark:text-[#D6A63D]"
+                              isMine ? "text-black/70" : "text-[#17C6B8]"
                             }`}
                           >
                             {m.senderName} · {formatRoleLabel(m.senderRole)}
@@ -435,7 +457,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                           )}
                           <div
                             className={`text-[10px] text-right ${
-                              isMine ? "text-[#08090B]/70" : "text-[#5C6472] dark:text-[#9299A3]"
+                              isMine ? "text-black/70" : "text-[#5C6472] dark:text-[#8B93A1]"
                             }`}
                           >
                             {new Date(m.createdAt).toLocaleTimeString([], {
@@ -453,19 +475,19 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
 
               <form
                 onSubmit={handleSend}
-                className="p-3 border-t border-[#E3E7EE] dark:border-[#292D34] space-y-2"
+                className="p-3 border-t border-[#E3E7EE] dark:border-[#20242C] space-y-2 bg-white dark:bg-[#000000]"
               >
                 {attachmentUrl && (
                   <div className="relative inline-block">
                     <img
                       src={attachmentUrl}
                       alt="Attachment preview"
-                      className="h-14 rounded-xl border border-[#E3E7EE] dark:border-[#292D34]"
+                      className="h-14 rounded-xl border border-[#E3E7EE] dark:border-[#20242C]"
                     />
                     <button
                       type="button"
                       onClick={() => setAttachmentUrl("")}
-                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#08090B] text-white inline-flex items-center justify-center cursor-pointer"
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black text-white inline-flex items-center justify-center cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -473,7 +495,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                 )}
 
                 <div className="flex items-center gap-2">
-                  <label className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] inline-flex items-center justify-center text-[#5C6472] hover:text-[#D6A63D] cursor-pointer shrink-0">
+                  <label className="min-h-[42px] min-w-[42px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] inline-flex items-center justify-center text-[#5C6472] hover:text-[#17C6B8] cursor-pointer shrink-0">
                     <ImageIcon className="w-4 h-4" />
                     <input type="file" accept="image/*" onChange={handleImagePick} className="hidden" />
                   </label>
@@ -482,12 +504,12 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     placeholder="Type a message..."
-                    className="flex-1 min-h-[44px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3.5 text-sm text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D]"
+                    className="flex-1 min-h-[42px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] px-4 text-sm text-[#0D1016] dark:text-white focus:outline-none focus:border-[#17C6B8]"
                   />
                   <button
                     type="submit"
                     disabled={sending || (!text.trim() && !attachmentUrl)}
-                    className="min-h-[44px] min-w-[44px] rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] disabled:opacity-45 text-[#08090B] inline-flex items-center justify-center cursor-pointer shrink-0"
+                    className="min-h-[42px] min-w-[42px] rounded-full bg-[#17C6B8] hover:opacity-90 disabled:opacity-40 text-black inline-flex items-center justify-center cursor-pointer shrink-0"
                     aria-label="Send direct message"
                   >
                     <Send className="w-4 h-4" />

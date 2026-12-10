@@ -257,7 +257,7 @@ export const QuantStudioView: React.FC = () => {
             className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer transition ${
               tab === t.id
                 ? "bg-neutral-900 text-white border-neutral-900 dark:bg-emerald-500 dark:text-neutral-950 dark:border-emerald-500"
-                : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300"
+                : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] text-neutral-600 dark:text-neutral-300"
             }`}
           >
             {t.label}
@@ -266,7 +266,7 @@ export const QuantStudioView: React.FC = () => {
       </div>
 
       {tab === "correlation" && (
-        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 sm:p-5 space-y-4">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-end gap-3">
             <div className="flex-1">
               <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
@@ -370,7 +370,7 @@ export const QuantStudioView: React.FC = () => {
 
       {tab === "alphas" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+          <div className="lg:col-span-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 DPX Alpha Factor Catalog ({alphas.length})
@@ -414,7 +414,7 @@ export const QuantStudioView: React.FC = () => {
             </div>
           </div>
 
-          <div className="lg:col-span-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+          <div className="lg:col-span-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
               Factor Specification & Live Evaluation
             </h3>
@@ -504,7 +504,7 @@ export const QuantStudioView: React.FC = () => {
       )}
 
       {tab === "options" && (
-        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 sm:p-5 space-y-4">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-end gap-2 pb-2 border-b border-neutral-200 dark:border-neutral-800">
             <div>
               <label className="block text-xs text-neutral-500 mb-1">Underlying Ticker</label>

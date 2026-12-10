@@ -27,6 +27,7 @@ import {
   Trash2,
   Trophy,
   Users,
+  X,
 } from "lucide-react";
 import {
   apiRequest,
@@ -34,6 +35,7 @@ import {
   formatRoleLabel,
   isClientExecutiveAdmin,
 } from "../apiClient";
+import { AdminSignalDraft, buildSignalDraftFromBrief } from "../signalExtractor";
 import {
   AcademyCourseSummary,
   AcademyLessonItem,
@@ -177,6 +179,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [sigEdu, setSigEdu] = useState("");
   const [sigEvidence, setSigEvidence] = useState("");
   const [sigSaving, setSigSaving] = useState(false);
+  const [quickSignalDraft, setQuickSignalDraft] = useState<AdminSignalDraft | null>(null);
+  const [quickSignalSaving, setQuickSignalSaving] = useState(false);
 
   // Academy CMS state
   const [courses, setCourses] = useState<AcademyCourseSummary[]>([]);
@@ -491,43 +495,85 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const applyDraftToSignalsCms = (draft: AdminSignalDraft) => {
+    setEditingSignalId(null);
+    setSigSymbol(draft.symbol);
+    setSigCategory(draft.category);
+    setSigDirection(draft.direction);
+    setSigTimeframe(draft.timeframe);
+    setSigTier(draft.tier);
+    setSigConfidence(draft.confidenceScore);
+    setSigEntry(draft.entryZone);
+    setSigSl(draft.stopLoss);
+    setSigTp1(draft.takeProfit1);
+    setSigTp2(draft.takeProfit2);
+    setSigRr(draft.riskRewardRatio || "1:2.0");
+    setSigInvalidation(draft.invalidationLevel);
+    setSigSummary(draft.previewSummary);
+    setSigContext(draft.marketContext);
+    setSigEdu(draft.educationalExplanation);
+    setSigEvidence(draft.ictSmcEvidence.join("\n"));
+    setQuickSignalDraft(null);
+    setModuleTab("signals");
+    flashNotice(`Imported ${draft.symbol} setup from ${draft.sourceLabel} into Signals CMS.`);
+  };
+
+  const openQuickSignalModal = (draft: AdminSignalDraft) => {
+    setQuickSignalDraft(draft);
+  };
+
+  const handleQuickPublishSignal = async (
+    status: "draft" | "published",
+    tierOverride?: "free" | "premium"
+  ) => {
+    if (!quickSignalDraft) return;
+    setQuickSignalSaving(true);
+    setError(null);
+    try {
+      const targetTier = tierOverride ?? quickSignalDraft.tier;
+      await apiRequest("/api/admin/signals", "POST", {
+        symbol: quickSignalDraft.symbol.toUpperCase(),
+        category: quickSignalDraft.category,
+        direction: quickSignalDraft.direction,
+        timeframe: quickSignalDraft.timeframe,
+        tier: targetTier,
+        status,
+        confidenceScore: quickSignalDraft.confidenceScore,
+        entryZone: quickSignalDraft.entryZone,
+        stopLoss: quickSignalDraft.stopLoss,
+        takeProfit1: quickSignalDraft.takeProfit1,
+        takeProfit2: quickSignalDraft.takeProfit2,
+        riskRewardRatio: quickSignalDraft.riskRewardRatio,
+        invalidationLevel: quickSignalDraft.invalidationLevel || quickSignalDraft.stopLoss,
+        previewSummary: quickSignalDraft.previewSummary,
+        marketContext: quickSignalDraft.marketContext,
+        educationalExplanation: quickSignalDraft.educationalExplanation,
+        ictSmcEvidence: quickSignalDraft.ictSmcEvidence,
+      });
+      const sym = quickSignalDraft.symbol.toUpperCase();
+      setQuickSignalDraft(null);
+      await loadAllAdminData(true);
+      flashNotice(
+        status === "published"
+          ? `Published ${sym} (${targetTier.toUpperCase()}) directly to Signals Centre.`
+          : `Saved ${sym} as Signals CMS draft.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setQuickSignalSaving(false);
+    }
+  };
+
   const handlePrefillFromLastAiBrief = () => {
     const latestTurn = [...(activeSession?.turns || [])]
       .reverse()
-      .find((t) => t.role === "assistant" && t.brief);
-    if (!latestTurn?.brief) {
-      setError("Run an analysis in Private AI Studio first to import its setup.");
+      .find((t) => t.role === "assistant" && (t.brief || t.screenshotReport));
+    if (latestTurn?.brief) {
+      openQuickSignalModal(buildSignalDraftFromBrief(latestTurn.brief, latestTurn.quant));
       return;
     }
-    const b = latestTurn.brief;
-    const parts = b.symbolAndTimeframe.split(/[\s—·-]+/).filter(Boolean);
-    const sym = (latestTurn.quant?.symbol || parts[0] || "BTCUSDT").toUpperCase();
-    const tf = latestTurn.quant?.timeframe || parts[1] || "4h";
-    setSigSymbol(sym);
-    setSigTimeframe(tf);
-    setSigDirection(b.suggestedAction === "Sell" ? "SELL" : "BUY");
-    setSigConfidence(b.confidence === "High" ? 86 : b.confidence === "Medium" ? 72 : 58);
-    setSigEntry(b.howToPlaceTrade.entryZone);
-    setSigSl(b.howToPlaceTrade.stopLossOrder);
-    setSigTp1(b.howToPlaceTrade.takeProfitOrder);
-    setSigRr(b.riskRewardCheck.ratio || "1:2.0");
-    setSigInvalidation(b.keyLevels.invalidation);
-    setSigSummary(b.summary.slice(0, 180));
-    setSigContext(
-      `${b.higherTimeframeContext} — ${b.structureAndInstitutionalMap.marketStructure}`.slice(0, 500)
-    );
-    setSigEdu(b.teachingNote);
-    setSigEvidence(
-      [
-        b.structureAndInstitutionalMap.liquidityAndZones,
-        b.structureAndInstitutionalMap.volumeAndTrendStrength,
-        b.whyPriceMayMoveThisWay || "",
-      ]
-        .filter(Boolean)
-        .join("\n")
-    );
-    setModuleTab("signals");
-    flashNotice(`Imported ${sym} AI setup into Signals CMS draft form.`);
+    setError("Run an analysis in Private AI Studio first to extract its setup.");
   };
 
   // --- Academy CMS Handlers ---
@@ -921,7 +967,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20 text-xs text-dpx-muted gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-dpx-gold" />
+        <Loader2 className="w-4 h-4 animate-spin text-dpx-teal" />
         Loading DPX Admin Governance Console...
       </div>
     );
@@ -937,7 +983,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* Admin Header */}
       <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-dpx-gold">
+          <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-dpx-teal">
             <ShieldCheck className="w-3.5 h-3.5" />
             DPX Operations &amp; Publishing Console · {formatRoleLabel(currentUser.role)}
           </div>
@@ -954,9 +1000,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={onOpenNotifDrawer}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-gold transition cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-teal transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Bell className="w-3.5 h-3.5 text-dpx-gold" />
+              <Bell className="w-3.5 h-3.5 text-dpx-teal" />
               AI Radar
             </button>
           )}
@@ -964,9 +1010,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
             type="button"
             onClick={() => void loadAllAdminData(true)}
             disabled={refreshing}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-gold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-teal transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-dpx-gold" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-dpx-teal" : ""}`} />
             Refresh
           </button>
         </div>
@@ -986,8 +1032,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 onClick={() => setModuleTab(t.id)}
                 className={`min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   active
-                    ? "bg-dpx-gold text-black border-dpx-gold"
-                    : "bg-white dark:bg-dpx-surface border-neutral-200 dark:border-dpx-border text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold/60"
+                    ? "bg-dpx-teal text-black border-dpx-teal"
+                    : "bg-white dark:bg-dpx-surface border-neutral-200 dark:border-dpx-border text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal/60"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -995,7 +1041,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {typeof t.badge === "number" && t.badge > 0 && (
                   <span
                     className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums ${
-                      active ? "bg-black/15 text-black" : "bg-neutral-100 dark:bg-dpx-elevated text-dpx-gold"
+                      active ? "bg-black/15 text-black" : "bg-neutral-100 dark:bg-dpx-elevated text-dpx-teal"
                     }`}
                   >
                     {t.badge}
@@ -1037,7 +1083,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1">
               <div className="text-neutral-500 dark:text-dpx-muted flex items-center justify-between">
                 <span>Users</span>
-                <Users className="w-4 h-4 text-dpx-gold" />
+                <Users className="w-4 h-4 text-dpx-teal" />
               </div>
               <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
                 {stats?.totalUsers ?? 0}
@@ -1063,7 +1109,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1">
               <div className="text-neutral-500 dark:text-dpx-muted flex items-center justify-between">
                 <span>Published Signals</span>
-                <Radio className="w-4 h-4 text-dpx-gold" />
+                <Radio className="w-4 h-4 text-dpx-teal" />
               </div>
               <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
                 {analytics?.signalsPublished ?? 0}
@@ -1095,10 +1141,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={() => setModuleTab("ai_studio")}
-                className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-gold transition cursor-pointer space-y-1.5"
+                className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
               >
                 <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-dpx-gold" />
+                  <Sparkles className="w-4 h-4 text-dpx-teal" />
                   Open Private AI Signal Generator
                 </div>
                 <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
@@ -1109,7 +1155,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={() => setModuleTab("signals")}
-              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-gold transition cursor-pointer space-y-1.5"
+              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
             >
               <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
                 <Radio className="w-4 h-4 text-dpx-teal" />
@@ -1122,10 +1168,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={() => setModuleTab("academy")}
-              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-gold transition cursor-pointer space-y-1.5"
+              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
             >
               <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-dpx-gold" />
+                <BookOpen className="w-4 h-4 text-dpx-teal" />
                 Manage DPX Academy &amp; Live Classes
               </div>
               <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
@@ -1139,7 +1185,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* MODULE 2: PRIVATE AI SIGNAL STUDIO (EXECUTIVE ADMIN ONLY) */}
       {moduleTab === "ai_studio" && isExecutive && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-dpx-gold/30 bg-white dark:bg-dpx-surface p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-2xl border border-dpx-teal/30 bg-white dark:bg-dpx-surface p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               {(
                 [
@@ -1158,7 +1204,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     onClick={() => setStudioTab(st.id)}
                     className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                       studioTab === st.id
-                        ? "bg-dpx-gold text-black"
+                        ? "bg-dpx-teal text-black"
                         : "bg-neutral-100 dark:bg-dpx-elevated text-neutral-700 dark:text-neutral-300"
                     }`}
                   >
@@ -1183,7 +1229,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 onClick={() => void onCreateSession()}
                 className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-dpx-border font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
               >
-                <MessageSquarePlus className="w-3.5 h-3.5 text-dpx-gold" />
+                <MessageSquarePlus className="w-3.5 h-3.5 text-dpx-teal" />
                 New AI Session
               </button>
             </div>
@@ -1201,7 +1247,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     onClick={() => onSelectSession(s.id)}
                     className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer text-xs ${
                       activeSession?.id === s.id
-                        ? "bg-dpx-gold/15 text-neutral-950 dark:text-white font-semibold border border-dpx-gold/30"
+                        ? "bg-dpx-teal/15 text-neutral-950 dark:text-white font-semibold border border-dpx-teal/30"
                         : "text-neutral-600 dark:text-dpx-muted hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
                     }`}
                   >
@@ -1227,6 +1273,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   onJournalChanged={onJournalChanged}
                   onWalletUpdated={onWalletUpdated}
                   onOpenPortfolio={() => onNavigate("profile")}
+                  onAddToSignal={openQuickSignalModal}
                 />
               </div>
             </div>
@@ -1237,6 +1284,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               accountBalance={accountBalance}
               focusTarget={ictFocusTarget}
               onJournalLogged={onJournalChanged}
+              onAddToSignal={openQuickSignalModal}
             />
           )}
 
@@ -1264,7 +1312,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {editingSignalId ? "Edit Trading Signal" : "Author New Signal"}
               </h2>
               {editingSignalId && (
-                <button type="button" onClick={resetSignalForm} className="text-xs text-dpx-gold underline cursor-pointer">
+                <button type="button" onClick={resetSignalForm} className="text-xs text-dpx-teal underline cursor-pointer">
                   New Draft
                 </button>
               )}
@@ -1461,7 +1509,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 type="button"
                 disabled={sigSaving}
                 onClick={() => void handleSaveSignal("published")}
-                className="min-h-[38px] flex-1 px-4 rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer"
+                className="min-h-[38px] flex-1 px-4 rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
               >
                 Publish Signal
               </button>
@@ -1502,7 +1550,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
                         {sig.status}
                       </span>
-                      <span className="px-2 py-0.5 rounded-md bg-dpx-gold/15 text-dpx-gold font-mono text-[10px]">
+                      <span className="px-2 py-0.5 rounded-md bg-dpx-teal/15 text-dpx-teal font-mono text-[10px]">
                         {sig.outcomeStatus}
                       </span>
                     </div>
@@ -1518,7 +1566,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleSignalQuickPatch(sig.id, { status: "published" })}
-                        className="px-2.5 py-1 rounded-lg bg-dpx-gold text-black font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
                       >
                         Publish
                       </button>
@@ -1537,7 +1585,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         key={out}
                         type="button"
                         onClick={() => void handleSignalQuickPatch(sig.id, { outcomeStatus: out })}
-                        className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[10px] font-mono cursor-pointer hover:border-dpx-gold"
+                        className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[10px] font-mono cursor-pointer hover:border-dpx-teal"
                       >
                         Mark {out}
                       </button>
@@ -1646,7 +1694,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               />
               <button
                 type="submit"
-                className="w-full min-h-[38px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer"
+                className="w-full min-h-[38px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
               >
                 Publish Course
               </button>
@@ -1828,7 +1876,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       />
                       <button
                         type="submit"
-                        className="min-h-[38px] px-4 rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer"
+                        className="min-h-[38px] px-4 rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
                       >
                         Publish Lesson
                       </button>
@@ -1837,7 +1885,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                   {openQuestions.length > 0 && (
                     <div className="pt-3 border-t border-neutral-200 dark:border-dpx-border space-y-2">
-                      <div className="font-semibold text-dpx-gold">
+                      <div className="font-semibold text-dpx-teal">
                         Pending Student Lesson Questions ({openQuestions.length})
                       </div>
                       {openQuestions.map((q) => (
@@ -1956,7 +2004,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               placeholder="Channel purpose..."
               className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
             />
-            <button type="submit" className="w-full min-h-[38px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+            <button type="submit" className="w-full min-h-[38px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer">
               Create Space
             </button>
           </form>
@@ -2052,7 +2100,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 placeholder="Short public mentor/staff bio..."
                 className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
               />
-              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer">
                 Update Team Status
               </button>
             </form>
@@ -2071,7 +2119,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     onClick={() => setActiveThreadId(th.id)}
                     className={`w-full text-left p-2.5 rounded-xl transition cursor-pointer ${
                       activeThreadId === th.id
-                        ? "bg-dpx-gold/15 border border-dpx-gold/30"
+                        ? "bg-dpx-teal/15 border border-dpx-teal/30"
                         : "hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
                     }`}
                   >
@@ -2079,7 +2127,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <span className="font-semibold text-neutral-950 dark:text-white truncate">
                         {th.peer?.displayName || "Student"}
                       </span>
-                      <span className="text-[10px] font-mono text-dpx-gold uppercase">
+                      <span className="text-[10px] font-mono text-dpx-teal uppercase">
                         {th.department || "Support"}
                       </span>
                     </div>
@@ -2113,7 +2161,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <div
                           className={`max-w-[80%] px-3.5 py-2 rounded-2xl text-xs ${
                             isMe
-                              ? "bg-dpx-gold text-black"
+                              ? "bg-dpx-teal text-black"
                               : "bg-neutral-100 dark:bg-dpx-elevated text-neutral-950 dark:text-white"
                           }`}
                         >
@@ -2133,7 +2181,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   />
                   <button
                     type="submit"
-                    className="min-h-[38px] px-4 rounded-xl bg-dpx-gold text-black font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[38px] px-4 rounded-xl bg-dpx-teal text-black font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                     Send
@@ -2174,7 +2222,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     onClick={() => setRoleFilter(f.id)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                       roleFilter === f.id
-                        ? "bg-dpx-gold text-black"
+                        ? "bg-dpx-teal text-black"
                         : "bg-neutral-100 dark:bg-dpx-elevated text-neutral-600 dark:text-neutral-300"
                     }`}
                   >
@@ -2204,7 +2252,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
                         <td className="py-3 px-4">
                           <div className="font-semibold text-neutral-950 dark:text-white">
-                            {u.displayName} {isSelf && <span className="text-dpx-gold font-mono">(You)</span>}
+                            {u.displayName} {isSelf && <span className="text-dpx-teal font-mono">(You)</span>}
                           </div>
                           <div className="text-[11px] text-neutral-500">
                             @{u.handle} · {u.email}
@@ -2237,7 +2285,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
-                          <span className={u.membershipTier === "premium" ? "text-dpx-gold font-semibold" : "text-neutral-500"}>
+                          <span className={u.membershipTier === "premium" ? "text-dpx-teal font-semibold" : "text-neutral-500"}>
                             {u.membershipTier === "premium" ? "Premium" : "Free"}
                           </span>
                         </td>
@@ -2249,7 +2297,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleMembershipAction(u, "grant", 1)}
-                            className="px-2.5 py-1 rounded-lg bg-dpx-gold text-black font-semibold cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
                           >
                             +1 Mo Premium
                           </button>
@@ -2317,7 +2365,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {/* Announcements */}
           <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
             <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
-              <Megaphone className="w-4 h-4 text-dpx-gold" />
+              <Megaphone className="w-4 h-4 text-dpx-teal" />
               Announcements ({announcements.length})
             </h3>
             <form onSubmit={handleCreateAnnouncement} className="space-y-2.5">
@@ -2369,7 +2417,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
                 />
               </div>
-              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer">
                 Post Announcement
               </button>
             </form>
@@ -2470,7 +2518,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {/* Weekly Quiz / Challenges */}
           <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
             <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
-              <Trophy className="w-4 h-4 text-dpx-gold" />
+              <Trophy className="w-4 h-4 text-dpx-teal" />
               Challenges &amp; Quizzes ({challenges.length})
             </h3>
             <form onSubmit={handlePublishChallenge} className="space-y-2.5">
@@ -2572,7 +2620,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
               </div>
 
-              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer">
                 Publish Challenge
               </button>
             </form>
@@ -2613,7 +2661,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={onOpenAiModal}
-              className="min-h-[40px] px-4 rounded-xl bg-dpx-gold text-black font-semibold inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[40px] px-4 rounded-xl bg-dpx-teal text-black font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Cpu className="w-4 h-4" />
               Configure AI Routing
@@ -2696,6 +2744,239 @@ export const AdminView: React.FC<AdminViewProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+      {/* QUICK ADD TO SIGNAL MODAL */}
+      {quickSignalDraft && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">
+          <div className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-card p-5 space-y-4 max-h-[90dvh] overflow-y-auto shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-mono uppercase tracking-wider text-dpx-teal font-bold">
+                  AI Setup Extracted · {quickSignalDraft.sourceLabel}
+                </div>
+                <h3 className="text-base font-display font-bold text-neutral-950 dark:text-white">
+                  Add {quickSignalDraft.symbol} to Signals
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickSignalDraft(null)}
+                className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {quickSignalDraft.wasWaitOrNoTrade && (
+              <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300">
+                AI flagged this setup as Wait / below 80% accuracy gate. Review levels carefully before publishing to students.
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Symbol
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.symbol}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, symbol: e.target.value.toUpperCase() })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono font-semibold text-neutral-950 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Category
+                </label>
+                <select
+                  value={quickSignalDraft.category}
+                  onChange={(e) =>
+                    setQuickSignalDraft({
+                      ...quickSignalDraft,
+                      category: e.target.value as AdminSignalRecord["category"],
+                    })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-neutral-950 dark:text-white"
+                >
+                  <option value="Crypto">Crypto</option>
+                  <option value="Forex">Forex</option>
+                  <option value="Gold">Gold</option>
+                  <option value="Indices">Indices</option>
+                  <option value="Stocks">Stocks</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Direction
+                </label>
+                <select
+                  value={quickSignalDraft.direction}
+                  onChange={(e) =>
+                    setQuickSignalDraft({
+                      ...quickSignalDraft,
+                      direction: e.target.value as "BUY" | "SELL",
+                    })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-950 dark:text-white"
+                >
+                  <option value="BUY">BUY</option>
+                  <option value="SELL">SELL</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Timeframe
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.timeframe}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, timeframe: e.target.value })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Entry Zone
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.entryZone}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, entryZone: e.target.value })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Stop Loss
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.stopLoss}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, stopLoss: e.target.value })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-rose-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Take Profit 1
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.takeProfit1}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, takeProfit1: e.target.value })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Take Profit 2
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.takeProfit2}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, takeProfit2: e.target.value })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Risk:Reward · Confidence %
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={quickSignalDraft.riskRewardRatio}
+                    onChange={(e) =>
+                      setQuickSignalDraft({ ...quickSignalDraft, riskRewardRatio: e.target.value })
+                    }
+                    className="w-1/2 min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={quickSignalDraft.confidenceScore}
+                    onChange={(e) =>
+                      setQuickSignalDraft({
+                        ...quickSignalDraft,
+                        confidenceScore: Number(e.target.value) || 80,
+                      })
+                    }
+                    className="w-1/2 min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                Student Summary
+              </label>
+              <textarea
+                rows={2}
+                value={quickSignalDraft.previewSummary}
+                onChange={(e) =>
+                  setQuickSignalDraft({ ...quickSignalDraft, previewSummary: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent text-neutral-950 dark:text-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
+              <button
+                type="button"
+                disabled={quickSignalSaving}
+                onClick={() => void handleQuickPublishSignal("published", "premium")}
+                className="min-h-[42px] px-4 rounded-xl bg-dpx-teal text-black text-xs font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                {quickSignalSaving ? "Publishing..." : "Publish Premium Signal"}
+              </button>
+              <button
+                type="button"
+                disabled={quickSignalSaving}
+                onClick={() => void handleQuickPublishSignal("published", "free")}
+                className="min-h-[42px] px-4 rounded-xl bg-dpx-teal text-black text-xs font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                Publish Free Signal
+              </button>
+              <button
+                type="button"
+                disabled={quickSignalSaving}
+                onClick={() => void handleQuickPublishSignal("draft")}
+                className="min-h-[42px] px-3.5 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold text-neutral-900 dark:text-white cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Save Draft
+              </button>
+              <button
+                type="button"
+                onClick={() => applyDraftToSignalsCms(quickSignalDraft)}
+                className="min-h-[42px] px-3 rounded-xl text-xs font-semibold text-dpx-teal hover:underline cursor-pointer ml-auto whitespace-nowrap shrink-0"
+              >
+                Edit in Signals CMS
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -106,7 +106,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
   const SlideArtwork = activeSlide.Artwork;
 
   return (
-    <div className="min-h-[100dvh] bg-[#F8F9FB] text-[#0D1016] dark:bg-[#08090B] dark:text-[#F5F5F5] flex flex-col justify-between overflow-x-clip">
+    <div className="min-h-[100dvh] bg-[#F8F9FB] text-[#0D1016] dark:bg-[#000000] dark:text-[#F5F5F5] flex flex-col justify-between overflow-x-clip">
       {/* Top Bar */}
       <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 pt-4 flex items-center justify-between gap-2">
         <button
@@ -116,7 +116,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
             else if (step === 2 && slideIdx > 0) setSlideIdx((s) => (s === 2 ? 1 : 0));
             else setStep((s) => (s > 1 ? ((s - 1) as typeof step) : 1));
           }}
-          className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-medium text-[#5C6472] dark:text-[#9299A3] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] transition cursor-pointer"
+          className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-medium text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] transition cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{step === 1 ? "Overview" : "Back"}</span>
@@ -127,7 +127,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
             <button
               type="button"
               onClick={() => setStep(3)}
-              className="min-h-[40px] px-3 text-xs font-medium text-[#5C6472] dark:text-[#9299A3] hover:text-[#C69122] dark:hover:text-[#D6A63D] cursor-pointer"
+              className="min-h-[40px] px-3 text-xs font-medium text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0B847A] dark:hover:text-[#17C6B8] cursor-pointer"
             >
               Skip
             </button>
@@ -135,7 +135,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3] cursor-pointer"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] text-[#5C6472] dark:text-[#8B93A1] cursor-pointer"
             aria-label="Toggle theme"
           >
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -146,15 +146,15 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
       {/* Main Content */}
       <div className="w-full max-w-lg mx-auto px-4 sm:px-6 py-6 my-auto">
         {step === 1 && (
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] overflow-hidden text-center pt-10">
+          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] overflow-hidden text-center pt-10">
             <div className="px-6 space-y-6">
               <DpxLogo size="xl" stacked showSubtitle subtitle="Trading · Learning · Growth" />
 
               <div className="space-y-2 pt-2">
-                <h1 className="text-2xl font-display font-bold text-[#C69122] dark:text-[#D6A63D]">
+                <h1 className="text-2xl font-display font-bold text-[#0B847A] dark:text-[#17C6B8]">
                   Learn. Analyse. Grow.
                 </h1>
-                <p className="text-sm text-[#5C6472] dark:text-[#9299A3] max-w-sm mx-auto leading-relaxed">
+                <p className="text-sm text-[#5C6472] dark:text-[#8B93A1] max-w-sm mx-auto leading-relaxed">
                   Your complete financial education, trading intelligence, and community platform.
                 </p>
               </div>
@@ -162,11 +162,11 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
 
             <SplashGlobeArtwork className="mt-2" />
 
-            <div className="px-6 pb-8 pt-2 space-y-3 bg-[#FFFFFF] dark:bg-[#111317]">
+            <div className="px-6 pb-8 pt-2 space-y-3 bg-[#FFFFFF] dark:bg-[#0E1014]">
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-sm font-semibold transition cursor-pointer"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-sm font-semibold transition cursor-pointer"
               >
                 Get Started
                 <ArrowRight className="w-4 h-4" />
@@ -174,23 +174,23 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
               <button
                 type="button"
                 onClick={onSignIn}
-                className="w-full min-h-[44px] text-xs font-medium text-[#5C6472] dark:text-[#9299A3] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] cursor-pointer"
+                className="w-full min-h-[44px] text-xs font-medium text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] cursor-pointer"
               >
-                Already have an account? <span className="text-[#C69122] dark:text-[#D6A63D] font-semibold">Sign In</span>
+                Already have an account? <span className="text-[#0B847A] dark:text-[#17C6B8] font-semibold">Sign In</span>
               </button>
             </div>
           </div>
         )}
 
         {step === 2 && (
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 sm:p-8 text-center space-y-6">
+          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 text-center space-y-6">
             <SlideArtwork />
 
             <div className="space-y-2.5">
               <h1 className="text-2xl font-display font-bold text-balance text-[#0D1016] dark:text-[#F5F5F5]">
                 {activeSlide.title}
               </h1>
-              <p className="text-sm text-[#5C6472] dark:text-[#9299A3] leading-relaxed max-w-sm mx-auto">
+              <p className="text-sm text-[#5C6472] dark:text-[#8B93A1] leading-relaxed max-w-sm mx-auto">
                 {activeSlide.body}
               </p>
             </div>
@@ -204,7 +204,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                   aria-label={`Slide ${idx + 1}`}
                   className={`h-2 rounded-full transition-all cursor-pointer ${
                     slideIdx === idx
-                      ? "w-6 bg-[#D6A63D]"
+                      ? "w-6 bg-[#17C6B8]"
                       : "w-2 bg-[#E3E7EE] dark:bg-[#292D34]"
                   }`}
                 />
@@ -217,7 +217,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                 if (slideIdx < 2) setSlideIdx((s) => (s === 0 ? 1 : 2));
                 else setStep(3);
               }}
-              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-sm font-semibold transition cursor-pointer"
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-sm font-semibold transition cursor-pointer"
             >
               {slideIdx < 2 ? "Next" : "Join DPX"}
               <ArrowRight className="w-4 h-4" />
@@ -226,10 +226,10 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
         )}
 
         {step >= 3 && (
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 sm:p-8 space-y-6">
+          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 space-y-6">
             {/* Step Progress */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-[#5C6472] dark:text-[#9299A3]">
+              <div className="flex items-center justify-between text-xs text-[#5C6472] dark:text-[#8B93A1]">
                 <span>Personalizing your DPX journey</span>
                 <span className="font-mono tabular-nums">Step {step - 2} of 4</span>
               </div>
@@ -238,7 +238,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                   <div
                     key={n}
                     className={`h-1.5 rounded-full transition ${
-                      step >= n ? "bg-[#D6A63D]" : "bg-[#E3E7EE] dark:bg-[#292D34]"
+                      step >= n ? "bg-[#17C6B8]" : "bg-[#E3E7EE] dark:bg-[#292D34]"
                     }`}
                   />
                 ))}
@@ -251,7 +251,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                   <h1 className="text-2xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                     What is your trading experience?
                   </h1>
-                  <p className="text-sm text-[#5C6472] dark:text-[#9299A3]">
+                  <p className="text-sm text-[#5C6472] dark:text-[#8B93A1]">
                     DPX tailors Academy recommendations and DPX AI explanations to your level.
                   </p>
                 </div>
@@ -282,22 +282,22 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                         onClick={() => setExperienceLevel(opt.id)}
                         className={`w-full text-left p-4 rounded-2xl border transition cursor-pointer flex items-start justify-between gap-3 ${
                           selected
-                            ? "border-[#D6A63D] bg-[#D6A63D]/10"
-                            : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] hover:border-[#D6A63D]/50"
+                            ? "border-[#17C6B8] bg-[#17C6B8]/10"
+                            : "border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] hover:border-[#17C6B8]/50"
                         }`}
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
                             {opt.title}
                           </div>
-                          <div className="text-xs text-[#5C6472] dark:text-[#9299A3] mt-1">
+                          <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] mt-1">
                             {opt.desc}
                           </div>
                         </div>
                         <div
                           className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
                             selected
-                              ? "border-[#D6A63D] bg-[#D6A63D] text-[#08090B]"
+                              ? "border-[#17C6B8] bg-[#17C6B8] text-[#08090B]"
                               : "border-[#5C6472]/40"
                           }`}
                         >
@@ -311,7 +311,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                 <button
                   type="button"
                   onClick={() => setStep(4)}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-sm font-semibold transition cursor-pointer"
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-sm font-semibold transition cursor-pointer"
                 >
                   Continue
                   <ArrowRight className="w-4 h-4" />
@@ -325,7 +325,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                   <h1 className="text-2xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                     Choose your learning interests
                   </h1>
-                  <p className="text-sm text-[#5C6472] dark:text-[#9299A3]">
+                  <p className="text-sm text-[#5C6472] dark:text-[#8B93A1]">
                     Select one or more markets and topics you want to focus on.
                   </p>
                 </div>
@@ -340,12 +340,12 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                         onClick={() => toggleItem(learningInterests, item, setLearningInterests)}
                         className={`min-h-[48px] px-3.5 py-2.5 rounded-xl border text-left text-xs sm:text-sm font-medium flex items-center justify-between gap-2 transition cursor-pointer ${
                           active
-                            ? "border-[#D6A63D] bg-[#D6A63D]/12 text-[#0D1016] dark:text-[#F5F5F5]"
-                            : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3]"
+                            ? "border-[#17C6B8] bg-[#17C6B8]/12 text-[#0D1016] dark:text-[#F5F5F5]"
+                            : "border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] text-[#5C6472] dark:text-[#8B93A1]"
                         }`}
                       >
                         <span className="truncate">{item}</span>
-                        {active && <Check className="w-4 h-4 text-[#C69122] dark:text-[#D6A63D] shrink-0" />}
+                        {active && <Check className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8] shrink-0" />}
                       </button>
                     );
                   })}
@@ -354,7 +354,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                 <button
                   type="button"
                   onClick={() => setStep(5)}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-sm font-semibold transition cursor-pointer"
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-sm font-semibold transition cursor-pointer"
                 >
                   Continue
                   <ArrowRight className="w-4 h-4" />
@@ -368,7 +368,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                   <h1 className="text-2xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                     What are your main learning goals?
                   </h1>
-                  <p className="text-sm text-[#5C6472] dark:text-[#9299A3]">
+                  <p className="text-sm text-[#5C6472] dark:text-[#8B93A1]">
                     We use this to highlight relevant courses, weekly challenges, and rooms.
                   </p>
                 </div>
@@ -384,11 +384,11 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                         className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl border text-left text-sm font-medium flex items-center justify-between gap-3 transition cursor-pointer ${
                           active
                             ? "border-[#17C6B8] bg-[#17C6B8]/10 text-[#0D1016] dark:text-[#F5F5F5]"
-                            : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3]"
+                            : "border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] text-[#5C6472] dark:text-[#8B93A1]"
                         }`}
                       >
                         <span>{goal}</span>
-                        {active && <Check className="w-4 h-4 text-[#0E9F93] dark:text-[#17C6B8] shrink-0" />}
+                        {active && <Check className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8] shrink-0" />}
                       </button>
                     );
                   })}
@@ -397,7 +397,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                 <button
                   type="button"
                   onClick={() => setStep(6)}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-sm font-semibold transition cursor-pointer"
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-sm font-semibold transition cursor-pointer"
                 >
                   Continue
                   <ArrowRight className="w-4 h-4" />
@@ -408,20 +408,20 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
             {step === 6 && (
               <div className="space-y-5">
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#D6A63D]/14 text-[#C69122] dark:text-[#D6A63D] flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#17C6B8]/14 text-[#0B847A] dark:text-[#17C6B8] flex items-center justify-center shrink-0">
                     <ShieldAlert className="w-5 h-5" />
                   </div>
                   <div>
                     <h1 className="text-xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
                       Educational &amp; Risk Disclosure
                     </h1>
-                    <p className="text-xs text-[#5C6472] dark:text-[#9299A3] mt-0.5">
+                    <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] mt-0.5">
                       Required before creating your DPX account
                     </p>
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-4 space-y-2.5 text-xs leading-relaxed text-[#5C6472] dark:text-[#9299A3]">
+                <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] p-4 space-y-2.5 text-xs leading-relaxed text-[#5C6472] dark:text-[#8B93A1]">
                   <p>
                     <strong className="text-[#0D1016] dark:text-[#F5F5F5]">1. Educational Purpose Only:</strong>{" "}
                     All DPX Academy courses, community posts, signals, market breakdowns, and DPX AI responses are for educational and analytical study only. They do not constitute personalized financial or investment advice.
@@ -436,12 +436,12 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                   </p>
                 </div>
 
-                <label className="flex items-start gap-3 p-3.5 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] cursor-pointer select-none">
+                <label className="flex items-start gap-3 p-3.5 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={riskAccepted}
                     onChange={(e) => setRiskAccepted(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 accent-[#D6A63D] shrink-0"
+                    className="mt-0.5 w-4 h-4 accent-[#17C6B8] shrink-0"
                   />
                   <span className="text-xs text-[#0D1016] dark:text-[#F5F5F5] leading-relaxed">
                     I understand and accept the DPX Educational Purpose &amp; Financial Risk Disclosure.
@@ -452,7 +452,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
                   type="button"
                   disabled={!riskAccepted}
                   onClick={handleFinishPreAuth}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] disabled:opacity-45 text-[#08090B] text-sm font-semibold transition cursor-pointer"
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] disabled:opacity-45 text-[#08090B] text-sm font-semibold transition cursor-pointer"
                 >
                   Create Account
                   <ArrowRight className="w-4 h-4" />
@@ -463,7 +463,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
         )}
       </div>
 
-      <div className="pb-6 px-4 text-center text-xs text-[#5C6472] dark:text-[#9299A3]">
+      <div className="pb-6 px-4 text-center text-xs text-[#5C6472] dark:text-[#8B93A1]">
         DPX Financial Education &amp; Trading Intelligence
       </div>
     </div>

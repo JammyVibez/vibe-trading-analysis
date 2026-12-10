@@ -169,7 +169,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Summary KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-4 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] divide-y md:divide-y-0 md:divide-x divide-neutral-200 dark:divide-neutral-800">
+      <div className="grid grid-cols-2 md:grid-cols-4 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] divide-y md:divide-y-0 md:divide-x divide-neutral-200 dark:divide-neutral-800">
         <div className="p-4">
           <div className="text-xs text-neutral-500 dark:text-neutral-400">Stored AI Memories</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
@@ -216,7 +216,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
                 className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
                   filter === tab
                     ? "bg-neutral-900 text-white border-neutral-900 dark:bg-emerald-500 dark:text-neutral-950 dark:border-emerald-500"
-                    : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                    : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
                 }`}
               >
                 {tab === "ALL" ? "All Memories" : CATEGORY_LABELS[tab]}
@@ -229,7 +229,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
           <button
             type="button"
             onClick={handleExportBackup}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0E1014] text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Export JSON
@@ -239,7 +239,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             type="button"
             disabled={restoring}
             onClick={() => restoreInputRef.current?.click()}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0E1014] text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
           >
             {restoring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
             Restore JSON
@@ -256,7 +256,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             type="button"
             onClick={handleDistill}
             disabled={distilling}
-            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0A0A0A] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0E1014] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
           >
             {distilling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-emerald-500" />}
             {distilling ? "Learning from History..." : "Learn from Chats & Journal"}
@@ -288,7 +288,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
       {showForm && (
         <form
           onSubmit={handleCreate}
-          className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 grid grid-cols-1 md:grid-cols-6 gap-3"
+          className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 grid grid-cols-1 md:grid-cols-6 gap-3"
         >
           <select
             value={category}
@@ -348,7 +348,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
       )}
 
       {/* Memory List */}
-      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] divide-y divide-neutral-200 dark:divide-neutral-800">
+      <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] divide-y divide-neutral-200 dark:divide-neutral-800">
         {filtered.length === 0 ? (
           <div className="p-8 text-center space-y-2">
             <Brain className="w-7 h-7 mx-auto text-neutral-400" />

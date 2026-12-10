@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { BookmarkCheck, BookmarkPlus } from "lucide-react";
+import { BookmarkCheck, BookmarkPlus, Radio } from "lucide-react";
+import { AdminSignalDraft, buildSignalDraftFromBrief } from "../signalExtractor";
 import { ConfluenceReport, HybridBrief } from "../types";
 import { MarketPriceChart } from "./PriceChart";
 
@@ -9,6 +10,7 @@ interface HybridBriefCardProps {
   htfQuant?: ConfluenceReport;
   accountBalance: number;
   onLogToJournal: (brief: HybridBrief, quant?: ConfluenceReport) => Promise<void>;
+  onAddToSignal?: (draft: AdminSignalDraft) => void;
 }
 
 function biasTextColor(bias: string): string {
@@ -33,6 +35,7 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
   htfQuant,
   accountBalance,
   onLogToJournal,
+  onAddToSignal,
 }) => {
   const [logging, setLogging] = useState(false);
   const [logged, setLogged] = useState(false);
@@ -52,7 +55,7 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
   const maxRiskUsd = (accountBalance * 0.01).toFixed(2);
 
   return (
-    <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#0A0A0A] overflow-hidden divide-y divide-neutral-200 dark:divide-neutral-800">
+    <div className="border border-neutral-200 dark:border-dpx-border rounded-2xl bg-white dark:bg-dpx-card overflow-hidden divide-y divide-neutral-200 dark:divide-dpx-border">
       {/* Verdict Header */}
       <div className={`px-4 sm:px-5 py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b ${actionBannerStyle(brief.suggestedAction)}`}>
         <div className="space-y-1">
@@ -85,19 +88,31 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleLog}
-          disabled={logging || logged}
-          className={`min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition whitespace-nowrap shrink-0 cursor-pointer ${
-            logged
-              ? "bg-emerald-600 text-white border-emerald-600"
-              : "bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800"
-          }`}
-        >
-          {logged ? <BookmarkCheck className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
-          {logged ? "Logged to Paper Journal" : logging ? "Logging..." : "Log to Paper Journal"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onAddToSignal && (
+            <button
+              type="button"
+              onClick={() => onAddToSignal(buildSignalDraftFromBrief(brief, quant))}
+              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-dpx-teal text-black hover:opacity-90 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Radio className="w-4 h-4" />
+              Add to Signal
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleLog}
+            disabled={logging || logged}
+            className={`min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition whitespace-nowrap shrink-0 cursor-pointer ${
+              logged
+                ? "bg-emerald-600 text-white border-emerald-600"
+                : "bg-white dark:bg-dpx-elevated text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-dpx-border hover:bg-neutral-50 dark:hover:bg-neutral-800"
+            }`}
+          >
+            {logged ? <BookmarkCheck className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
+            {logged ? "Logged to Paper Journal" : logging ? "Logging..." : "Log to Paper Journal"}
+          </button>
+        </div>
       </div>
 
       {brief.suggestedAction === "Wait" && (

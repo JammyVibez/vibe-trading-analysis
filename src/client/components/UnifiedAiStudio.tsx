@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { fetchJsonWithWarmup } from "../apiClient";
+import { AdminSignalDraft, buildSignalDraftFromScreenshot } from "../signalExtractor";
 import {
   AgentSession,
   ChartPlatform,
@@ -50,6 +51,7 @@ interface UnifiedAiStudioProps {
     liveReadiness?: LiveReadinessReport | null
   ) => Promise<void> | void;
   onOpenPortfolio: () => void;
+  onAddToSignal?: (draft: AdminSignalDraft) => void;
 }
 
 const TIMEFRAMES = ["5m", "15m", "30m", "1h", "4h", "1d", "1w"];
@@ -81,7 +83,7 @@ const WatchlistScanTable: React.FC<{
   const sorted = [...items].sort((a, b) => b.score - a.score);
 
   return (
-    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] overflow-hidden">
       <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-neutral-950 dark:text-white">
           Live Market Scanner ({sorted.length} Assets Ranked Bullish → Bearish)
@@ -226,7 +228,8 @@ const AnnotatedScreenshotReportCard: React.FC<{
   accountBalance: number;
   riskPct: number;
   onJournalChanged?: () => Promise<void> | void;
-}> = ({ report, imageUrl, accountBalance, riskPct, onJournalChanged }) => {
+  onAddToSignal?: (draft: AdminSignalDraft) => void;
+}> = ({ report, imageUrl, accountBalance, riskPct, onJournalChanged, onAddToSignal }) => {
   const [enabledCategories, setEnabledCategories] = useState<Record<string, boolean>>({
     order_block: true,
     supply_demand: true,
@@ -390,7 +393,7 @@ const AnnotatedScreenshotReportCard: React.FC<{
   };
 
   return (
-    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden space-y-4 p-4 sm:p-5 text-xs">
+    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] overflow-hidden space-y-4 p-4 sm:p-5 text-xs">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-200 dark:border-neutral-800">
         <div>
@@ -611,17 +614,27 @@ const AnnotatedScreenshotReportCard: React.FC<{
           <div className="font-semibold text-neutral-950 dark:text-white">
             Setup Verdict: {report.setup.action} ({report.setup.setupType})
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {loggedNote && (
               <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                 {loggedNote}
               </span>
             )}
+            {onAddToSignal && (
+              <button
+                type="button"
+                onClick={() => onAddToSignal(buildSignalDraftFromScreenshot(report))}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dpx-teal text-black text-xs font-bold hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                Add to Signal
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleLogSetup()}
               disabled={logging}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
               Log to Journal
@@ -664,6 +677,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
   onJournalChanged,
   onWalletUpdated,
   onOpenPortfolio,
+  onAddToSignal,
 }) => {
   const [prompt, setPrompt] = useState("");
   const [symbolOverride, setSymbolOverride] = useState("");
@@ -950,7 +964,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
     >
       {/* Wallet & Risk Context Ribbon */}
       <div className="max-w-4xl w-full mx-auto mb-3 sm:mb-4">
-        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0A0A0A] px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0E1014] px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
             <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-950 dark:text-white">
               <Wallet className="w-3.5 h-3.5 text-emerald-500" />
@@ -1005,7 +1019,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                   setChartAnalysisStyle("annotate");
                   fileInputRef.current?.click();
                 }}
-                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
+                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
               >
                 <div className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-white">
                   <ScanSearch className="w-4 h-4 text-emerald-500" />
@@ -1022,7 +1036,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                   setChartAnalysisStyle("hybrid");
                   fileInputRef.current?.click();
                 }}
-                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
+                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
               >
                 <div className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-white">
                   <ImagePlus className="w-4 h-4 text-emerald-500" />
@@ -1040,7 +1054,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                     `Scan top crypto pairs on 4H and tell me which setups look cleanest right now for my $${accountBalance.toFixed(2)} account.`
                   )
                 }
-                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
+                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
               >
                 <div className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-white">
                   <Radar className="w-4 h-4 text-emerald-500" />
@@ -1058,7 +1072,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                     `Analyze BTCUSDT 4h using ICT, SMC, and Quant confluence. Tell me Buy, Sell, or Wait and compute exact sizing for my $${accountBalance.toFixed(2)} wallet (${user.defaultRiskPct}% risk).`
                   )
                 }
-                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
+                className="text-left p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] hover:border-emerald-500 transition space-y-1.5 cursor-pointer"
               >
                 <div className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-white">
                   <TrendingUp className="w-4 h-4 text-emerald-500" />
@@ -1135,6 +1149,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                           accountBalance={accountBalance}
                           riskPct={user.defaultRiskPct}
                           onJournalChanged={onJournalChanged}
+                          onAddToSignal={onAddToSignal}
                         />
                       )}
 
@@ -1158,13 +1173,14 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                           htfQuant={turn.htfQuant}
                           accountBalance={accountBalance}
                           onLogToJournal={onLogToJournal}
+                          onAddToSignal={onAddToSignal}
                         />
                       )}
 
                       {!turn.brief && turn.quant && <MarketPriceChart quant={turn.quant} />}
 
                       {turn.walletUpdate && (
-                        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-2.5 text-xs">
+                        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-2.5 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-semibold text-neutral-950 dark:text-white">
                               Wallet Updated ({turn.walletUpdate.transaction.type.toUpperCase()})
@@ -1227,7 +1243,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                       )}
 
                       {turn.backtest && (
-                        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] p-4 space-y-3">
+                        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="font-semibold text-neutral-950 dark:text-white">
                               Backtest: {turn.backtest.symbol} · {turn.backtest.timeframe.toUpperCase()} ·{" "}
@@ -1302,7 +1318,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
             e.preventDefault();
             void submitPrompt();
           }}
-          className={`rounded-xl border bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur transition ${
+          className={`rounded-xl border bg-white/95 dark:bg-[#0E1014]/95 backdrop-blur transition ${
             dragActive
               ? "border-emerald-500 ring-2 ring-emerald-500/25"
               : "border-neutral-300 dark:border-neutral-800"

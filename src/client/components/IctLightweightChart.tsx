@@ -583,7 +583,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
     : null);
 
   return (
-    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0A0A0A] overflow-hidden">
+    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] overflow-hidden">
       {/* Live Market Feed Status & OHLC Header */}
       <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
@@ -773,7 +773,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
               className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer whitespace-nowrap shrink-0 ${
                 active
                   ? "border-neutral-900 dark:border-emerald-500/60 bg-neutral-900 text-white dark:bg-emerald-500/15 dark:text-emerald-300"
-                  : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+                  : "border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
               }`}
             >
               <span className={`w-2 h-2 rounded-full ${cat.colorClass}`} />

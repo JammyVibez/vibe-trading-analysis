@@ -1,15 +1,31 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme inline {
+  --color-dpx-bg: var(--dpx-bg-primary);
+  --color-dpx-surface: var(--dpx-bg-secondary);
+  --color-dpx-card: var(--dpx-bg-card);
+  --color-dpx-elevated: var(--dpx-bg-elevated);
+  --color-dpx-border: var(--dpx-border);
+  --color-dpx-gold: var(--dpx-gold);
+  --color-dpx-teal: var(--dpx-teal);
+  --color-dpx-muted: var(--dpx-text-secondary);
+  --color-dpx-primary: var(--dpx-text-primary);
+  --color-dpx-success: var(--dpx-success);
+  --color-dpx-warning: var(--dpx-warning);
+  --color-dpx-error: var(--dpx-error);
+}
+
 :root {
+  color-scheme: light;
   --dpx-bg-primary: #f8f9fb;
   --dpx-bg-secondary: #ffffff;
   --dpx-bg-card: #ffffff;
   --dpx-bg-elevated: #f1f3f7;
-  --dpx-gold: #c69122;
-  --dpx-gold-soft: rgba(198, 145, 34, 0.14);
-  --dpx-teal: #0e9f93;
-  --dpx-teal-soft: rgba(14, 159, 147, 0.14);
+  --dpx-teal: #0b847a;
+  --dpx-teal-soft: rgba(11, 132, 122, 0.14);
+  --dpx-gold: var(--dpx-teal);
+  --dpx-gold-soft: var(--dpx-teal-soft);
   --dpx-text-primary: #0d1016;
   --dpx-text-secondary: #5c6472;
   --dpx-border: #e3e7ee;
@@ -19,23 +35,31 @@
 }
 
 .dark {
-  --dpx-bg-primary: #08090b;
-  --dpx-bg-secondary: #111317;
-  --dpx-bg-card: #15181d;
-  --dpx-bg-elevated: #1c2026;
-  --dpx-gold: #d6a63d;
-  --dpx-gold-soft: rgba(214, 166, 61, 0.14);
+  color-scheme: dark;
+  --dpx-bg-primary: #000000;
+  --dpx-bg-secondary: #08090b;
+  --dpx-bg-card: #0e1014;
+  --dpx-bg-elevated: #161920;
   --dpx-teal: #17c6b8;
   --dpx-teal-soft: rgba(23, 198, 184, 0.14);
-  --dpx-text-primary: #f5f5f5;
-  --dpx-text-secondary: #9299a3;
-  --dpx-border: #292d34;
+  --dpx-gold: var(--dpx-teal);
+  --dpx-gold-soft: var(--dpx-teal-soft);
+  --dpx-text-primary: #f5f7fa;
+  --dpx-text-secondary: #8b93a1;
+  --dpx-border: #20242c;
   --dpx-success: #20b879;
   --dpx-warning: #e6ad43;
   --dpx-error: #e05c65;
 }
 
 @layer base {
+  html.dark,
+  .dark body {
+    color-scheme: dark;
+    background-color: #000000;
+    color: #f5f7fa;
+  }
+
   html,
   body {
     overflow-x: clip;
@@ -101,5 +125,5 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(214, 166, 61, 0.55);
+  background: rgba(23, 198, 184, 0.55);
 }
