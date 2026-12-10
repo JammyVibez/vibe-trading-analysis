@@ -1,18 +1,22 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
-  CheckCircle2,
+  BadgeCheck,
+  Bookmark,
   Flag,
-  Flame,
   Heart,
   ImagePlus,
   Loader2,
   Lock,
   MessageCircle,
+  MoreHorizontal,
   Play,
   Plus,
+  Repeat2,
   Send,
+  Share,
   Share2,
+  Trash2,
   Trophy,
   Upload,
   UserCheck,
@@ -89,11 +93,16 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Success Stories (real community space messages)
+  // Success Stories (X.com / Twitter post cards backed by real community space)
   const [storiesSpaceId, setStoriesSpaceId] = useState<string>("");
   const [stories, setStories] = useState<CommunityMessageView[]>([]);
   const [storiesLoading, setStoriesLoading] = useState(false);
+  const [storiesTab, setStoriesTab] = useState<"for_you" | "following" | "bookmarked">("for_you");
   const [followedAuthors, setFollowedAuthors] = useState<Record<string, boolean>>({});
+  const [openMenuPostId, setOpenMenuPostId] = useState<string | null>(null);
+  const [openReplyPostId, setOpenReplyPostId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [replySending, setReplySending] = useState(false);
   const [winComposerOpen, setWinComposerOpen] = useState(false);
   const [winText, setWinText] = useState("");
   const [winImageUrl, setWinImageUrl] = useState("");
@@ -318,6 +327,98 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
     }
   };
 
+  const handleRepostStory = async (msgId: string) => {
+    if (!storiesSpaceId) return;
+    try {
+      const out = await apiRequest<{ message: CommunityMessageView }>(
+        `/api/community/spaces/${storiesSpaceId}/messages/${msgId}/repost`,
+        "POST"
+      );
+      setStories((prev) => prev.map((m) => (m.id === msgId ? out.message : m)));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleBookmarkStory = async (msgId: string) => {
+    if (!storiesSpaceId) return;
+    try {
+      const out = await apiRequest<{ message: CommunityMessageView }>(
+        `/api/community/spaces/${storiesSpaceId}/messages/${msgId}/bookmark`,
+        "POST"
+      );
+      setStories((prev) => prev.map((m) => (m.id === msgId ? out.message : m)));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteStoryPost = async (msgId: string) => {
+    if (!storiesSpaceId) return;
+    setOpenMenuPostId(null);
+    try {
+      await apiRequest(
+        `/api/community/spaces/${storiesSpaceId}/messages/${msgId}`,
+        "DELETE"
+      );
+      setStories((prev) => prev.filter((m) => m.id !== msgId && m.replyToId !== msgId));
+      setShareNote("Post removed.");
+      window.setTimeout(() => setShareNote(null), 2200);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteStreamVideo = async (videoId: string) => {
+    try {
+      await apiRequest(`/api/stream/videos/${encodeURIComponent(videoId)}`, "DELETE");
+      setVideos((prev) => prev.filter((v) => v.id !== videoId));
+      setShareNote("Stream clip deleted.");
+      window.setTimeout(() => setShareNote(null), 2200);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleReportStoryPost = async (st: CommunityMessageView) => {
+    setOpenMenuPostId(null);
+    try {
+      await apiRequest("/api/reports/content", "POST", {
+        targetType: "community_message",
+        targetId: st.id,
+        spaceId: storiesSpaceId,
+        reason: "Reported from DPX Success Stories",
+        snippet: st.text.slice(0, 120),
+      });
+      setShareNote("Post reported to DPX moderation.");
+      window.setTimeout(() => setShareNote(null), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSendStoryReply = async (e: React.FormEvent, parentId: string) => {
+    e.preventDefault();
+    if (!storiesSpaceId || !replyDraft.trim()) return;
+    setReplySending(true);
+    try {
+      const res = await apiRequest<{ message: CommunityMessageView }>(
+        `/api/community/spaces/${storiesSpaceId}/messages`,
+        "POST",
+        {
+          text: replyDraft.trim(),
+          replyToId: parentId,
+        }
+      );
+      setStories((prev) => [res.message, ...prev]);
+      setReplyDraft("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReplySending(false);
+    }
+  };
+
   const handleWinMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -365,6 +466,28 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
       setWinSubmitting(false);
     }
   };
+
+  const topLevelStories = useMemo(() => {
+    const parents = stories.filter((s) => !s.replyToId);
+    if (storiesTab === "following") {
+      return parents.filter((s) => followedAuthors[s.userId] || s.userId === user.id);
+    }
+    if (storiesTab === "bookmarked") {
+      return parents.filter((s) => (s.bookmarkedBy || []).includes(user.id));
+    }
+    return parents;
+  }, [stories, storiesTab, followedAuthors, user.id]);
+
+  const repliesByParentId = useMemo(() => {
+    const map = new Map<string, CommunityMessageView[]>();
+    for (const s of stories) {
+      if (!s.replyToId) continue;
+      const list = map.get(s.replyToId) || [];
+      list.push(s);
+      map.set(s.replyToId, list);
+    }
+    return map;
+  }, [stories]);
 
   const activeCommentVideo = videos.find((v) => v.id === commentDrawerId) || null;
 
@@ -616,6 +739,18 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                         >
                           <Flag className="w-3.5 h-3.5" />
                         </button>
+
+                        {(isStaff || vid.creatorId === user.id) && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteStreamVideo(vid.id)}
+                            aria-label="Delete stream video"
+                            title="Delete clip"
+                            className="w-8 h-8 rounded-full bg-black/55 flex items-center justify-center text-neutral-400 hover:text-rose-500 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -625,181 +760,380 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
           )}
         </>
       ) : (
-        /* Success Stories Twitter/X-style Feed matching Screenshot_20261209-220323 */
-        <div className="max-w-2xl mx-auto space-y-3">
-          <div className="text-center text-xs text-[#5C6472] dark:text-[#8B93A1]">
-            Real wins &amp; milestones from DPX members. Tap to react or share your own.
+        /* Success Stories — X.com (Twitter) Timeline Feed with Verification Checkmarks */
+        <div className="max-w-[600px] mx-auto border-x border-[#EFF3F4] dark:border-[#2F3336] bg-white dark:bg-[#000000] rounded-2xl overflow-hidden shadow-xs">
+          {/* X.com Top Timeline Filter Tabs */}
+          <div className="grid grid-cols-3 border-b border-[#EFF3F4] dark:border-[#2F3336] bg-white/90 dark:bg-black/90 backdrop-blur-sm">
+            {(
+              [
+                { id: "for_you", label: "For You" },
+                { id: "following", label: "Following" },
+                { id: "bookmarked", label: "Bookmarked" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setStoriesTab(t.id)}
+                className="py-3.5 text-[13px] font-bold relative hover:bg-[#EFF3F4]/60 dark:hover:bg-white/[0.04] transition cursor-pointer"
+              >
+                <span
+                  className={
+                    storiesTab === t.id
+                      ? "text-[#0F1419] dark:text-[#E7E9EA]"
+                      : "text-[#536471] dark:text-[#71767B]"
+                  }
+                >
+                  {t.label}
+                </span>
+                {storiesTab === t.id && (
+                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#1D9BF0]" />
+                )}
+              </button>
+            ))}
           </div>
 
           {storiesLoading ? (
-            <div className="space-y-3">
+            <div className="divide-y divide-[#EFF3F4] dark:divide-[#2F3336]">
               {[0, 1, 2].map((n) => (
-                <div
-                  key={n}
-                  className="h-32 rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
-                />
+                <div key={n} className="p-4 h-36 animate-pulse" />
               ))}
             </div>
-          ) : stories.length === 0 ? (
-            <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-10 text-center space-y-3">
-              <Trophy className="w-8 h-8 text-[#17C6B8] mx-auto" />
-              <div className="text-base font-display font-bold text-[#0D1016] dark:text-white">
-                No success stories posted yet
+          ) : topLevelStories.length === 0 ? (
+            <div className="p-10 text-center space-y-3">
+              <Trophy className="w-8 h-8 text-[#1D9BF0] mx-auto" />
+              <div className="text-base font-display font-bold text-[#0F1419] dark:text-[#E7E9EA]">
+                {storiesTab === "bookmarked"
+                  ? "No bookmarked posts yet"
+                  : storiesTab === "following"
+                    ? "Follow traders to see their wins here"
+                    : "No success stories posted yet"}
               </div>
-              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
-                Share your first backtest breakthrough, passed quiz, or disciplined setup review with the DPX community.
+              <p className="text-xs text-[#536471] dark:text-[#71767B]">
+                Share your disciplined setup review, passed quiz, or milestone with verified DPX traders.
               </p>
-              <button
-                type="button"
-                onClick={() => setWinComposerOpen(true)}
-                className="min-h-[42px] px-5 rounded-full bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
-              >
-                Share First Story
-              </button>
+              {storiesTab === "for_you" && (
+                <button
+                  type="button"
+                  onClick={() => setWinComposerOpen(true)}
+                  className="min-h-[40px] px-5 rounded-full bg-[#1D9BF0] text-white text-xs font-bold cursor-pointer"
+                >
+                  Post Success Story
+                </button>
+              )}
             </div>
           ) : (
-            stories.map((st) => {
-              const heartCount = (st.reactions["❤️"] || []).length;
-              const fireCount = (st.reactions["🔥"] || []).length;
-              const clapCount = (st.reactions["👏"] || []).length;
-              const isStaffAuthor = isClientStaffRole(st.userRole);
-              const following = followedAuthors[st.userId];
-              return (
-                <article
-                  key={st.id}
-                  className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-4 sm:p-5 space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setProfileModalMemberId(st.userId)}
-                      className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
-                    >
-                      {st.avatarUrl ? (
-                        <img
-                          src={st.avatarUrl}
-                          alt={st.userName}
-                          referrerPolicy="no-referrer"
-                          className="w-10 h-10 rounded-full object-cover shrink-0"
-                        />
-                      ) : (
-                        <div
-                          className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-black shrink-0"
-                          style={{ backgroundColor: st.avatarColor || "#17C6B8" }}
-                        >
-                          {st.userName.slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-sm font-bold text-[#0D1016] dark:text-white group-hover:text-[#17C6B8] truncate">
-                            {st.userName}
-                          </span>
-                          {isStaffAuthor && (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#17C6B8] shrink-0" />
-                          )}
-                          <span className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
-                            @{st.userHandle} · {relativeTimeLabel(st.createdAt)}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
-                          {formatRoleLabel(st.userRole)}
-                        </div>
-                      </div>
-                    </button>
+            <div className="divide-y divide-[#EFF3F4] dark:divide-[#2F3336]">
+              {topLevelStories.map((st) => {
+                const displayName = st.userRole === "ceo" ? "CEO" : st.userName;
+                const isVerified =
+                  st.isVerifiedAuthor ??
+                  (isClientStaffRole(st.userRole) || (st.reactions && Object.keys(st.reactions).length > 0));
+                const isExecGold = st.userRole === "ceo" || st.userRole === "super_admin";
+                const likeUids = st.reactions["❤️"] || [];
+                const liked = likeUids.includes(user.id);
+                const likeCount = likeUids.length;
+                const repostList = st.repostedBy || [];
+                const reposted = repostList.includes(user.id);
+                const bookmarkList = st.bookmarkedBy || [];
+                const bookmarked = bookmarkList.includes(user.id);
+                const replies = repliesByParentId.get(st.id) || [];
+                const replyExpanded = openReplyPostId === st.id;
+                const canDeletePost = isStaff || st.userId === user.id;
+                const following = followedAuthors[st.userId];
 
-                    {st.userId !== user.id && (
+                const renderFormattedPostText = (raw: string) =>
+                  raw.split(/(\s+)/).map((tok, i) => {
+                    if (/^[$#][A-Za-z0-9_]+$/.test(tok)) {
+                      return (
+                        <span key={i} className="text-[#1D9BF0] hover:underline">
+                          {tok}
+                        </span>
+                      );
+                    }
+                    return <React.Fragment key={i}>{tok}</React.Fragment>;
+                  });
+
+                return (
+                  <article
+                    key={st.id}
+                    className="px-4 py-3.5 hover:bg-[#F7F9F9]/70 dark:hover:bg-white/[0.025] transition relative"
+                  >
+                    <div className="flex items-start gap-3">
                       <button
                         type="button"
-                        onClick={() => void handleFollowCreator(st.userId)}
-                        className={`min-h-[32px] inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold cursor-pointer shrink-0 ${
-                          following
-                            ? "border border-[#E3E7EE] dark:border-[#20242C] text-[#0D1016] dark:text-white"
-                            : "bg-[#17C6B8] text-black"
-                        }`}
+                        onClick={() => setProfileModalMemberId(st.userId)}
+                        className="shrink-0 cursor-pointer"
                       >
-                        {following ? (
-                          <>
-                            <UserCheck className="w-3 h-3" />
-                            Following
-                          </>
+                        {st.avatarUrl ? (
+                          <img
+                            src={st.avatarUrl}
+                            alt={displayName}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-full object-cover"
+                          />
                         ) : (
-                          <>
-                            <UserPlus className="w-3 h-3" />
-                            Follow
-                          </>
+                          <div
+                            className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-black"
+                            style={{ backgroundColor: st.avatarColor || "#17C6B8" }}
+                          >
+                            {displayName.slice(0, 2).toUpperCase()}
+                          </div>
                         )}
                       </button>
-                    )}
-                  </div>
 
-                  {st.text && (
-                    <p className="text-sm text-[#0D1016] dark:text-neutral-100 whitespace-pre-wrap leading-relaxed">
-                      {st.text}
-                    </p>
-                  )}
+                      <div className="flex-1 min-w-0">
+                        {/* X Header Row */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1 min-w-0 text-[14px]">
+                            <button
+                              type="button"
+                              onClick={() => setProfileModalMemberId(st.userId)}
+                              className="font-bold text-[#0F1419] dark:text-[#E7E9EA] hover:underline truncate cursor-pointer"
+                            >
+                              {displayName}
+                            </button>
+                            {isVerified && (
+                              <BadgeCheck
+                                className={`w-4 h-4 shrink-0 ${
+                                  isExecGold ? "text-[#E2B714]" : "text-[#1D9BF0]"
+                                }`}
+                              />
+                            )}
+                            <span className="text-[13px] text-[#536471] dark:text-[#71767B] truncate">
+                              @{st.userHandle} · {relativeTimeLabel(st.createdAt)}
+                            </span>
+                          </div>
 
-                  {st.imageUrl && (
-                    <img
-                      src={st.imageUrl}
-                      alt="Member win screenshot"
-                      referrerPolicy="no-referrer"
-                      className="rounded-2xl max-h-72 object-cover border border-[#E3E7EE] dark:border-[#20242C]"
-                    />
-                  )}
-                  {st.videoUrl && (
-                    <video
-                      src={st.videoUrl}
-                      controls
-                      playsInline
-                      className="rounded-2xl max-h-72 w-full bg-black border border-[#E3E7EE] dark:border-[#20242C]"
-                    />
-                  )}
+                          <div className="relative shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenMenuPostId((id) => (id === st.id ? null : st.id))
+                              }
+                              aria-label="Post options"
+                              className="w-8 h-8 rounded-full hover:bg-[#1D9BF0]/10 hover:text-[#1D9BF0] text-[#536471] dark:text-[#71767B] inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-[#E3E7EE] dark:border-[#20242C] text-xs text-[#5C6472] dark:text-[#8B93A1] tabular-nums">
-                    <button
-                      type="button"
-                      onClick={() => void handleReactStory(st.id, "👏")}
-                      className="inline-flex items-center gap-1.5 hover:text-[#17C6B8] cursor-pointer"
-                    >
-                      <span>👏</span>
-                      <span>{clapCount}</span>
-                    </button>
+                            {openMenuPostId === st.id && (
+                              <div className="absolute right-0 top-9 z-30 w-44 rounded-2xl bg-white dark:bg-[#000000] border border-[#EFF3F4] dark:border-[#2F3336] shadow-2xl py-1 text-xs font-bold">
+                                {st.userId !== user.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenMenuPostId(null);
+                                      void handleFollowCreator(st.userId);
+                                    }}
+                                    className="w-full px-3.5 py-2.5 text-left hover:bg-[#EFF3F4] dark:hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+                                  >
+                                    {following ? (
+                                      <>
+                                        <UserCheck className="w-3.5 h-3.5 text-[#1D9BF0]" />
+                                        <span>Unfollow @{st.userHandle}</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <UserPlus className="w-3.5 h-3.5" />
+                                        <span>Follow @{st.userHandle}</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void handleReportStoryPost(st)}
+                                  className="w-full px-3.5 py-2.5 text-left hover:bg-[#EFF3F4] dark:hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Flag className="w-3.5 h-3.5" />
+                                  <span>Report Post</span>
+                                </button>
+                                {canDeletePost && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteStoryPost(st.id)}
+                                    className="w-full px-3.5 py-2.5 text-left text-rose-500 hover:bg-rose-500/10 flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Delete Post</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleReactStory(st.id, "🔥")}
-                      className="inline-flex items-center gap-1.5 hover:text-[#17C6B8] cursor-pointer"
-                    >
-                      <Flame className="w-4 h-4" />
-                      <span>{fireCount}</span>
-                    </button>
+                        <div className="text-[11px] text-[#536471] dark:text-[#71767B] mb-1">
+                          {formatRoleLabel(st.userRole)}
+                        </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleReactStory(st.id, "❤️")}
-                      className={`inline-flex items-center gap-1.5 cursor-pointer ${
-                        (st.reactions["❤️"] || []).includes(user.id)
-                          ? "text-rose-500 font-semibold"
-                          : "hover:text-rose-500"
-                      }`}
-                    >
-                      <Heart className="w-4 h-4" />
-                      <span>{heartCount}</span>
-                    </button>
+                        {st.text && (
+                          <p className="text-[15px] leading-[1.45] text-[#0F1419] dark:text-[#E7E9EA] whitespace-pre-wrap break-words">
+                            {renderFormattedPostText(st.text)}
+                          </p>
+                        )}
 
-                    <button
-                      type="button"
-                      onClick={() => onNavigate("community")}
-                      className="inline-flex items-center gap-1.5 hover:text-[#17C6B8] cursor-pointer"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>Open Room</span>
-                    </button>
-                  </div>
-                </article>
-              );
-            })
+                        {st.imageUrl && (
+                          <div className="mt-2.5 rounded-2xl overflow-hidden border border-[#CFD9DE] dark:border-[#2F3336]">
+                            <img
+                              src={st.imageUrl}
+                              alt="Member win screenshot"
+                              referrerPolicy="no-referrer"
+                              className="w-full max-h-96 object-cover"
+                            />
+                          </div>
+                        )}
+
+                        {st.videoUrl && (
+                          <div className="mt-2.5 rounded-2xl overflow-hidden border border-[#CFD9DE] dark:border-[#2F3336] bg-black">
+                            <video
+                              src={st.videoUrl}
+                              controls
+                              playsInline
+                              className="w-full max-h-96 object-contain"
+                            />
+                          </div>
+                        )}
+
+                        {/* Authentic X.com 5-Action Engagement Row */}
+                        <div className="mt-2.5 flex items-center justify-between max-w-md text-[#536471] dark:text-[#71767B] text-xs tabular-nums">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenReplyPostId((id) => (id === st.id ? null : st.id))
+                            }
+                            className="group inline-flex items-center gap-1.5 hover:text-[#1D9BF0] cursor-pointer"
+                            title="Reply"
+                          >
+                            <span className="w-8 h-8 -ml-2 rounded-full group-hover:bg-[#1D9BF0]/10 inline-flex items-center justify-center">
+                              <MessageCircle className="w-4 h-4" />
+                            </span>
+                            <span>{replies.length}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleRepostStory(st.id)}
+                            className={`group inline-flex items-center gap-1.5 cursor-pointer ${
+                              reposted ? "text-[#00BA7C] font-semibold" : "hover:text-[#00BA7C]"
+                            }`}
+                            title="Repost"
+                          >
+                            <span className="w-8 h-8 rounded-full group-hover:bg-[#00BA7C]/10 inline-flex items-center justify-center">
+                              <Repeat2 className="w-4 h-4" />
+                            </span>
+                            <span>{repostList.length}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleReactStory(st.id, "❤️")}
+                            className={`group inline-flex items-center gap-1.5 cursor-pointer ${
+                              liked ? "text-[#F91880] font-semibold" : "hover:text-[#F91880]"
+                            }`}
+                            title="Like"
+                          >
+                            <span className="w-8 h-8 rounded-full group-hover:bg-[#F91880]/10 inline-flex items-center justify-center">
+                              <Heart className={`w-4 h-4 ${liked ? "fill-current" : ""}`} />
+                            </span>
+                            <span>{likeCount}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleBookmarkStory(st.id)}
+                            className={`group inline-flex items-center gap-1.5 cursor-pointer ${
+                              bookmarked ? "text-[#1D9BF0] font-semibold" : "hover:text-[#1D9BF0]"
+                            }`}
+                            title="Bookmark"
+                          >
+                            <span className="w-8 h-8 rounded-full group-hover:bg-[#1D9BF0]/10 inline-flex items-center justify-center">
+                              <Bookmark className={`w-4 h-4 ${bookmarked ? "fill-current" : ""}`} />
+                            </span>
+                            {bookmarkList.length > 0 && <span>{bookmarkList.length}</span>}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(
+                                `${displayName} (@${st.userHandle}): ${st.text || window.location.href}`
+                              );
+                              setShareNote("Post copied to clipboard");
+                              window.setTimeout(() => setShareNote(null), 2200);
+                            }}
+                            className="group w-8 h-8 rounded-full hover:bg-[#1D9BF0]/10 hover:text-[#1D9BF0] inline-flex items-center justify-center cursor-pointer"
+                            title="Share"
+                          >
+                            <Share className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {/* Inline Expandable Replies & Composer */}
+                        {replyExpanded && (
+                          <div className="mt-3 pt-3 border-t border-[#EFF3F4] dark:border-[#2F3336] space-y-2.5">
+                            <form
+                              onSubmit={(e) => void handleSendStoryReply(e, st.id)}
+                              className="flex items-center gap-2"
+                            >
+                              <input
+                                type="text"
+                                value={replyDraft}
+                                onChange={(e) => setReplyDraft(e.target.value)}
+                                placeholder={`Post your reply to @${st.userHandle}`}
+                                className="flex-1 min-h-[36px] rounded-full border border-[#CFD9DE] dark:border-[#2F3336] bg-transparent px-3.5 text-xs outline-none focus:border-[#1D9BF0]"
+                              />
+                              <button
+                                type="submit"
+                                disabled={replySending || !replyDraft.trim()}
+                                className="px-4 min-h-[36px] rounded-full bg-[#1D9BF0] text-white text-xs font-bold disabled:opacity-45 cursor-pointer"
+                              >
+                                Reply
+                              </button>
+                            </form>
+
+                            {replies.map((rep) => (
+                              <div
+                                key={rep.id}
+                                className="pl-3 border-l-2 border-[#CFD9DE] dark:border-[#2F3336] py-1 flex items-start justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1">
+                                    <span className="font-bold text-[#0F1419] dark:text-[#E7E9EA]">
+                                      {rep.userRole === "ceo" ? "CEO" : rep.userName}
+                                    </span>
+                                    {isClientStaffRole(rep.userRole) && (
+                                      <BadgeCheck className="w-3.5 h-3.5 text-[#1D9BF0]" />
+                                    )}
+                                    <span className="text-[#536471] dark:text-[#71767B]">
+                                      @{rep.userHandle} · {relativeTimeLabel(rep.createdAt)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[#0F1419] dark:text-[#E7E9EA] mt-0.5">
+                                    {rep.text}
+                                  </p>
+                                </div>
+                                {(isStaff || rep.userId === user.id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteStoryPost(rep.id)}
+                                    className="text-neutral-400 hover:text-rose-500 p-1 cursor-pointer shrink-0"
+                                    title="Delete reply"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
@@ -1050,6 +1384,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
       <MemberProfileModal
         memberId={profileModalMemberId}
         currentUserId={user.id}
+        currentUserRole={user.role}
         onClose={() => setProfileModalMemberId(null)}
         onSelectMember={(id) => setProfileModalMemberId(id)}
         onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}

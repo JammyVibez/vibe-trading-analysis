@@ -10,6 +10,8 @@ import {
   Compass,
   Cpu,
   CreditCard,
+  FileText,
+  Film,
   FlaskConical,
   History,
   ImagePlus,
@@ -45,12 +47,14 @@ import {
   AcademyCourseSummary,
   AcademyLessonItem,
   AcademyModuleItem,
+  AdminMediaAssetView,
   AdminOverviewData,
   AdminPlatformAnalytics,
   AdminSignalRecord,
   AdminUserSummary,
   AgentSession,
   AiProviderStatusResponse,
+  CommunityMessageView,
   ConfluenceReport,
   ContentReportView,
   DirectMessageView,
@@ -63,6 +67,7 @@ import {
   PaystackTransactionView,
   PlatformAnnouncementView,
   PlatformViewTab,
+  StoryItemView,
   StreamVideoView,
   TradingMemory,
   UpcomingClassItem,
@@ -110,6 +115,7 @@ type AdminModuleTab =
   | "moderation"
   | "support_inbox"
   | "users_billing"
+  | "media_delete"
   | "content_hub"
   | "system_ai";
 
@@ -279,6 +285,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
     Array<{ id: string; prompt: string; options: string[]; correctIndex: number; explanation?: string }>
   >([]);
 
+  // Universal Media & Content Delete Manager
+  const [mediaAssets, setMediaAssets] = useState<AdminMediaAssetView[]>([]);
+  const [adminStories, setAdminStories] = useState<StoryItemView[]>([]);
+  const [adminCommunityMsgs, setAdminCommunityMsgs] = useState<CommunityMessageView[]>([]);
+  const [mediaFilter, setMediaFilter] = useState<"uploads" | "stream" | "stories" | "community" | "lessons">("uploads");
+  const [mediaSearch, setMediaSearch] = useState("");
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
+
   // Integration readiness
   const [paystackConfigured, setPaystackConfigured] = useState<boolean | null>(null);
   const [resendConfigured, setResendConfigured] = useState<boolean | null>(null);
@@ -302,6 +316,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         txRes,
         subRes,
         gRes,
+        medRes,
+        admStoriesRes,
+        admCommRes,
       ] = await Promise.all([
         fetchJsonWithWarmup<AdminOverviewData & { detail?: string }>("/api/admin/overview"),
         fetchJsonWithWarmup<{ analytics: AdminPlatformAnalytics }>("/api/admin/analytics"),
@@ -319,10 +336,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
           : Promise.resolve({ ok: true, status: 200, data: { transactions: [] } }),
         fetchJsonWithWarmup<{ paystackConfigured?: boolean }>("/api/billing/subscription"),
         fetchJsonWithWarmup<{ configured?: boolean; hasResendEmail?: boolean }>("/api/auth/google/status"),
+        fetchJsonWithWarmup<{ media: AdminMediaAssetView[] }>("/api/admin/media"),
+        fetchJsonWithWarmup<{ stories: StoryItemView[] }>("/api/admin/stories"),
+        fetchJsonWithWarmup<{ messages: CommunityMessageView[] }>("/api/admin/community/messages"),
       ]);
 
-      if (ovRes.ok && ovRes.data?.users) setOverview(ovRes.data);
-      else if (!ovRes.ok) throw new Error(ovRes.data?.detail || "Could not load admin overview.");
+      if (ovRes.ok && Array.isArray(ovRes.data?.users)) setOverview(ovRes.data);
+      else if (!ovRes.ok) {
+        setError(ovRes.data?.detail || "Could not load registered users list.");
+      }
 
       if (anRes.ok && anRes.data?.analytics) setAnalytics(anRes.data.analytics);
       if (sigRes.ok && sigRes.data?.signals) setSignals(sigRes.data.signals);
@@ -348,6 +370,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
       if (gRes.ok) {
         setGoogleConfigured(Boolean(gRes.data?.configured));
         setResendConfigured(Boolean(gRes.data?.hasResendEmail));
+      }
+      if (medRes.ok && Array.isArray(medRes.data?.media)) setMediaAssets(medRes.data.media);
+      if (admStoriesRes.ok && Array.isArray(admStoriesRes.data?.stories)) {
+        setAdminStories(admStoriesRes.data.stories);
+      }
+      if (admCommRes.ok && Array.isArray(admCommRes.data?.messages)) {
+        setAdminCommunityMsgs(admCommRes.data.messages);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -940,6 +969,76 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  // --- Universal Media & Content Delete Handlers ---
+  const handleDeleteMediaAsset = async (assetId: string) => {
+    setDeletingItemId(assetId);
+    try {
+      await apiRequest(`/api/admin/media/${encodeURIComponent(assetId)}`, "DELETE");
+      setMediaAssets((prev) => prev.filter((m) => m.assetId !== assetId));
+      flashNotice("Uploaded media file deleted permanently.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingItemId(null);
+    }
+  };
+
+  const handleDeleteAdminStreamVideo = async (videoId: string) => {
+    setDeletingItemId(videoId);
+    try {
+      await apiRequest(`/api/stream/videos/${encodeURIComponent(videoId)}`, "DELETE");
+      setStreamVideos((prev) => prev.filter((v) => v.id !== videoId));
+      flashNotice("Stream video deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingItemId(null);
+    }
+  };
+
+  const handleDeleteAdminStory = async (storyId: string) => {
+    setDeletingItemId(storyId);
+    try {
+      await apiRequest(`/api/stories/${encodeURIComponent(storyId)}`, "DELETE");
+      setAdminStories((prev) => prev.filter((s) => s.id !== storyId));
+      flashNotice("24h story deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingItemId(null);
+    }
+  };
+
+  const handleDeleteAdminCommunityMsg = async (msg: CommunityMessageView) => {
+    setDeletingItemId(msg.id);
+    try {
+      await apiRequest(
+        `/api/community/spaces/${encodeURIComponent(msg.spaceId)}/messages/${encodeURIComponent(msg.id)}`,
+        "DELETE"
+      );
+      setAdminCommunityMsgs((prev) => prev.filter((m) => m.id !== msg.id));
+      flashNotice("Community / Success Story post deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingItemId(null);
+    }
+  };
+
+  const handleDeleteAcademyLesson = async (lessonId: string) => {
+    setDeletingItemId(lessonId);
+    try {
+      await apiRequest(`/api/admin/academy/lessons/${encodeURIComponent(lessonId)}`, "DELETE");
+      setCourseLessons((prev) => prev.filter((l) => l.id !== lessonId));
+      await loadAllAdminData(true);
+      flashNotice("Academy lesson deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingItemId(null);
+    }
+  };
+
   const filteredUsers = useMemo(() => {
     const users = overview?.users ?? [];
     const q = search.trim().toLowerCase();
@@ -968,6 +1067,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
     badge?: number;
   }> = [
     { id: "overview", label: "Overview", icon: BarChart3 },
+    { id: "users_billing", label: isExecutive ? "Users & Billing" : "Users", icon: Users, badge: overview?.users.length },
+    {
+      id: "media_delete",
+      label: "Media & Delete",
+      icon: Trash2,
+      badge: mediaAssets.length + streamVideos.length + adminStories.length,
+    },
     { id: "ai_studio", label: "Private AI Studio", icon: CandlestickChart, execOnly: true },
     { id: "signals", label: "Signals CMS", icon: Radio, badge: signals.length },
     { id: "academy", label: "Academy & Classes", icon: BookOpen, badge: courses.length },
@@ -983,7 +1089,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
       icon: MessageSquare,
       badge: analytics?.openSupportThreadsCount,
     },
-    { id: "users_billing", label: "Users & Billing", icon: Users, execOnly: true },
     { id: "content_hub", label: "Stream & Quizzes", icon: Trophy },
     { id: "system_ai", label: "AI Providers & Secrets", icon: Cpu, execOnly: true },
   ];
@@ -1202,6 +1307,109 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Publish courses, video modules, lesson notes, schedule live classes, and answer student Q&amp;A.
               </p>
             </button>
+          </div>
+
+          {/* Registered Users Quick Overview (always visible on Overview) */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden">
+            <div className="p-4 border-b border-neutral-200 dark:border-dpx-border flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-dpx-teal" />
+                  Registered Users &amp; Roles ({overview?.users.length ?? 0})
+                </h2>
+                <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
+                  Live member directory synced from Convex &amp; durable store.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-52">
+                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Filter users..."
+                    className="w-full min-h-[34px] rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent pl-8 pr-2.5 text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadAllAdminData(true)}
+                  className="min-h-[34px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold hover:border-dpx-teal cursor-pointer"
+                >
+                  Sync Users
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModuleTab("users_billing")}
+                  className="min-h-[34px] px-3 rounded-xl bg-dpx-teal text-black text-xs font-bold cursor-pointer"
+                >
+                  Full Governance
+                </button>
+              </div>
+            </div>
+
+            {!overview || overview.users.length === 0 ? (
+              <div className="p-8 text-center space-y-2 text-neutral-500">
+                <div className="font-semibold text-neutral-900 dark:text-white">
+                  No registered members returned yet
+                </div>
+                <p className="text-[11px]">
+                  If the database just woke up from cold start, click below to re-fetch users from Convex.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void loadAllAdminData(true)}
+                  className="min-h-[36px] px-4 rounded-xl bg-dpx-teal text-black font-bold cursor-pointer"
+                >
+                  Retry Fetch Users
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase tracking-wider text-neutral-500">
+                      <th className="py-2.5 px-4">Member</th>
+                      <th className="py-2.5 px-3">Role</th>
+                      <th className="py-2.5 px-3">Tier</th>
+                      <th className="py-2.5 px-3">Verified</th>
+                      <th className="py-2.5 px-4 text-right">XP</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200 dark:divide-dpx-border">
+                    {filteredUsers.slice(0, 15).map((u) => (
+                      <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
+                        <td className="py-2.5 px-4">
+                          <div className="font-semibold text-neutral-950 dark:text-white">
+                            {u.displayName} {u.id === currentUser.id && <span className="text-dpx-teal font-mono">(You)</span>}
+                          </div>
+                          <div className="text-[11px] text-neutral-500">@{u.handle} · {u.email}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-semibold text-[11px]">
+                            {formatRoleLabel(u.role)}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className={u.membershipTier === "premium" ? "text-dpx-teal font-semibold" : "text-neutral-500"}>
+                            {u.membershipTier === "premium" ? "Premium" : "Free"}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {u.emailVerified ? (
+                            <span className="text-emerald-500 font-semibold">Verified</span>
+                          ) : (
+                            <span className="text-amber-500 font-semibold">Pending</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">{u.xpPoints}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2056,6 +2264,40 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       ))}
                     </div>
                   )}
+
+                  {courseLessons.length > 0 && (
+                    <div className="pt-3 border-t border-neutral-200 dark:border-dpx-border space-y-2">
+                      <div className="font-semibold text-neutral-950 dark:text-white">
+                        Lessons in Selected Course ({courseLessons.length})
+                      </div>
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                        {courseLessons.map((les) => (
+                          <div
+                            key={les.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-neutral-50 dark:bg-dpx-elevated"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                                {les.title}
+                              </div>
+                              <div className="text-[11px] text-neutral-500">
+                                {les.durationMinutes} min {les.videoUrl ? "· Video attached" : "· Text lesson"}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={deletingItemId === les.id}
+                              onClick={() => void handleDeleteAcademyLesson(les.id)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Delete
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -2334,7 +2576,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* MODULE 7: USERS, 6-ROLE GOVERNANCE & PAYSTACK LEDGER */}
-      {moduleTab === "users_billing" && isExecutive && (
+      {moduleTab === "users_billing" && (
         <div className="space-y-5">
           <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden">
             <div className="p-4 border-b border-neutral-200 dark:border-dpx-border flex flex-wrap items-center justify-between gap-3">
@@ -2349,9 +2591,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 />
               </div>
 
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {[
-                  { id: "all", label: "All Users" },
+                  { id: "all", label: `All Users (${overview?.users.length ?? 0})` },
                   { id: "staff", label: "Staff" },
                   { id: "premium", label: "Premium" },
                   { id: "free", label: "Free" },
@@ -2369,141 +2611,478 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     {f.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => void loadAllAdminData(true)}
+                  className="ml-1 px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-dpx-border text-xs font-semibold hover:border-dpx-teal cursor-pointer"
+                >
+                  Retry Sync
+                </button>
               </div>
             </div>
 
             {!isSuperAdmin && (
               <div className="px-4 py-2.5 border-b border-neutral-200 dark:border-dpx-border bg-amber-500/10 text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-2">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                Only Super Admin can change user roles. You can still verify emails and manage memberships.
+                Only Super Admin can change user roles. Staff can verify emails and manage memberships.
               </div>
             )}
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase tracking-wider text-neutral-500">
-                    <th className="py-3 px-4">Member</th>
-                    <th className="py-3 px-3">Role</th>
-                    <th className="py-3 px-3">Verification</th>
-                    <th className="py-3 px-3">Membership</th>
-                    <th className="py-3 px-3 text-right">XP</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-dpx-border">
-                  {filteredUsers.map((u) => {
-                    const busy = busyUserId === u.id;
-                    const isSelf = u.id === currentUser.id;
-                    return (
-                      <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-neutral-950 dark:text-white">
-                            {u.displayName} {isSelf && <span className="text-dpx-teal font-mono">(You)</span>}
-                          </div>
-                          <div className="text-[11px] text-neutral-500">
-                            @{u.handle} · {u.email}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          <select
-                            disabled={busy || isSelf || !isSuperAdmin}
-                            title={!isSuperAdmin ? "Only Super Admin can reassign roles" : undefined}
-                            value={u.role}
-                            onChange={(e) => void handleSetRole(u, e.target.value as UserRole)}
-                            className="min-h-[32px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs disabled:opacity-60 disabled:cursor-not-allowed"
-                          >
-                            {ALL_ROLES.map((r) => (
-                              <option key={r} value={r}>{formatRoleLabel(r)}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          {u.emailVerified ? (
-                            <span className="text-emerald-500 font-semibold">Verified</span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleAdminVerifyEmail(u)}
-                              className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-500 font-semibold hover:bg-amber-500/25 cursor-pointer"
-                            >
-                              Verify Email
-                            </button>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <span className={u.membershipTier === "premium" ? "text-dpx-teal font-semibold" : "text-neutral-500"}>
-                            {u.membershipTier === "premium" ? "Premium" : "Free"}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums">
-                          {u.xpPoints}
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleMembershipAction(u, "grant", 1)}
-                            className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
-                          >
-                            +1 Mo Premium
-                          </button>
-                          {u.membershipTier === "premium" && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleMembershipAction(u, "revoke")}
-                              className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-rose-500 cursor-pointer"
-                            >
-                              Revoke
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Paystack Ledger */}
-          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
-            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
-              Paystack Subscription Transactions ({transactions.length})
-            </h3>
-            {transactions.length === 0 ? (
-              <p className="text-neutral-500">No Paystack transactions recorded yet.</p>
+            {filteredUsers.length === 0 ? (
+              <div className="p-8 text-center space-y-2 text-neutral-500">
+                <div className="font-semibold text-neutral-900 dark:text-white">
+                  {overview?.users.length ? "No users match this filter." : "Could not load registered users yet."}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadAllAdminData(true)}
+                  className="px-4 py-1.5 rounded-xl bg-dpx-teal text-black font-bold cursor-pointer"
+                >
+                  Refresh Users List
+                </button>
+              </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase text-neutral-500">
-                      <th className="py-2 pr-3">Reference</th>
-                      <th className="py-2 px-3">Student</th>
-                      <th className="py-2 px-3">Amount</th>
-                      <th className="py-2 px-3">Status</th>
-                      <th className="py-2 pl-3">Date</th>
+                    <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase tracking-wider text-neutral-500">
+                      <th className="py-3 px-4">Member</th>
+                      <th className="py-3 px-3">Role</th>
+                      <th className="py-3 px-3">Verification</th>
+                      <th className="py-3 px-3">Membership</th>
+                      <th className="py-3 px-3 text-right">XP</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-200 dark:divide-dpx-border">
-                    {transactions.map((tx) => (
-                      <tr key={tx.id}>
-                        <td className="py-2 pr-3 font-mono text-[11px]">{tx.reference}</td>
-                        <td className="py-2 px-3">{tx.userName} ({tx.userEmail})</td>
-                        <td className="py-2 px-3 font-mono tabular-nums">₦{tx.amountNgn.toLocaleString()}</td>
-                        <td className="py-2 px-3 uppercase font-mono text-[11px]">{tx.status}</td>
-                        <td className="py-2 pl-3 font-mono text-[11px] text-neutral-500">
-                          {tx.createdAt.slice(0, 10)}
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredUsers.map((u) => {
+                      const busy = busyUserId === u.id;
+                      const isSelf = u.id === currentUser.id;
+                      return (
+                        <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-neutral-950 dark:text-white">
+                              {u.displayName} {isSelf && <span className="text-dpx-teal font-mono">(You)</span>}
+                            </div>
+                            <div className="text-[11px] text-neutral-500">
+                              @{u.handle} · {u.email}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <select
+                              disabled={busy || isSelf || !isSuperAdmin}
+                              title={!isSuperAdmin ? "Only Super Admin can reassign roles" : undefined}
+                              value={u.role}
+                              onChange={(e) => void handleSetRole(u, e.target.value as UserRole)}
+                              className="min-h-[32px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs disabled:opacity-60 disabled:cursor-not-allowed"
+                            >
+                              {ALL_ROLES.map((r) => (
+                                <option key={r} value={r}>{formatRoleLabel(r)}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            {u.emailVerified ? (
+                              <span className="text-emerald-500 font-semibold">Verified</span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleAdminVerifyEmail(u)}
+                                className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-500 font-semibold hover:bg-amber-500/25 cursor-pointer"
+                              >
+                                Verify Email
+                              </button>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span className={u.membershipTier === "premium" ? "text-dpx-teal font-semibold" : "text-neutral-500"}>
+                              {u.membershipTier === "premium" ? "Premium" : "Free"}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums">
+                            {u.xpPoints}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleMembershipAction(u, "grant", 1)}
+                              className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
+                            >
+                              +1 Mo Premium
+                            </button>
+                            {u.membershipTier === "premium" && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleMembershipAction(u, "revoke")}
+                                className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-rose-500 cursor-pointer"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </div>
+
+          {/* Paystack Ledger (Executive Admin Only) */}
+          {isExecutive && (
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+              <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                Paystack Subscription Transactions ({transactions.length})
+              </h3>
+              {transactions.length === 0 ? (
+                <p className="text-neutral-500">No Paystack transactions recorded yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase text-neutral-500">
+                        <th className="py-2 pr-3">Reference</th>
+                        <th className="py-2 px-3">Student</th>
+                        <th className="py-2 px-3">Amount</th>
+                        <th className="py-2 px-3">Status</th>
+                        <th className="py-2 pl-3">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 dark:divide-dpx-border">
+                      {transactions.map((tx) => (
+                        <tr key={tx.id}>
+                          <td className="py-2 pr-3 font-mono text-[11px]">{tx.reference}</td>
+                          <td className="py-2 px-3">{tx.userName} ({tx.userEmail})</td>
+                          <td className="py-2 px-3 font-mono tabular-nums">₦{tx.amountNgn.toLocaleString()}</td>
+                          <td className="py-2 px-3 uppercase font-mono text-[11px]">{tx.status}</td>
+                          <td className="py-2 pl-3 font-mono text-[11px] text-neutral-500">
+                            {tx.createdAt.slice(0, 10)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODULE 7B: UNIVERSAL MEDIA & CONTENT DELETE MANAGER */}
+      {moduleTab === "media_delete" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-display font-bold text-neutral-950 dark:text-white flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-500" />
+                Media &amp; Content Delete Manager
+              </h2>
+              <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
+                Preview and permanently delete any uploaded video, image, voice note, 24h story, Stream clip, community post, X.com post, or Academy lesson.
+              </p>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={mediaSearch}
+                onChange={(e) => setMediaSearch(e.target.value)}
+                placeholder="Filter by title, author, filename..."
+                className="w-full min-h-[36px] rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent pl-8 pr-3 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "uploads", label: `Uploaded Media & Videos (${mediaAssets.length})` },
+                { id: "stream", label: `Stream Clips (${streamVideos.length})` },
+                { id: "stories", label: `24h Stories (${adminStories.length})` },
+                { id: "community", label: `Community & X Posts (${adminCommunityMsgs.length})` },
+                { id: "lessons", label: `Academy Lessons (${courseLessons.length})` },
+              ] as const
+            ).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setMediaFilter(sub.id)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                  mediaFilter === sub.id
+                    ? "bg-dpx-teal text-black font-bold"
+                    : "border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface text-neutral-600 dark:text-neutral-300"
+                }`}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+
+          {mediaFilter === "uploads" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {mediaAssets
+                .filter((m) =>
+                  !mediaSearch.trim()
+                    ? true
+                    : m.fileName.toLowerCase().includes(mediaSearch.toLowerCase()) ||
+                      m.mediaType.toLowerCase().includes(mediaSearch.toLowerCase())
+                )
+                .map((asset) => (
+                  <div
+                    key={asset.assetId}
+                    className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden flex flex-col"
+                  >
+                    <div className="h-44 bg-black flex items-center justify-center overflow-hidden">
+                      {asset.mediaType === "video" ? (
+                        <video src={asset.url} controls playsInline className="w-full h-full object-contain" />
+                      ) : asset.mediaType === "image" ? (
+                        <img src={asset.url} alt={asset.fileName} className="w-full h-full object-cover" />
+                      ) : asset.mediaType === "audio" ? (
+                        <audio src={asset.url} controls className="w-5/6" />
+                      ) : (
+                        <div className="flex flex-col items-center gap-1.5 text-neutral-300">
+                          <FileText className="w-8 h-8 text-dpx-teal" />
+                          <span className="text-[11px] font-mono">{asset.mimeType}</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                          {asset.fileName}
+                        </div>
+                        <div className="text-[11px] text-neutral-500 font-mono">
+                          {asset.mediaType.toUpperCase()} · {Math.max(1, Math.round(asset.sizeBytes / 1024))} KB
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={deletingItemId === asset.assetId}
+                        onClick={() => void handleDeleteMediaAsset(asset.assetId)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500 text-white font-bold inline-flex items-center gap-1 hover:opacity-90 cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {mediaAssets.length === 0 && (
+                <div className="col-span-full rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
+                  No uploaded device media files stored yet.
+                </div>
+              )}
+            </div>
+          )}
+
+          {mediaFilter === "stream" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {streamVideos
+                .filter((v) =>
+                  !mediaSearch.trim()
+                    ? true
+                    : v.title.toLowerCase().includes(mediaSearch.toLowerCase()) ||
+                      v.creatorName.toLowerCase().includes(mediaSearch.toLowerCase())
+                )
+                .map((vid) => (
+                  <div
+                    key={vid.id}
+                    className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden flex flex-col"
+                  >
+                    <div className="h-44 bg-black flex items-center justify-center">
+                      <video
+                        src={vid.videoUrl}
+                        poster={vid.thumbnailUrl}
+                        controls
+                        playsInline
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                          {vid.title}
+                        </div>
+                        <div className="text-[11px] text-neutral-500">
+                          @{vid.creatorHandle} · {vid.category} · {vid.accessTier}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={deletingItemId === vid.id}
+                        onClick={() => void handleDeleteAdminStreamVideo(vid.id)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {mediaFilter === "stories" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {adminStories
+                .filter((s) =>
+                  !mediaSearch.trim()
+                    ? true
+                    : s.userName.toLowerCase().includes(mediaSearch.toLowerCase()) ||
+                      (s.caption || "").toLowerCase().includes(mediaSearch.toLowerCase())
+                )
+                .map((st) => (
+                  <div
+                    key={st.id}
+                    className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden flex flex-col"
+                  >
+                    <div className="h-52 bg-black flex items-center justify-center overflow-hidden">
+                      {st.mediaType === "video" ? (
+                        <video src={st.mediaUrl} controls playsInline className="w-full h-full object-cover" />
+                      ) : (
+                        <img
+                          src={st.mediaUrl}
+                          alt={st.userName}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                    </div>
+                    <div className="p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                          {st.userRole === "ceo" ? "CEO" : st.userName}
+                        </div>
+                        <div className="text-[11px] text-neutral-500 truncate">
+                          {st.caption || `${st.viewCount} views`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={deletingItemId === st.id}
+                        onClick={() => void handleDeleteAdminStory(st.id)}
+                        className="px-2.5 py-1.5 rounded-xl bg-rose-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {adminStories.length === 0 && (
+                <div className="col-span-full rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
+                  No active 24h stories.
+                </div>
+              )}
+            </div>
+          )}
+
+          {mediaFilter === "community" && (
+            <div className="space-y-2.5">
+              {adminCommunityMsgs
+                .filter((m) =>
+                  !mediaSearch.trim()
+                    ? true
+                    : m.text.toLowerCase().includes(mediaSearch.toLowerCase()) ||
+                      m.userName.toLowerCase().includes(mediaSearch.toLowerCase())
+                )
+                .map((m) => (
+                  <div
+                    key={m.id}
+                    className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-neutral-950 dark:text-white">
+                          {m.userRole === "ceo" ? "CEO" : m.userName}
+                        </span>
+                        <span className="text-[11px] text-neutral-500">
+                          @{m.userHandle} · {m.spaceId} · {m.createdAt.slice(0, 16).replace("T", " ")}
+                        </span>
+                      </div>
+                      {m.text && <p className="text-xs text-neutral-700 dark:text-neutral-300">{m.text}</p>}
+                      {m.videoUrl && (
+                        <video src={m.videoUrl} controls className="max-h-36 rounded-xl bg-black" />
+                      )}
+                      {m.imageUrl && (
+                        <img
+                          src={m.imageUrl}
+                          alt="Post media"
+                          referrerPolicy="no-referrer"
+                          className="max-h-32 rounded-xl object-cover"
+                        />
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deletingItemId === m.id}
+                      onClick={() => void handleDeleteAdminCommunityMsg(m)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {mediaFilter === "lessons" && (
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
+                  <Film className="w-4 h-4 text-dpx-teal" />
+                  Select Course to Manage Lessons
+                </span>
+                <select
+                  value={selectedCourseId}
+                  onChange={(e) => setSelectedCourseId(e.target.value)}
+                  className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold"
+                >
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title} ({c.lessonCount} lessons)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {courseLessons.length === 0 ? (
+                <p className="text-neutral-500 py-4 text-center">No lessons in this course.</p>
+              ) : (
+                <div className="space-y-2">
+                  {courseLessons.map((les) => (
+                    <div
+                      key={les.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 dark:bg-dpx-elevated"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                          {les.title}
+                        </div>
+                        <div className="text-[11px] text-neutral-500">
+                          {les.durationMinutes} min · {les.videoUrl ? "Has video attachment" : "Text guide"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={deletingItemId === les.id}
+                        onClick={() => void handleDeleteAcademyLesson(les.id)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Lesson
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
