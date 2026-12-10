@@ -371,6 +371,7 @@ const usersById = new Map<string, StoredUserRecord>();
 const userIdByEmail = new Map<string, string>();
 const authSessions = new Map<string, AuthSessionRecord>();
 const revokedTokenIds = new Set<string>();
+const deletedUserIds = new Set<string>();
 const passwordResetsByHash = new Map<string, PasswordResetRecord>();
 const workspacesByUser = new Map<string, UserWorkspaceData>();
 
@@ -1098,9 +1099,25 @@ function loadLocalState(): void {
       tokenSigningSecret = raw.tokenSigningSecret;
     }
 
+    if (Array.isArray(raw.deletedUserIds)) {
+      for (const uid of raw.deletedUserIds) {
+        if (typeof uid === "string" && uid.trim()) {
+          deletedUserIds.add(uid.trim());
+        }
+      }
+    }
+
+    if (Array.isArray(raw.revokedTokenIds)) {
+      for (const tid of raw.revokedTokenIds) {
+        if (typeof tid === "string" && tid.trim()) {
+          revokedTokenIds.add(tid.trim());
+        }
+      }
+    }
+
     if (Array.isArray(raw.users)) {
       for (const u of raw.users) {
-        if (u?.id && u?.email) {
+        if (u?.id && u?.email && !deletedUserIds.has(String(u.id))) {
           const normalized = normalizeStoredUser(u);
           usersById.set(normalized.id, normalized);
           userIdByEmail.set(normalized.email, normalized.id);
@@ -1110,7 +1127,12 @@ function loadLocalState(): void {
 
     if (Array.isArray(raw.authSessions)) {
       for (const s of raw.authSessions) {
-        if (s?.tokenId && s?.userId) {
+        if (
+          s?.tokenId &&
+          s?.userId &&
+          !deletedUserIds.has(String(s.userId)) &&
+          !revokedTokenIds.has(String(s.tokenId))
+        ) {
           authSessions.set(s.tokenId, s);
         }
       }
@@ -1118,7 +1140,7 @@ function loadLocalState(): void {
 
     if (Array.isArray(raw.passwordResets)) {
       for (const r of raw.passwordResets) {
-        if (r?.tokenHash && r?.userId) {
+        if (r?.tokenHash && r?.userId && !deletedUserIds.has(String(r.userId))) {
           passwordResetsByHash.set(r.tokenHash, r);
         }
       }
@@ -1126,6 +1148,7 @@ function loadLocalState(): void {
 
     if (raw.workspaces && typeof raw.workspaces === "object") {
       for (const [uid, rawWs] of Object.entries(raw.workspaces as Record<string, any>)) {
+        if (deletedUserIds.has(uid)) continue;
         const ws = createEmptyWorkspace(uid, 100);
         ws.sessions.clear();
         if (Array.isArray(rawWs.journalEntries)) {
@@ -1212,9 +1235,11 @@ function saveLocalState(): void {
       tmpFile,
       JSON.stringify(
         {
-          version: 5,
+          version: 6,
           savedAt: new Date().toISOString(),
           tokenSigningSecret,
+          deletedUserIds: Array.from(deletedUserIds).slice(-1000),
+          revokedTokenIds: Array.from(revokedTokenIds).slice(-1000),
           users: Array.from(usersById.values()),
           authSessions: Array.from(authSessions.values()),
           passwordResets: Array.from(passwordResetsByHash.values()).slice(-200),
@@ -1230,6 +1255,20 @@ function saveLocalState(): void {
   } catch {
     // non-fatal
   }
+}
+
+function syncDeletedUsersTombstonesToConvex(): void {
+  fireConvexWrite(
+    () =>
+      convexClient!.mutation(anyApi.tradingMemory.upsertPlatformSnapshot, {
+        snapshotKey: "deleted_users",
+        payloadJson: JSON.stringify({
+          ids: Array.from(deletedUserIds).slice(-1000),
+        }),
+        updatedAt: new Date().toISOString(),
+      }),
+    { optionalSchema: true, label: "upsertDeletedUsersSnapshot" }
+  );
 }
 
 loadLocalState();
@@ -1388,24 +1427,80 @@ export async function initMemoryStore(): Promise<void> {
   if (!convexClient) return;
 
   try {
-    const [remoteUsers, remoteAuthSessions, remoteSessions, remoteJournal, remoteMemories] =
-      await Promise.all([
-        convexClient.query(anyApi.tradingMemory.listUsers, {}).catch(() => []) as Promise<
-          StoredUserRecord[]
-        >,
-        convexClient.query(anyApi.tradingMemory.listAuthSessions, {}).catch(() => []) as Promise<
-          AuthSessionRecord[]
-        >,
-        convexClient.query(anyApi.tradingMemory.listSessionsWithTurns, {}) as Promise<
-          AgentSession[]
-        >,
-        convexClient.query(anyApi.tradingMemory.listJournalEntries, {}) as Promise<JournalEntry[]>,
-        convexClient.query(anyApi.tradingMemory.listMemories, {}) as Promise<TradingMemory[]>,
-      ]);
+    const [
+      deletedUsersSnapshot,
+      remoteUsers,
+      remoteAuthSessions,
+      remoteSessions,
+      remoteJournal,
+      remoteMemories,
+    ] = await Promise.all([
+      convexClient
+        .query(anyApi.tradingMemory.getPlatformSnapshot, { snapshotKey: "deleted_users" })
+        .catch(() => null) as Promise<{ payloadJson?: string } | null>,
+      convexClient.query(anyApi.tradingMemory.listUsers, {}).catch(() => []) as Promise<
+        StoredUserRecord[]
+      >,
+      convexClient.query(anyApi.tradingMemory.listAuthSessions, {}).catch(() => []) as Promise<
+        AuthSessionRecord[]
+      >,
+      convexClient.query(anyApi.tradingMemory.listSessionsWithTurns, {}) as Promise<
+        AgentSession[]
+      >,
+      convexClient.query(anyApi.tradingMemory.listJournalEntries, {}) as Promise<JournalEntry[]>,
+      convexClient.query(anyApi.tradingMemory.listMemories, {}) as Promise<TradingMemory[]>,
+    ]);
+
+    if (deletedUsersSnapshot?.payloadJson) {
+      try {
+        const parsed = JSON.parse(deletedUsersSnapshot.payloadJson) as { ids?: unknown[] };
+        if (Array.isArray(parsed?.ids)) {
+          for (const id of parsed.ids) {
+            if (typeof id === "string" && id.trim()) {
+              deletedUserIds.add(id.trim());
+            }
+          }
+        }
+      } catch {
+        // ignore malformed tombstone snapshot
+      }
+    }
+
+    for (const delId of deletedUserIds) {
+      const existingLocal = usersById.get(delId);
+      if (existingLocal) {
+        if (userIdByEmail.get(existingLocal.email) === delId) {
+          userIdByEmail.delete(existingLocal.email);
+        }
+        usersById.delete(delId);
+      }
+      workspacesByUser.delete(delId);
+      for (const [tid, s] of authSessions.entries()) {
+        if (s.userId === delId) {
+          revokedTokenIds.add(tid);
+          authSessions.delete(tid);
+        }
+      }
+      for (const [th, r] of passwordResetsByHash.entries()) {
+        if (r.userId === delId) {
+          passwordResetsByHash.delete(th);
+        }
+      }
+    }
 
     if (Array.isArray(remoteUsers)) {
       for (const u of remoteUsers) {
         if (u?.id && u?.email) {
+          if (deletedUserIds.has(u.id)) {
+            fireConvexWrite(
+              () =>
+                convexClient!.mutation(anyApi.tradingMemory.deleteUserAccount, {
+                  userId: u.id,
+                }),
+              { optionalSchema: true, label: "cleanupDeletedRemoteUser" }
+            );
+            continue;
+          }
           const normalized = normalizeStoredUser(u);
           usersById.set(normalized.id, normalized);
           userIdByEmail.set(normalized.email, normalized.id);
@@ -1418,7 +1513,12 @@ export async function initMemoryStore(): Promise<void> {
       .catch(() => [])) as Array<{ followerId?: string; followingId?: string }>;
     if (Array.isArray(remoteFollows)) {
       for (const rel of remoteFollows) {
-        if (rel?.followerId && rel?.followingId) {
+        if (
+          rel?.followerId &&
+          rel?.followingId &&
+          !deletedUserIds.has(rel.followerId) &&
+          !deletedUserIds.has(rel.followingId)
+        ) {
           const follower = usersById.get(rel.followerId);
           if (follower && !follower.followedUserIds.includes(rel.followingId)) {
             follower.followedUserIds.push(rel.followingId);
@@ -1428,7 +1528,12 @@ export async function initMemoryStore(): Promise<void> {
     }
     if (Array.isArray(remoteAuthSessions)) {
       for (const s of remoteAuthSessions) {
-        if (s?.tokenId && s?.userId) {
+        if (
+          s?.tokenId &&
+          s?.userId &&
+          !deletedUserIds.has(s.userId) &&
+          !revokedTokenIds.has(s.tokenId)
+        ) {
           authSessions.set(s.tokenId, s);
         }
       }
@@ -1438,6 +1543,7 @@ export async function initMemoryStore(): Promise<void> {
       const grouped = new Map<string, AgentSession[]>();
       for (const s of remoteSessions) {
         const uid = s.userId || DEFAULT_USER_ID;
+        if (deletedUserIds.has(uid)) continue;
         const arr = grouped.get(uid) ?? [];
         arr.push(s);
         grouped.set(uid, arr);
@@ -1453,6 +1559,7 @@ export async function initMemoryStore(): Promise<void> {
       const grouped = new Map<string, JournalEntry[]>();
       for (const j of remoteJournal) {
         const uid = j.userId || DEFAULT_USER_ID;
+        if (deletedUserIds.has(uid)) continue;
         const arr = grouped.get(uid) ?? [];
         arr.push(j);
         grouped.set(uid, arr);
@@ -1467,6 +1574,7 @@ export async function initMemoryStore(): Promise<void> {
       const grouped = new Map<string, TradingMemory[]>();
       for (const m of remoteMemories) {
         const uid = m.userId || DEFAULT_USER_ID;
+        if (deletedUserIds.has(uid)) continue;
         const arr = grouped.get(uid) ?? [];
         arr.push(m);
         grouped.set(uid, arr);
@@ -1490,6 +1598,7 @@ export async function initMemoryStore(): Promise<void> {
             (typeof w.walletId === "string" && w.walletId.startsWith("wallet_")
               ? w.walletId.slice(7)
               : DEFAULT_USER_ID);
+          if (deletedUserIds.has(uid)) continue;
           const ws = getWorkspace(uid);
           applyLoadedWalletState(ws.walletState, {
             ...w,
@@ -1501,6 +1610,7 @@ export async function initMemoryStore(): Promise<void> {
         const txByUser = new Map<string, PaperWalletTransaction[]>();
         for (const t of walletBundle.transactions) {
           const uid = t.userId || DEFAULT_USER_ID;
+          if (deletedUserIds.has(uid)) continue;
           const arr = txByUser.get(uid) ?? [];
           arr.push({
             id: t.txId,
@@ -1545,6 +1655,7 @@ export async function initMemoryStore(): Promise<void> {
         const grouped = new Map<string, HistoricalAnalysisReport[]>();
         for (const r of remoteReports) {
           const uid = r.userId || DEFAULT_USER_ID;
+          if (deletedUserIds.has(uid)) continue;
           const arr = grouped.get(uid) ?? [];
           arr.push(r);
           grouped.set(uid, arr);
@@ -1556,7 +1667,7 @@ export async function initMemoryStore(): Promise<void> {
       }
       if (Array.isArray(remoteResets)) {
         for (const r of remoteResets) {
-          if (r?.tokenHash && r?.userId) {
+          if (r?.tokenHash && r?.userId && !deletedUserIds.has(r.userId)) {
             passwordResetsByHash.set(r.tokenHash, r);
           }
         }
@@ -1565,6 +1676,7 @@ export async function initMemoryStore(): Promise<void> {
         const grouped = new Map<string, TradeNotification[]>();
         for (const rawNotif of remoteNotifications as any[]) {
           const uid = rawNotif.userId || DEFAULT_USER_ID;
+          if (deletedUserIds.has(uid)) continue;
           let targetContext: Record<string, string> | undefined = rawNotif.targetContext;
           if (!targetContext && typeof rawNotif.targetContextJson === "string") {
             try {
@@ -1587,7 +1699,7 @@ export async function initMemoryStore(): Promise<void> {
       }
       if (Array.isArray(remoteAlertPrefs)) {
         for (const p of remoteAlertPrefs) {
-          if (p?.userId) {
+          if (p?.userId && !deletedUserIds.has(p.userId)) {
             const ws = getWorkspace(p.userId);
             const remoteMin = Number(p.minConfidence);
             ws.alertPreferences = {
@@ -2110,6 +2222,12 @@ export function verifyAuthToken(rawToken: string): UserProfile | null {
 
   const sess = authSessions.get(tokenId);
   if (sess) {
+    if (deletedUserIds.has(sess.userId)) {
+      revokedTokenIds.add(tokenId);
+      authSessions.delete(tokenId);
+      saveLocalState();
+      return null;
+    }
     if (Date.parse(sess.expiresAt) < Date.now()) {
       authSessions.delete(tokenId);
       saveLocalState();
@@ -2130,6 +2248,10 @@ export function verifyAuthToken(rawToken: string): UserProfile | null {
   // Stateless HMAC-verified token hydration across cold-started serverless instances
   const claims = parseSessionTokenClaims(tokenId);
   if (!claims || claims.expiresMs < Date.now()) return null;
+  if (deletedUserIds.has(claims.userId)) {
+    revokedTokenIds.add(tokenId);
+    return null;
+  }
 
   let user = usersById.get(claims.userId) ?? (() => {
     const mappedId = userIdByEmail.get(claims.email);
@@ -4795,6 +4917,39 @@ export function adjustUserXpByAdmin(
   };
 }
 
+function purgeLocalAndRemoteUserRecord(target: StoredUserRecord): void {
+  revokeAllSessionsForUser(target.id);
+  deletedUserIds.add(target.id);
+  usersById.delete(target.id);
+  for (const [emailKey, uid] of userIdByEmail.entries()) {
+    if (uid === target.id || emailKey === target.email) {
+      userIdByEmail.delete(emailKey);
+    }
+  }
+  workspacesByUser.delete(target.id);
+
+  for (const [tokenHash, resetRec] of passwordResetsByHash.entries()) {
+    if (resetRec.userId === target.id || resetRec.email === target.email) {
+      passwordResetsByHash.delete(tokenHash);
+    }
+  }
+
+  for (const other of usersById.values()) {
+    if (other.followedUserIds.includes(target.id)) {
+      other.followedUserIds = other.followedUserIds.filter((fid) => fid !== target.id);
+    }
+  }
+
+  fireConvexWrite(
+    () => convexClient!.mutation(anyApi.tradingMemory.deleteUserAccount, { userId: target.id }),
+    { optionalSchema: true, label: "deleteUserAccount" }
+  );
+  fireConvexWrite(
+    () => convexClient!.mutation(anyApi.platformTables.purgeUserPlatformData, { userId: target.id }),
+    { optionalSchema: true, label: "purgeUserPlatformData" }
+  );
+}
+
 export function deleteUserByAdmin(
   actingAdminId: string,
   targetUserId: string
@@ -4825,30 +4980,87 @@ export function deleteUserByAdmin(
     }
   }
 
-  revokeAllSessionsForUser(target.id);
-  usersById.delete(target.id);
-  if (userIdByEmail.get(target.email) === target.id) {
-    userIdByEmail.delete(target.email);
-  }
-  workspacesByUser.delete(target.id);
-
-  for (const other of usersById.values()) {
-    if (other.followedUserIds.includes(target.id)) {
-      other.followedUserIds = other.followedUserIds.filter((fid) => fid !== target.id);
-    }
-  }
-
+  purgeLocalAndRemoteUserRecord(target);
   saveLocalState();
-  fireConvexWrite(
-    () => convexClient!.mutation(anyApi.tradingMemory.deleteUserAccount, { userId: target.id }),
-    { optionalSchema: true, label: "deleteUserAccount" }
-  );
+  syncDeletedUsersTombstonesToConvex();
 
   return {
     deletedUserId: target.id,
     overview: getAdminOverviewForAdmin(actingAdminId),
   };
 }
+
+export function deleteUsersByAdmin(
+  actingAdminId: string,
+  targetUserIds: string[]
+): {
+  deletedUserIds: string[];
+  failed: Array<{ userId: string; reason: string }>;
+  overview: AdminOverviewData;
+} {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || !isExecutiveAdminRole(actor.role)) {
+    throw new Error("Executive admin privileges required to delete users.");
+  }
+
+  const uniqueIds = Array.from(
+    new Set(
+      (Array.isArray(targetUserIds) ? targetUserIds : [])
+        .map((id) => String(id || "").trim())
+        .filter((id) => Boolean(id) && id !== DEFAULT_USER_ID)
+    )
+  );
+  if (uniqueIds.length === 0) {
+    throw new Error("Select at least one valid user to delete.");
+  }
+
+  let remainingSuperAdmins = getRealUsers().filter((u) => u.role === "super_admin").length;
+  const deletedUserIdsResult: string[] = [];
+  const failed: Array<{ userId: string; reason: string }> = [];
+
+  for (const uid of uniqueIds) {
+    const target = usersById.get(uid);
+    if (!target || target.id === DEFAULT_USER_ID) {
+      failed.push({ userId: uid, reason: "Account not found." });
+      continue;
+    }
+    if (target.id === actor.id) {
+      failed.push({ userId: uid, reason: "Cannot delete your own signed-in account." });
+      continue;
+    }
+    if (
+      actor.role !== "super_admin" &&
+      (target.role === "super_admin" || target.role === "admin" || target.role === "ceo")
+    ) {
+      failed.push({ userId: uid, reason: "Only Super Admin can delete executive staff." });
+      continue;
+    }
+    if (target.role === "super_admin") {
+      if (remainingSuperAdmins <= 1) {
+        failed.push({ userId: uid, reason: "At least one Super Admin must remain on DPX." });
+        continue;
+      }
+      remainingSuperAdmins -= 1;
+    }
+
+    purgeLocalAndRemoteUserRecord(target);
+    deletedUserIdsResult.push(target.id);
+  }
+
+  if (deletedUserIdsResult.length === 0 && failed.length > 0) {
+    throw new Error(failed[0].reason || "No selected users could be deleted.");
+  }
+
+  saveLocalState();
+  syncDeletedUsersTombstonesToConvex();
+
+  return {
+    deletedUserIds: deletedUserIdsResult,
+    failed,
+    overview: getAdminOverviewForAdmin(actingAdminId),
+  };
+}
+
 
 
 

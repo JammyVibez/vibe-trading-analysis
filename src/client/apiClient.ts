@@ -110,7 +110,11 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
   for (let attempt = 0; attempt <= 2; attempt++) {
     let resp: Response;
     try {
-      resp = await fetch(url, { ...init, headers: mergedHeaders });
+      resp = await fetch(url, {
+        cache: url.startsWith("/api/") ? "no-store" : init.cache,
+        ...init,
+        headers: mergedHeaders,
+      });
     } catch (err) {
       if (!waitedForHealth) {
         waitedForHealth = true;

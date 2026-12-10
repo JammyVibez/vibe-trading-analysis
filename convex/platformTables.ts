@@ -994,3 +994,70 @@ export const listPlatformTablesState = query({
     };
   },
 });
+
+export const purgeUserPlatformData = mutation({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const uid = args.userId;
+
+    const [
+      stories,
+      notes,
+      spaceReads,
+      followingRows,
+      followerRows,
+      enrollments,
+      lessonNotes,
+      submissions,
+      aiSessions,
+      communityMsgs,
+      mediaAssets,
+      threads,
+    ] = await Promise.all([
+      ctx.db.query("stories").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("notes").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("spaceReads").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("userFollows").withIndex("by_follower", (q) => q.eq("followerId", uid)).collect(),
+      ctx.db.query("userFollows").withIndex("by_following", (q) => q.eq("followingId", uid)).collect(),
+      ctx.db.query("courseEnrollments").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("lessonNotes").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("challengeSubmissions").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("studentAiSessions").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("communityMessages").withIndex("by_user_id", (q) => q.eq("userId", uid)).collect(),
+      ctx.db.query("mediaAssets").withIndex("by_uploader_id", (q) => q.eq("uploaderId", uid)).collect(),
+      ctx.db.query("directThreads").collect(),
+    ]);
+
+    for (const row of [
+      ...stories,
+      ...notes,
+      ...spaceReads,
+      ...followingRows,
+      ...followerRows,
+      ...enrollments,
+      ...lessonNotes,
+      ...submissions,
+      ...aiSessions,
+      ...communityMsgs,
+      ...mediaAssets,
+    ]) {
+      await ctx.db.delete(row._id);
+    }
+
+    for (const thread of threads) {
+      if (thread.participantIds.includes(uid)) {
+        const msgs = await ctx.db
+          .query("directMessages")
+          .withIndex("by_thread_id", (q) => q.eq("threadId", thread.threadId))
+          .collect();
+        for (const m of msgs) {
+          await ctx.db.delete(m._id);
+        }
+        await ctx.db.delete(thread._id);
+      }
+    }
+
+    return true;
+  },
+});
+

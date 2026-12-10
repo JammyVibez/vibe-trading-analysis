@@ -7,6 +7,7 @@ import {
   adminVerifyUserEmail,
   banUserByAdmin,
   deleteUserByAdmin,
+  deleteUsersByAdmin,
   flushConvexWrites,
   getCurrentUserProfile,
   getPublicMemberProfile,
@@ -1617,6 +1618,24 @@ platformRouter.post("/api/admin/users/:id/xp", async (req: Request, res: Respons
   }
 });
 
+platformRouter.post("/api/admin/users/bulk-delete", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const rawIds: unknown[] = Array.isArray(req.body?.userIds) ? req.body.userIds : [];
+    const targetIds = rawIds.map((id) => String(id || "").trim()).filter(Boolean);
+    const result = deleteUsersByAdmin(admin.id, targetIds);
+    for (const uid of result.deletedUserIds) {
+      purgeUserPlatformData(uid);
+    }
+    await flushIfServerless();
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/privileges/i.test(msg) ? 403 : 400).json({ detail: msg });
+  }
+});
+
 platformRouter.delete("/api/admin/users/:id", async (req: Request, res: Response) => {
   try {
     const admin = requireExecutiveAdmin(res);
@@ -1625,7 +1644,7 @@ platformRouter.delete("/api/admin/users/:id", async (req: Request, res: Response
     const deleted = deleteUserByAdmin(admin.id, targetId);
     purgeUserPlatformData(targetId);
     await flushIfServerless();
-    res.json({ deleted });
+    res.json({ deleted, deletedUserId: deleted.deletedUserId, overview: deleted.overview });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(/privileges/i.test(msg) ? 403 : 400).json({ detail: msg });

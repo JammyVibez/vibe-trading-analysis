@@ -4330,10 +4330,19 @@ export function purgeUserPlatformData(userId: string): void {
   const deletedSessionIds = state.studentAiSessions
     .filter((s) => s.userId === userId)
     .map((s) => s.id);
+  const deletedStreamIds = state.streamVideos
+    .filter((v) => v.creatorId === userId)
+    .map((v) => v.id);
+  const deletedCommunityMsgIds = state.spaceMessages
+    .filter((m) => m.userId === userId)
+    .map((m) => m.id);
 
   state.notes = state.notes.filter((n) => n.userId !== userId);
+  state.streamVideos = state.streamVideos.filter((v) => v.creatorId !== userId);
+  state.spaceMessages = state.spaceMessages.filter((m) => m.userId !== userId);
   state.enrollments = state.enrollments.filter((e) => e.userId !== userId);
   state.lessonNotes = state.lessonNotes.filter((n) => n.userId !== userId);
+  state.lessonQuestions = state.lessonQuestions.filter((q) => q.userId !== userId);
   state.studentAiSessions = state.studentAiSessions.filter((s) => s.userId !== userId);
   state.challengeSubmissions = state.challengeSubmissions.filter((s) => s.userId !== userId);
   delete state.spaceReadMap[userId];
@@ -4360,10 +4369,27 @@ export function purgeUserPlatformData(userId: string): void {
       label: "deleteNote",
     });
   }
+  for (const videoId of deletedStreamIds) {
+    fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStreamVideo, { videoId }), {
+      optionalSchema: true,
+      label: "deleteStreamVideo",
+    });
+  }
+  for (const messageId of deletedCommunityMsgIds) {
+    fireConvexTableWrite(
+      (c) => c.mutation(anyApi.platformTables.deleteCommunityMessage, { messageId }),
+      { optionalSchema: true, label: "deleteCommunityMessage" }
+    );
+  }
   for (const sessionId of deletedSessionIds) {
     fireConvexTableWrite(
       (c) => c.mutation(anyApi.platformTables.deleteStudentAiSession, { sessionId }),
       { label: "deleteStudentAiSession" }
     );
   }
+  fireConvexTableWrite(
+    (c) => c.mutation(anyApi.platformTables.purgeUserPlatformData, { userId }),
+    { optionalSchema: true, label: "purgeUserPlatformData" }
+  );
 }
+

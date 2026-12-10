@@ -211,13 +211,14 @@ export const upsertUser = mutation({
 export const deleteUserAccount = mutation({
   args: { userId: v.string() },
   handler: async (ctx, args) => {
-    const userRow = await ctx.db
+    const userRows = await ctx.db
       .query("users")
       .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
-      .first();
-    if (userRow) {
-      await ctx.db.delete(userRow._id);
+      .collect();
+    for (const row of userRows) {
+      await ctx.db.delete(row._id);
     }
+
     const sessions = await ctx.db
       .query("authSessions")
       .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
@@ -225,6 +226,7 @@ export const deleteUserAccount = mutation({
     for (const s of sessions) {
       await ctx.db.delete(s._id);
     }
+
     const notifs = await ctx.db
       .query("notifications")
       .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
@@ -232,6 +234,78 @@ export const deleteUserAccount = mutation({
     for (const n of notifs) {
       await ctx.db.delete(n._id);
     }
+
+    const alertPrefs = await ctx.db
+      .query("alertPreferences")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const p of alertPrefs) {
+      await ctx.db.delete(p._id);
+    }
+
+    const resets = await ctx.db.query("passwordResets").collect();
+    for (const r of resets) {
+      if (r.userId === args.userId) {
+        await ctx.db.delete(r._id);
+      }
+    }
+
+    const journalRows = await ctx.db
+      .query("journalEntries")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const j of journalRows) {
+      await ctx.db.delete(j._id);
+    }
+
+    const agentSessionRows = await ctx.db
+      .query("agentSessions")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const s of agentSessionRows) {
+      await ctx.db.delete(s._id);
+    }
+
+    const chatTurnRows = await ctx.db
+      .query("chatTurns")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const c of chatTurnRows) {
+      await ctx.db.delete(c._id);
+    }
+
+    const memoryRows = await ctx.db
+      .query("aiMemories")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const m of memoryRows) {
+      await ctx.db.delete(m._id);
+    }
+
+    const walletRows = await ctx.db
+      .query("paperWallets")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const w of walletRows) {
+      await ctx.db.delete(w._id);
+    }
+
+    const walletTxRows = await ctx.db
+      .query("walletTransactions")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const t of walletTxRows) {
+      await ctx.db.delete(t._id);
+    }
+
+    const reportRows = await ctx.db
+      .query("analysisReports")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const rep of reportRows) {
+      await ctx.db.delete(rep._id);
+    }
+
     return true;
   },
 });

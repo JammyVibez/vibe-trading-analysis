@@ -180,7 +180,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // User Moderation Modals (Ban, Mute, Delete)
+  // User Moderation Modals (Ban, Mute, Delete, Bulk Delete)
   const [muteTarget, setMuteTarget] = useState<AdminUserSummary | null>(null);
   const [muteDurationHours, setMuteDurationHours] = useState<number | null>(24);
   const [muteReason, setMuteReason] = useState("");
@@ -188,6 +188,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [banReason, setBanReason] = useState("");
   const [deleteUserTarget, setDeleteUserTarget] = useState<AdminUserSummary | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [bulkDeleteTargets, setBulkDeleteTargets] = useState<AdminUserSummary[] | null>(null);
+  const [bulkDeletingUsers, setBulkDeletingUsers] = useState(false);
 
   // Signals CMS state
   const [signals, setSignals] = useState<AdminSignalRecord[]>([]);
@@ -376,6 +379,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       if (ovRes?.ok && Array.isArray(ovRes.data?.users)) {
         setOverview(ovRes.data);
+        const validIds = new Set(ovRes.data.users.map((u) => u.id));
+        setSelectedUserIds((prev) => prev.filter((id) => validIds.has(id)));
       } else {
         setError(ovRes?.data?.detail || "Could not load registered users list. Click Retry Fetch Users.");
       }
@@ -1047,10 +1052,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleConfirmDeleteUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deleteUserTarget) return;
-    setBusyUserId(deleteUserTarget.id);
+    const targetId = deleteUserTarget.id;
+    const removedName = deleteUserTarget.displayName;
+    setBusyUserId(targetId);
     try {
-      await apiRequest(`/api/admin/users/${encodeURIComponent(deleteUserTarget.id)}`, "DELETE");
-      const removedName = deleteUserTarget.displayName;
+      const res = await apiRequest<{
+        deleted?: { deletedUserId?: string; overview?: AdminOverviewData };
+        deletedUserId?: string;
+        overview?: AdminOverviewData;
+      }>(`/api/admin/users/${encodeURIComponent(targetId)}`, "DELETE");
+
+      const nextOverview = res.overview ?? res.deleted?.overview;
+      if (nextOverview && Array.isArray(nextOverview.users)) {
+        setOverview(nextOverview);
+      } else {
+        setOverview((prev) =>
+          prev
+            ? {
+                ...prev,
+                users: prev.users.filter((u) => u.id !== targetId),
+              }
+            : prev
+        );
+      }
+      setSelectedUserIds((prev) => prev.filter((id) => id !== targetId));
       setDeleteUserTarget(null);
       setDeleteConfirmText("");
       await loadAllAdminData(true);
@@ -1059,6 +1084,69 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyUserId(null);
+    }
+  };
+
+  const toggleSelectUserId = (userId: string) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
+    );
+  };
+
+  const openBulkDeleteModal = () => {
+    if (!overview?.users || selectedUserIds.length === 0) return;
+    const selectedSet = new Set(selectedUserIds);
+    const targets = overview.users.filter(
+      (u) =>
+        selectedSet.has(u.id) &&
+        u.id !== currentUser.id &&
+        (u.role !== "super_admin" || isSuperAdmin)
+    );
+    if (targets.length === 0) return;
+    setBulkDeleteTargets(targets);
+    setDeleteConfirmText("");
+  };
+
+  const handleConfirmBulkDeleteUsers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkDeleteTargets || bulkDeleteTargets.length === 0) return;
+    setBulkDeletingUsers(true);
+    try {
+      const targetIds = bulkDeleteTargets.map((u) => u.id);
+      const res = await apiRequest<{
+        deletedUserIds: string[];
+        failed?: Array<{ userId: string; reason: string }>;
+        overview?: AdminOverviewData;
+      }>("/api/admin/users/bulk-delete", "POST", { userIds: targetIds });
+
+      const deletedSet = new Set(res.deletedUserIds || []);
+      if (res.overview && Array.isArray(res.overview.users)) {
+        setOverview(res.overview);
+      } else if (deletedSet.size > 0) {
+        setOverview((prev) =>
+          prev
+            ? {
+                ...prev,
+                users: prev.users.filter((u) => !deletedSet.has(u.id)),
+              }
+            : prev
+        );
+      }
+      setSelectedUserIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+      setBulkDeleteTargets(null);
+      setDeleteConfirmText("");
+      await loadAllAdminData(true);
+
+      const skippedCount = res.failed?.length ?? 0;
+      flashNotice(
+        skippedCount > 0
+          ? `Permanently deleted ${deletedSet.size} user(s). ${skippedCount} protected account(s) were skipped.`
+          : `Permanently deleted ${deletedSet.size} selected user account(s).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBulkDeletingUsers(false);
     }
   };
 
@@ -1227,6 +1315,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
     });
   }, [overview, search, roleFilter]);
+
+  const selectableFilteredUsers = useMemo(() => {
+    if (!isExecutive) return [];
+    return filteredUsers.filter(
+      (u) => u.id !== currentUser.id && (u.role !== "super_admin" || isSuperAdmin)
+    );
+  }, [filteredUsers, isExecutive, currentUser.id, isSuperAdmin]);
+
+  const allFilteredUsersSelected =
+    selectableFilteredUsers.length > 0 &&
+    selectableFilteredUsers.every((u) => selectedUserIds.includes(u.id));
+
+  const toggleSelectAllFilteredUsers = () => {
+    if (!isExecutive || selectableFilteredUsers.length === 0) return;
+    const visibleIds = selectableFilteredUsers.map((u) => u.id);
+    if (allFilteredUsersSelected) {
+      const visibleSet = new Set(visibleIds);
+      setSelectedUserIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedUserIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
 
   const moduleTabs: Array<{
     id: AdminModuleTab;
@@ -1518,6 +1628,31 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </div>
 
+            {isExecutive && selectedUserIds.length > 0 && (
+              <div className="px-4 py-2.5 border-b border-rose-500/30 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-rose-600 dark:text-rose-300">
+                  {selectedUserIds.length} user{selectedUserIds.length === 1 ? "" : "s"} selected
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUserIds([])}
+                    className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-xs font-semibold cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openBulkDeleteModal}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Selected ({selectedUserIds.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!overview || overview.users.length === 0 ? (
               <div className="p-8 text-center space-y-2 text-neutral-500">
                 <div className="font-semibold text-neutral-900 dark:text-white">
@@ -1539,6 +1674,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase tracking-wider text-neutral-500">
+                      {isExecutive && (
+                        <th className="py-2.5 pl-4 pr-2 w-8">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all visible users"
+                            checked={allFilteredUsersSelected}
+                            disabled={selectableFilteredUsers.length === 0}
+                            onChange={toggleSelectAllFilteredUsers}
+                            className="rounded border-neutral-300 dark:border-dpx-border accent-rose-600 cursor-pointer disabled:opacity-40"
+                          />
+                        </th>
+                      )}
                       <th className="py-2.5 px-4">Member</th>
                       <th className="py-2.5 px-3">Role</th>
                       <th className="py-2.5 px-3">Tier</th>
@@ -1547,40 +1694,61 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-200 dark:divide-dpx-border">
-                    {filteredUsers.slice(0, 15).map((u) => (
-                      <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
-                        <td className="py-2.5 px-4">
-                          <div className="font-semibold text-neutral-950 dark:text-white inline-flex items-center gap-1.5 flex-wrap">
-                            <span>{u.displayName}</span>
-                            <RoleBadge
-                              role={u.role}
-                              membershipTier={u.membershipTier}
-                              premiumExpiresAt={u.premiumExpiresAt}
-                            />
-                            {u.id === currentUser.id && <span className="text-dpx-teal font-mono text-[11px]">(You)</span>}
-                          </div>
-                          <div className="text-[11px] text-neutral-500">@{u.handle} · {u.email}</div>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-semibold text-[11px]">
-                            {formatRoleLabel(u.role)}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <span className={u.membershipTier === "premium" ? "text-dpx-teal font-semibold" : "text-neutral-500"}>
-                            {u.membershipTier === "premium" ? "Premium" : "Free"}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          {u.emailVerified ? (
-                            <span className="text-emerald-500 font-semibold">Verified</span>
-                          ) : (
-                            <span className="text-amber-500 font-semibold">Pending</span>
+                    {filteredUsers.slice(0, 15).map((u) => {
+                      const canSelect = isExecutive && u.id !== currentUser.id && (u.role !== "super_admin" || isSuperAdmin);
+                      const isSelected = selectedUserIds.includes(u.id);
+                      return (
+                        <tr
+                          key={u.id}
+                          className={`hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40 ${
+                            isSelected ? "bg-rose-500/8" : ""
+                          }`}
+                        >
+                          {isExecutive && (
+                            <td className="py-2.5 pl-4 pr-2">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${u.displayName}`}
+                                checked={isSelected}
+                                disabled={!canSelect}
+                                onChange={() => toggleSelectUserId(u.id)}
+                                className="rounded border-neutral-300 dark:border-dpx-border accent-rose-600 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                              />
+                            </td>
                           )}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">{u.xpPoints}</td>
-                      </tr>
-                    ))}
+                          <td className="py-2.5 px-4">
+                            <div className="font-semibold text-neutral-950 dark:text-white inline-flex items-center gap-1.5 flex-wrap">
+                              <span>{u.displayName}</span>
+                              <RoleBadge
+                                role={u.role}
+                                membershipTier={u.membershipTier}
+                                premiumExpiresAt={u.premiumExpiresAt}
+                              />
+                              {u.id === currentUser.id && <span className="text-dpx-teal font-mono text-[11px]">(You)</span>}
+                            </div>
+                            <div className="text-[11px] text-neutral-500">@{u.handle} · {u.email}</div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-semibold text-[11px]">
+                              {formatRoleLabel(u.role)}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className={u.membershipTier === "premium" ? "text-dpx-teal font-semibold" : "text-neutral-500"}>
+                              {u.membershipTier === "premium" ? "Premium" : "Free"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {u.emailVerified ? (
+                              <span className="text-emerald-500 font-semibold">Verified</span>
+                            ) : (
+                              <span className="text-amber-500 font-semibold">Pending</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">{u.xpPoints}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -3093,6 +3261,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             )}
 
+            {isExecutive && selectedUserIds.length > 0 && (
+              <div className="px-4 py-3 border-b border-rose-500/30 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                  <UserX className="w-4 h-4 shrink-0" />
+                  <span>
+                    {selectedUserIds.length} user{selectedUserIds.length === 1 ? "" : "s"} selected for bulk action
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!allFilteredUsersSelected && selectableFilteredUsers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllFilteredUsers}
+                      className="px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-dpx-border text-xs font-semibold hover:border-dpx-teal cursor-pointer"
+                    >
+                      Select all filtered ({selectableFilteredUsers.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUserIds([])}
+                    className="px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-dpx-border text-xs font-semibold cursor-pointer"
+                  >
+                    Clear selection
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openBulkDeleteModal}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Selected ({selectedUserIds.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
             {filteredUsers.length === 0 ? (
               <div className="p-8 text-center space-y-2 text-neutral-500">
                 <div className="font-semibold text-neutral-900 dark:text-white">
@@ -3111,6 +3316,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase tracking-wider text-neutral-500">
+                      {isExecutive && (
+                        <th className="py-3 pl-4 pr-2 w-8">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all filtered users"
+                            checked={allFilteredUsersSelected}
+                            disabled={selectableFilteredUsers.length === 0}
+                            onChange={toggleSelectAllFilteredUsers}
+                            className="rounded border-neutral-300 dark:border-dpx-border accent-rose-600 cursor-pointer disabled:opacity-40"
+                          />
+                        </th>
+                      )}
                       <th className="py-3 px-4">Member</th>
                       <th className="py-3 px-3">Role</th>
                       <th className="py-3 px-3">Verification</th>
@@ -3124,13 +3341,39 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       const busy = busyUserId === u.id;
                       const isSelf = u.id === currentUser.id;
                       const canModerateTarget = !isSelf && (u.role !== "super_admin" || isSuperAdmin);
+                      const isSelected = selectedUserIds.includes(u.id);
                       return (
                         <tr
                           key={u.id}
                           className={`hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40 ${
-                            u.isBanned ? "bg-rose-500/5" : u.isMuted ? "bg-amber-500/5" : ""
+                            isSelected
+                              ? "bg-rose-500/10"
+                              : u.isBanned
+                                ? "bg-rose-500/5"
+                                : u.isMuted
+                                  ? "bg-amber-500/5"
+                                  : ""
                           }`}
                         >
+                          {isExecutive && (
+                            <td className="py-3 pl-4 pr-2">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${u.displayName}`}
+                                checked={isSelected}
+                                disabled={!canModerateTarget || busy}
+                                onChange={() => toggleSelectUserId(u.id)}
+                                title={
+                                  !canModerateTarget
+                                    ? isSelf
+                                      ? "You cannot delete your own account"
+                                      : "Protected Super Admin account"
+                                    : `Select ${u.displayName}`
+                                }
+                                className="rounded border-neutral-300 dark:border-dpx-border accent-rose-600 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                              />
+                            </td>
+                          )}
                           <td className="py-3 px-4">
                             <div className="font-semibold text-neutral-950 dark:text-white inline-flex items-center gap-1.5 flex-wrap">
                               <span>{u.displayName}</span>
@@ -4459,6 +4702,97 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 className="min-h-[38px] px-4 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
               >
                 {busyUserId === deleteUserTarget.id ? "Deleting..." : "Delete Permanently"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {/* Bulk Delete Selected Users Two-Step Confirmation Modal */}
+      {bulkDeleteTargets && bulkDeleteTargets.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmBulkDeleteUsers}
+            className="w-full max-w-lg rounded-2xl border border-rose-500/50 bg-white dark:bg-dpx-surface p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <UserX className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                    Delete {bulkDeleteTargets.length} Selected User{bulkDeleteTargets.length === 1 ? "" : "s"}?
+                  </h3>
+                  <p className="text-[11px] text-rose-500 font-medium">
+                    Irreversible: permanently deletes all selected accounts, sessions, wallets, journals, messages &amp; DMs.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkDeleteTargets(null);
+                  setDeleteConfirmText("");
+                }}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-dpx-border cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-44 overflow-y-auto rounded-xl border border-neutral-200 dark:border-dpx-border divide-y divide-neutral-200 dark:divide-dpx-border bg-neutral-50 dark:bg-dpx-elevated/60">
+              {bulkDeleteTargets.map((target) => (
+                <div key={target.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                      {target.displayName}
+                    </div>
+                    <div className="text-[11px] text-neutral-500 truncate">
+                      @{target.handle} · {target.email}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-neutral-200/70 dark:bg-dpx-surface font-semibold text-[10px] shrink-0">
+                    {formatRoleLabel(target.role)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] text-neutral-600 dark:text-neutral-300">
+                Type <span className="font-mono font-bold text-rose-500">DELETE</span> to permanently delete these {bulkDeleteTargets.length} account{bulkDeleteTargets.length === 1 ? "" : "s"}:
+              </label>
+              <input
+                type="text"
+                required
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="DELETE"
+                className="w-full min-h-[38px] rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated px-3 text-xs font-mono focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkDeleteTargets(null);
+                  setDeleteConfirmText("");
+                }}
+                className="min-h-[38px] px-4 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  bulkDeletingUsers || deleteConfirmText.trim().toUpperCase() !== "DELETE"
+                }
+                className="min-h-[38px] px-4 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+              >
+                {bulkDeletingUsers
+                  ? "Deleting..."
+                  : `Delete ${bulkDeleteTargets.length} Account${bulkDeleteTargets.length === 1 ? "" : "s"}`}
               </button>
             </div>
           </form>
