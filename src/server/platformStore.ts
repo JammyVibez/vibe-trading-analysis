@@ -47,6 +47,7 @@ export interface CommunityMessage {
   avatarUrl?: string;
   text: string;
   imageUrl?: string;
+  videoUrl?: string;
   replyToId?: string;
   replyPreview?: { userName: string; text: string };
   reactions: Record<string, string[]>;
@@ -88,8 +89,27 @@ export interface DirectMessageRecord {
   senderRole: UserRole;
   text: string;
   attachmentUrl?: string;
+  attachmentType?: "image" | "video" | "file";
   readBy: string[];
   createdAt: string;
+}
+
+export interface StoryItem {
+  id: string;
+  userId: string;
+  userName: string;
+  userHandle: string;
+  userRole: UserRole;
+  avatarColor: string;
+  avatarUrl?: string;
+  mediaUrl: string;
+  mediaType: "image" | "video";
+  caption?: string;
+  symbolTag?: string;
+  viewedByUserIds: string[];
+  reactions: Record<string, string[]>;
+  createdAt: string;
+  expiresAt: string;
 }
 
 export interface AcademyLesson {
@@ -309,6 +329,7 @@ interface PlatformStateData {
   announcements: PlatformAnnouncement[];
   paymentTransactions: PaystackTransactionRecord[];
   studentAiSessions: StudentAiSession[];
+  stories: StoryItem[];
 }
 
 export type PlatformRealtimeEvent =
@@ -320,7 +341,8 @@ export type PlatformRealtimeEvent =
   | { type: "dm:message"; thread: DirectMessageThread; message: DirectMessageRecord }
   | { type: "signal:updated"; signalId: string; action: "published" | "updated" | "deleted" }
   | { type: "announcement:created"; announcement: PlatformAnnouncement }
-  | { type: "stream:updated"; videoId: string };
+  | { type: "stream:updated"; videoId: string }
+  | { type: "story:updated"; storyId: string; action: "created" | "deleted" };
 
 const platformBus = new EventEmitter();
 platformBus.setMaxListeners(400);
@@ -436,6 +458,7 @@ function createEmptyPlatformState(): PlatformStateData {
     announcements: [],
     paymentTransactions: [],
     studentAiSessions: [],
+    stories: [],
   };
 }
 
@@ -509,6 +532,134 @@ function savePlatformState(syncRemote = true): void {
   }
 }
 
+function fireConvexTableWrite(fn: (client: NonNullable<ReturnType<typeof getPlatformConvexSync>["convexClient"]>) => Promise<unknown>): void {
+  const { convexClient, fireConvexWrite } = getPlatformConvexSync();
+  if (convexClient) {
+    fireConvexWrite(() => fn(convexClient));
+  }
+}
+
+function isSafeMediaUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^(https:\/\/|http:\/\/|\/api\/media\/|data:image\/|data:video\/)/i.test(trimmed)) {
+    return trimmed.slice(0, 600_000);
+  }
+  return undefined;
+}
+
+function syncSignalToConvex(sig: PublishedSignalRecord): void {
+  fireConvexTableWrite((c) =>
+    c.mutation(anyApi.platformTables.upsertSignal, {
+      signalId: sig.id,
+      symbol: sig.symbol,
+      category: sig.category,
+      direction: sig.direction,
+      timeframe: sig.timeframe,
+      tier: sig.tier,
+      status: sig.status,
+      outcomeStatus: sig.outcomeStatus,
+      confidenceScore: sig.confidenceScore,
+      previewSummary: sig.previewSummary,
+      entryZone: sig.entryZone,
+      stopLoss: sig.stopLoss,
+      takeProfit1: sig.takeProfit1,
+      takeProfit2: sig.takeProfit2,
+      riskRewardRatio: sig.riskRewardRatio,
+      invalidationLevel: sig.invalidationLevel,
+      marketContext: sig.marketContext,
+      educationalExplanation: sig.educationalExplanation,
+      ictSmcEvidence: sig.ictSmcEvidence,
+      chartImageUrl: sig.chartImageUrl,
+      createdById: sig.createdById,
+      createdByName: sig.createdByName,
+      approvedById: sig.approvedById,
+      publishedAt: sig.publishedAt,
+      commentsJson: JSON.stringify(sig.comments || []),
+      createdAt: sig.createdAt,
+      updatedAt: sig.updatedAt,
+    })
+  );
+}
+
+function syncStoryToConvex(story: StoryItem): void {
+  fireConvexTableWrite((c) =>
+    c.mutation(anyApi.platformTables.upsertStory, {
+      storyId: story.id,
+      userId: story.userId,
+      userName: story.userName,
+      userHandle: story.userHandle,
+      userRole: story.userRole,
+      avatarColor: story.avatarColor,
+      avatarUrl: story.avatarUrl,
+      mediaUrl: story.mediaUrl,
+      mediaType: story.mediaType,
+      caption: story.caption,
+      symbolTag: story.symbolTag,
+      viewedByUserIds: story.viewedByUserIds,
+      reactionsJson: JSON.stringify(story.reactions || {}),
+      createdAt: story.createdAt,
+      expiresAt: story.expiresAt,
+    })
+  );
+}
+
+function syncCommunityMessageToConvex(msg: CommunityMessage): void {
+  fireConvexTableWrite((c) =>
+    c.mutation(anyApi.platformTables.upsertCommunityMessage, {
+      messageId: msg.id,
+      spaceId: msg.spaceId,
+      userId: msg.userId,
+      userName: msg.userName,
+      userHandle: msg.userHandle,
+      userRole: msg.userRole,
+      avatarColor: msg.avatarColor,
+      avatarUrl: msg.avatarUrl,
+      text: msg.text,
+      imageUrl: msg.imageUrl,
+      videoUrl: msg.videoUrl,
+      replyToId: msg.replyToId,
+      replyPreviewJson: msg.replyPreview ? JSON.stringify(msg.replyPreview) : undefined,
+      reactionsJson: JSON.stringify(msg.reactions || {}),
+      isPinned: msg.isPinned,
+      createdAt: msg.createdAt,
+    })
+  );
+}
+
+function syncDirectThreadToConvex(thread: DirectMessageThread): void {
+  fireConvexTableWrite((c) =>
+    c.mutation(anyApi.platformTables.upsertDirectThread, {
+      threadId: thread.id,
+      participantIds: thread.participantIds,
+      subject: thread.subject,
+      department: thread.department,
+      lastMessageText: thread.lastMessageText,
+      lastMessageAt: thread.lastMessageAt,
+      unreadByUserJson: JSON.stringify(thread.unreadByUser || {}),
+      createdAt: thread.createdAt,
+    })
+  );
+}
+
+function syncDirectMessageToConvex(msg: DirectMessageRecord): void {
+  fireConvexTableWrite((c) =>
+    c.mutation(anyApi.platformTables.upsertDirectMessage, {
+      messageId: msg.id,
+      threadId: msg.threadId,
+      senderId: msg.senderId,
+      senderName: msg.senderName,
+      senderRole: msg.senderRole,
+      text: msg.text,
+      attachmentUrl: msg.attachmentUrl,
+      attachmentType: msg.attachmentType,
+      readBy: msg.readBy,
+      createdAt: msg.createdAt,
+    })
+  );
+}
+
 export async function initPlatformStore(): Promise<void> {
   loadPlatformFromDisk();
   if (initializedFromConvex) return;
@@ -516,9 +667,14 @@ export async function initPlatformStore(): Promise<void> {
   if (!convexClient) return;
 
   try {
-    const snap = (await convexClient
-      .query(anyApi.tradingMemory.getPlatformSnapshot, { snapshotKey: "main" })
-      .catch(() => null)) as { payloadJson?: string; updatedAt?: string } | null;
+    const [snap, tables] = await Promise.all([
+      convexClient
+        .query(anyApi.tradingMemory.getPlatformSnapshot, { snapshotKey: "main" })
+        .catch(() => null) as Promise<{ payloadJson?: string; updatedAt?: string } | null>,
+      convexClient
+        .query(anyApi.platformTables.listPlatformTablesState, {})
+        .catch(() => null) as Promise<Record<string, any[]> | null>,
+    ]);
 
     if (snap?.payloadJson) {
       const parsed = JSON.parse(snap.payloadJson) as Partial<PlatformStateData>;
@@ -528,7 +684,8 @@ export async function initPlatformStore(): Promise<void> {
         state.signals.length === 0 &&
         state.courses.length === 0 &&
         state.spaceMessages.length === 0 &&
-        state.directMessages.length === 0;
+        state.directMessages.length === 0 &&
+        state.stories.length === 0;
       if (localIsFresh || (Number.isFinite(remoteTs) && remoteTs > localTs)) {
         state = {
           ...createEmptyPlatformState(),
@@ -537,11 +694,161 @@ export async function initPlatformStore(): Promise<void> {
             Array.isArray(parsed.spaces) && parsed.spaces.length > 0
               ? parsed.spaces
               : defaultCoreCommunitySpaces(),
+          stories: Array.isArray(parsed.stories) ? parsed.stories : [],
         };
         mergeMissingCoreSpaces(state);
-        savePlatformState(false);
       }
     }
+
+    if (tables) {
+      const mergeById = <T extends { id: string }>(arr: T[], incoming: T[]) => {
+        const map = new Map(arr.map((item) => [item.id, item]));
+        for (const row of incoming) {
+          if (row?.id && !map.has(row.id)) map.set(row.id, row);
+        }
+        return Array.from(map.values());
+      };
+
+      if (Array.isArray(tables.stories) && tables.stories.length > 0) {
+        const mappedStories: StoryItem[] = tables.stories.map((r) => ({
+          id: r.storyId,
+          userId: r.userId,
+          userName: r.userName,
+          userHandle: r.userHandle,
+          userRole: r.userRole,
+          avatarColor: r.avatarColor,
+          avatarUrl: r.avatarUrl,
+          mediaUrl: r.mediaUrl,
+          mediaType: r.mediaType === "video" ? "video" : "image",
+          caption: r.caption,
+          symbolTag: r.symbolTag,
+          viewedByUserIds: Array.isArray(r.viewedByUserIds) ? r.viewedByUserIds : [],
+          reactions: r.reactionsJson ? JSON.parse(r.reactionsJson) : {},
+          createdAt: r.createdAt,
+          expiresAt: r.expiresAt,
+        }));
+        state.stories = mergeById(state.stories, mappedStories);
+      }
+      if (Array.isArray(tables.signals) && tables.signals.length > 0 && state.signals.length === 0) {
+        state.signals = tables.signals.map((r) => ({
+          id: r.signalId,
+          symbol: r.symbol,
+          category: r.category,
+          direction: r.direction,
+          timeframe: r.timeframe,
+          tier: r.tier,
+          status: r.status,
+          outcomeStatus: r.outcomeStatus,
+          confidenceScore: r.confidenceScore,
+          previewSummary: r.previewSummary,
+          entryZone: r.entryZone,
+          stopLoss: r.stopLoss,
+          takeProfit1: r.takeProfit1,
+          takeProfit2: r.takeProfit2,
+          riskRewardRatio: r.riskRewardRatio,
+          invalidationLevel: r.invalidationLevel,
+          marketContext: r.marketContext,
+          educationalExplanation: r.educationalExplanation,
+          ictSmcEvidence: r.ictSmcEvidence || [],
+          chartImageUrl: r.chartImageUrl,
+          createdById: r.createdById,
+          createdByName: r.createdByName,
+          approvedById: r.approvedById,
+          publishedAt: r.publishedAt,
+          comments: r.commentsJson ? JSON.parse(r.commentsJson) : [],
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        }));
+      }
+      if (Array.isArray(tables.communitySpaces) && tables.communitySpaces.length > 0) {
+        const mappedSpaces: CommunitySpace[] = tables.communitySpaces.map((r) => ({
+          id: r.spaceId,
+          name: r.name,
+          slug: r.slug,
+          category: r.category,
+          description: r.description,
+          accessTier: r.accessTier,
+          postPermission: r.postPermission,
+          pinnedNotice: r.pinnedNotice,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        }));
+        state.spaces = mergeById(state.spaces, mappedSpaces);
+        mergeMissingCoreSpaces(state);
+      }
+      if (Array.isArray(tables.communityMessages) && tables.communityMessages.length > 0 && state.spaceMessages.length === 0) {
+        state.spaceMessages = tables.communityMessages.map((r) => ({
+          id: r.messageId,
+          spaceId: r.spaceId,
+          userId: r.userId,
+          userName: r.userName,
+          userHandle: r.userHandle,
+          userRole: r.userRole,
+          avatarColor: r.avatarColor,
+          avatarUrl: r.avatarUrl,
+          text: r.text,
+          imageUrl: r.imageUrl,
+          videoUrl: r.videoUrl,
+          replyToId: r.replyToId,
+          replyPreview: r.replyPreviewJson ? JSON.parse(r.replyPreviewJson) : undefined,
+          reactions: r.reactionsJson ? JSON.parse(r.reactionsJson) : {},
+          isPinned: Boolean(r.isPinned),
+          createdAt: r.createdAt,
+        }));
+      }
+      if (Array.isArray(tables.streamVideos) && tables.streamVideos.length > 0 && state.streamVideos.length === 0) {
+        state.streamVideos = tables.streamVideos.map((r) => ({
+          id: r.videoId,
+          title: r.title,
+          caption: r.caption,
+          category: r.category,
+          videoUrl: r.videoUrl,
+          thumbnailUrl: r.thumbnailUrl,
+          creatorId: r.creatorId,
+          creatorName: r.creatorName,
+          creatorHandle: r.creatorHandle,
+          creatorRole: r.creatorRole,
+          accessTier: r.accessTier,
+          likesUserIds: r.likesUserIds || [],
+          viewsCount: r.viewsCount || 0,
+          sharesCount: r.sharesCount || 0,
+          comments: r.commentsJson ? JSON.parse(r.commentsJson) : [],
+          createdAt: r.createdAt,
+        }));
+      }
+      if (Array.isArray(tables.announcements) && tables.announcements.length > 0 && state.announcements.length === 0) {
+        state.announcements = tables.announcements.map((r) => ({
+          id: r.announcementId,
+          title: r.title,
+          body: r.body,
+          tag: r.tag,
+          ctaLabel: r.ctaLabel,
+          ctaTab: r.ctaTab,
+          pinned: Boolean(r.pinned),
+          createdByName: r.createdByName,
+          createdAt: r.createdAt,
+        }));
+      }
+    }
+
+    // Backfill default core community spaces to Convex table
+    for (const spc of state.spaces) {
+      fireConvexTableWrite((c) =>
+        c.mutation(anyApi.platformTables.upsertCommunitySpace, {
+          spaceId: spc.id,
+          name: spc.name,
+          slug: spc.slug,
+          category: spc.category,
+          description: spc.description,
+          accessTier: spc.accessTier,
+          postPermission: spc.postPermission,
+          pinnedNotice: spc.pinnedNotice,
+          createdAt: spc.createdAt,
+          updatedAt: spc.updatedAt,
+        })
+      );
+    }
+    savePlatformState(false);
     initializedFromConvex = true;
   } catch {
     // non-fatal remote read fallback
@@ -683,6 +990,7 @@ export function createOrDraftAdminSignal(
 
   state.signals.unshift(record);
   savePlatformState();
+  syncSignalToConvex(record);
   if (status === "published") {
     emitPlatformEvent({ type: "signal:updated", signalId: record.id, action: "published" });
   }
@@ -760,6 +1068,7 @@ export function updateAdminSignal(
 
   sig.updatedAt = now;
   savePlatformState();
+  syncSignalToConvex(sig);
   emitPlatformEvent({ type: "signal:updated", signalId: sig.id, action: "updated" });
   return sig;
 }
@@ -773,6 +1082,7 @@ export function deleteAdminSignal(actingUser: UserProfile, signalId: string): bo
   if (idx < 0) return false;
   state.signals.splice(idx, 1);
   savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteSignal, { signalId }));
   emitPlatformEvent({ type: "signal:updated", signalId, action: "deleted" });
   return true;
 }
@@ -888,6 +1198,20 @@ export function createCommunitySpace(
   };
   state.spaces.push(spc);
   savePlatformState();
+  fireConvexTableWrite((c) =>
+    c.mutation(anyApi.platformTables.upsertCommunitySpace, {
+      spaceId: spc.id,
+      name: spc.name,
+      slug: spc.slug,
+      category: spc.category,
+      description: spc.description,
+      accessTier: spc.accessTier,
+      postPermission: spc.postPermission,
+      pinnedNotice: spc.pinnedNotice,
+      createdAt: spc.createdAt,
+      updatedAt: spc.updatedAt,
+    })
+  );
   return spc;
 }
 
@@ -917,7 +1241,7 @@ export function markCommunitySpaceRead(userId: string, spaceId: string): void {
 export function postCommunityMessage(
   user: UserProfile,
   spaceId: string,
-  input: { text: string; imageUrl?: string; replyToId?: string }
+  input: { text: string; imageUrl?: string; videoUrl?: string; replyToId?: string }
 ): CommunityMessage {
   loadPlatformFromDisk();
   if (!user.emailVerified && !isStaffRole(user.role)) {
@@ -939,13 +1263,11 @@ export function postCommunityMessage(
   }
 
   const text = (input.text || "").trim().slice(0, 1200);
-  const imageUrl =
-    typeof input.imageUrl === "string" && /^(https:\/\/|http:\/\/|data:image\/)/i.test(input.imageUrl.trim())
-      ? input.imageUrl.trim().slice(0, 450_000)
-      : undefined;
+  const imageUrl = isSafeMediaUrl(input.imageUrl);
+  const videoUrl = isSafeMediaUrl(input.videoUrl);
 
-  if (!text && !imageUrl) {
-    throw new Error("Enter a message or attach an image.");
+  if (!text && !imageUrl && !videoUrl) {
+    throw new Error("Enter a message or attach an image or video.");
   }
 
   const replyTarget = input.replyToId
@@ -962,8 +1284,9 @@ export function postCommunityMessage(
     userRole: user.role,
     avatarColor: user.avatarColor,
     avatarUrl: user.avatarUrl,
-    text: text || "Shared an image",
+    text: text || (videoUrl ? "Shared a video" : "Shared an image"),
     imageUrl,
+    videoUrl,
     replyToId: replyTarget?.id,
     replyPreview: replyTarget
       ? { userName: replyTarget.userName, text: replyTarget.text.slice(0, 90) }
@@ -982,6 +1305,7 @@ export function postCommunityMessage(
   state.spaceReadMap[user.id][spaceId] = now;
 
   savePlatformState();
+  syncCommunityMessageToConvex(msg);
   awardUserXp(user.id, 3);
   emitPlatformEvent({ type: "community:message", spaceId, message: msg });
   return msg;
@@ -1008,6 +1332,7 @@ export function toggleCommunityReaction(
   }
 
   savePlatformState();
+  syncCommunityMessageToConvex(msg);
   emitPlatformEvent({ type: "community:reaction", spaceId, messageId, reactions: msg.reactions });
   return msg;
 }
@@ -1025,6 +1350,7 @@ export function toggleCommunityMessagePin(
   if (!msg) throw new Error("Message not found.");
   msg.isPinned = !msg.isPinned;
   savePlatformState();
+  syncCommunityMessageToConvex(msg);
   emitPlatformEvent({ type: "community:pin", spaceId, messageId, isPinned: msg.isPinned });
   return msg;
 }
@@ -1043,6 +1369,7 @@ export function deleteCommunityMessage(
   }
   state.spaceMessages.splice(idx, 1);
   savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteCommunityMessage, { messageId }));
   emitPlatformEvent({ type: "community:delete", spaceId, messageId });
   return true;
 }
@@ -1234,6 +1561,7 @@ export function getOrCreateDirectThread(
   };
   state.directThreads.unshift(thread);
   savePlatformState();
+  syncDirectThreadToConvex(thread);
   return thread;
 }
 
@@ -1250,13 +1578,14 @@ export function listDirectMessages(user: UserProfile, threadId: string): DirectM
     if (!m.readBy.includes(user.id)) m.readBy.push(user.id);
   }
   savePlatformState();
+  syncDirectThreadToConvex(thread);
   return msgs;
 }
 
 export function sendDirectMessage(
   user: UserProfile,
   threadId: string,
-  input: { text: string; attachmentUrl?: string }
+  input: { text: string; attachmentUrl?: string; attachmentType?: "image" | "video" | "file" }
 ): DirectMessageRecord {
   loadPlatformFromDisk();
   if (!user.emailVerified && !isStaffRole(user.role)) {
@@ -1268,12 +1597,12 @@ export function sendDirectMessage(
   }
 
   const text = (input.text || "").trim().slice(0, 1500);
-  const attachmentUrl =
-    typeof input.attachmentUrl === "string" && /^(https:\/\/|http:\/\/|data:image\/)/i.test(input.attachmentUrl.trim())
-      ? input.attachmentUrl.trim().slice(0, 450_000)
-      : undefined;
+  const attachmentUrl = isSafeMediaUrl(input.attachmentUrl);
+  const attachmentType = attachmentUrl
+    ? input.attachmentType || (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(attachmentUrl) || attachmentUrl.startsWith("data:video/") ? "video" : "image")
+    : undefined;
   if (!text && !attachmentUrl) {
-    throw new Error("Enter a message or attach an image.");
+    throw new Error("Enter a message or attach an image or video.");
   }
 
   const now = new Date().toISOString();
@@ -1283,8 +1612,9 @@ export function sendDirectMessage(
     senderId: user.id,
     senderName: user.displayName,
     senderRole: user.role,
-    text: text || "Sent an attachment",
+    text: text || (attachmentType === "video" ? "Sent a video" : "Sent an attachment"),
     attachmentUrl,
+    attachmentType,
     readBy: [user.id],
     createdAt: now,
   };
@@ -1305,6 +1635,8 @@ export function sendDirectMessage(
   }
 
   savePlatformState();
+  syncDirectThreadToConvex(thread);
+  syncDirectMessageToConvex(msg);
   emitPlatformEvent({ type: "dm:message", thread, message: msg });
   return msg;
 }
@@ -2372,5 +2704,222 @@ export function getPlatformAnalyticsForAdmin(actingUser: UserProfile) {
     challengeSubmissionsCount: state.challengeSubmissions.length,
     totalRevenueNgn,
     successfulPaymentsCount: successfulTx.length,
+  };
+}
+
+// ============================================================================
+// 10. INSTAGRAM-STYLE 24H STORIES & MEMBER ACTIVITY SUMMARY
+// ============================================================================
+
+function purgeExpiredStories(): boolean {
+  const nowIso = new Date().toISOString();
+  const active = state.stories.filter((s) => s.expiresAt > nowIso);
+  if (active.length !== state.stories.length) {
+    state.stories = active;
+    return true;
+  }
+  return false;
+}
+
+export function listActiveStoriesForUser(viewer: UserProfile) {
+  loadPlatformFromDisk();
+  if (purgeExpiredStories()) {
+    savePlatformState();
+  }
+
+  const byAuthor = new Map<
+    string,
+    {
+      authorId: string;
+      userName: string;
+      userHandle: string;
+      userRole: UserRole;
+      avatarColor: string;
+      avatarUrl?: string;
+      hasUnviewed: boolean;
+      latestCreatedAt: string;
+      stories: Array<
+        StoryItem & {
+          viewedByMe: boolean;
+          viewCount: number;
+          viewers: Array<{ id: string; displayName: string; handle: string; avatarColor: string; avatarUrl?: string }>;
+        }
+      >;
+    }
+  >();
+
+  const sorted = state.stories.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  for (const s of sorted) {
+    const author = getUserByIdUnsafe(s.userId);
+    const viewedByMe = s.viewedByUserIds.includes(viewer.id);
+    const isAuthorOrStaff = s.userId === viewer.id || isStaffRole(viewer.role);
+    const viewers = isAuthorOrStaff
+      ? s.viewedByUserIds
+          .filter((uid) => uid !== s.userId)
+          .map((uid) => getUserByIdUnsafe(uid))
+          .filter((u): u is UserProfile => Boolean(u))
+          .map((u) => ({
+            id: u.id,
+            displayName: u.displayName,
+            handle: u.handle,
+            avatarColor: u.avatarColor,
+            avatarUrl: u.avatarUrl,
+          }))
+      : [];
+
+    const existing = byAuthor.get(s.userId);
+    const enriched = {
+      ...s,
+      userName: author?.displayName || s.userName,
+      userHandle: author?.handle || s.userHandle,
+      avatarColor: author?.avatarColor || s.avatarColor,
+      avatarUrl: author?.avatarUrl || s.avatarUrl,
+      viewedByMe,
+      viewCount: s.viewedByUserIds.filter((uid) => uid !== s.userId).length,
+      viewers,
+    };
+
+    if (!existing) {
+      byAuthor.set(s.userId, {
+        authorId: s.userId,
+        userName: enriched.userName,
+        userHandle: enriched.userHandle,
+        userRole: s.userRole,
+        avatarColor: enriched.avatarColor,
+        avatarUrl: enriched.avatarUrl,
+        hasUnviewed: !viewedByMe && s.userId !== viewer.id,
+        latestCreatedAt: s.createdAt,
+        stories: [enriched],
+      });
+    } else {
+      existing.stories.push(enriched);
+      if (!viewedByMe && s.userId !== viewer.id) existing.hasUnviewed = true;
+      if (s.createdAt > existing.latestCreatedAt) existing.latestCreatedAt = s.createdAt;
+    }
+  }
+
+  return Array.from(byAuthor.values()).sort((a, b) => {
+    if (a.authorId === viewer.id) return -1;
+    if (b.authorId === viewer.id) return 1;
+    if (a.hasUnviewed !== b.hasUnviewed) return a.hasUnviewed ? -1 : 1;
+    return b.latestCreatedAt.localeCompare(a.latestCreatedAt);
+  });
+}
+
+export function createStory(
+  user: UserProfile,
+  input: { mediaUrl: string; mediaType?: "image" | "video"; caption?: string; symbolTag?: string }
+): StoryItem {
+  loadPlatformFromDisk();
+  purgeExpiredStories();
+  const mediaUrl = isSafeMediaUrl(input.mediaUrl);
+  if (!mediaUrl) {
+    throw new Error("Please select an image or video from your device.");
+  }
+  const mediaType: "image" | "video" =
+    input.mediaType === "video" ||
+    mediaUrl.startsWith("data:video/") ||
+    /\.(mp4|webm|mov|m4v)(\?|$)/i.test(mediaUrl)
+      ? "video"
+      : "image";
+
+  const now = new Date();
+  const story: StoryItem = {
+    id: `sty_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+    userId: user.id,
+    userName: user.displayName,
+    userHandle: user.handle,
+    userRole: user.role,
+    avatarColor: user.avatarColor,
+    avatarUrl: user.avatarUrl,
+    mediaUrl,
+    mediaType,
+    caption: input.caption?.trim().slice(0, 220) || undefined,
+    symbolTag: input.symbolTag?.trim().toUpperCase().slice(0, 16) || undefined,
+    viewedByUserIds: [user.id],
+    reactions: {},
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+  };
+
+  state.stories.push(story);
+  if (state.stories.length > 400) {
+    state.stories.splice(0, state.stories.length - 400);
+  }
+  savePlatformState();
+  syncStoryToConvex(story);
+  awardUserXp(user.id, 5);
+  emitPlatformEvent({ type: "story:updated", storyId: story.id, action: "created" });
+  return story;
+}
+
+export function markStoryViewed(viewer: UserProfile, storyId: string): StoryItem | null {
+  loadPlatformFromDisk();
+  const story = state.stories.find((s) => s.id === storyId);
+  if (!story) return null;
+  if (!story.viewedByUserIds.includes(viewer.id)) {
+    story.viewedByUserIds.push(viewer.id);
+    savePlatformState();
+    syncStoryToConvex(story);
+  }
+  return story;
+}
+
+export function reactToStory(viewer: UserProfile, storyId: string, emoji: string): StoryItem {
+  loadPlatformFromDisk();
+  const story = state.stories.find((s) => s.id === storyId);
+  if (!story) throw new Error("Story expired or not found.");
+  const clean = emoji.trim().slice(0, 8);
+  if (!clean) throw new Error("Reaction emoji is required.");
+  const cur = story.reactions[clean] || [];
+  if (cur.includes(viewer.id)) {
+    story.reactions[clean] = cur.filter((id) => id !== viewer.id);
+    if (story.reactions[clean].length === 0) delete story.reactions[clean];
+  } else {
+    story.reactions[clean] = [...cur, viewer.id];
+  }
+  savePlatformState();
+  syncStoryToConvex(story);
+  return story;
+}
+
+export function deleteStory(actingUser: UserProfile, storyId: string): boolean {
+  loadPlatformFromDisk();
+  const idx = state.stories.findIndex((s) => s.id === storyId);
+  if (idx < 0) return false;
+  const target = state.stories[idx];
+  if (target.userId !== actingUser.id && !isStaffRole(actingUser.role)) {
+    throw new Error("You can only delete your own stories.");
+  }
+  state.stories.splice(idx, 1);
+  savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStory, { storyId }));
+  emitPlatformEvent({ type: "story:updated", storyId, action: "deleted" });
+  return true;
+}
+
+export function getMemberActivitySummary(targetUserId: string) {
+  loadPlatformFromDisk();
+  const posts = state.spaceMessages.filter((m) => m.userId === targetUserId);
+  const enrolledCoursesCount = state.enrollments.filter((e) => e.userId === targetUserId).length;
+  const activeStoriesCount = state.stories.filter(
+    (s) => s.userId === targetUserId && s.expiresAt > new Date().toISOString()
+  ).length;
+  return {
+    postsCount: posts.length,
+    enrolledCoursesCount,
+    activeStoriesCount,
+    recentPosts: posts
+      .slice(-4)
+      .reverse()
+      .map((m) => ({
+        id: m.id,
+        spaceId: m.spaceId,
+        text: m.text,
+        imageUrl: m.imageUrl,
+        videoUrl: m.videoUrl,
+        createdAt: m.createdAt,
+      })),
   };
 }

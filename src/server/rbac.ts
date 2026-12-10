@@ -80,6 +80,10 @@ export function canManageUsersAndBilling(role: UserRole | string | undefined): b
   return isExecutiveAdminRole(role);
 }
 
+export function canAssignUserRoles(role: UserRole | string | undefined): boolean {
+  return normalizeUserRole(role) === "super_admin";
+}
+
 export function canAccessPremiumContent(input: {
   role?: UserRole | string;
   membershipTier?: string;

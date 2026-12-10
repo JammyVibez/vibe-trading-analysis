@@ -16,11 +16,12 @@ import {
   PlatformViewTab,
   UserProfile,
 } from "../types";
+import { MemberProfileModal } from "./MemberProfileModal";
 
 interface ChallengesViewProps {
   user: UserProfile;
   onUserUpdated: (user: UserProfile) => void;
-  onNavigate: (tab: PlatformViewTab) => void;
+  onNavigate: (tab: PlatformViewTab, context?: { threadId?: string }) => void;
 }
 
 type LeaderboardMetricTab = "points" | "active" | "streaks" | "academy";
@@ -52,6 +53,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [profileMemberId, setProfileMemberId] = useState<string | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -336,9 +338,11 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           ) : (
             <div className="space-y-2 font-mono tabular-nums">
               {sortedLeaderboard.slice(0, 20).map((row, idx) => (
-                <div
+                <button
                   key={row.userId}
-                  className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
+                  type="button"
+                  onClick={() => setProfileMemberId(row.userId)}
+                  className={`w-full rounded-2xl border p-3.5 flex items-center justify-between gap-3 text-left transition hover:border-[#17C6B8]/70 cursor-pointer ${
                     row.userId === user.id
                       ? "border-[#17C6B8] bg-[#17C6B8]/10"
                       : "border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
@@ -363,7 +367,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                   <div className="text-xs sm:text-sm font-bold text-[#0B847A] dark:text-[#17C6B8] shrink-0">
                     {row.score} pts
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -505,6 +509,14 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           </div>
         </div>
       )}
+
+      <MemberProfileModal
+        memberId={profileMemberId}
+        currentUserId={user.id}
+        onClose={() => setProfileMemberId(null)}
+        onSelectMember={(id) => setProfileMemberId(id)}
+        onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}
+      />
     </div>
   );
 };

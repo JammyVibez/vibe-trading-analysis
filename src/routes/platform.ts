@@ -8,6 +8,7 @@ import {
   getCurrentUserProfile,
   getPublicMemberProfile,
   issueEmailVerificationCode,
+  listPublicMemberDirectory,
   listTeamMembersPublic,
   revokePremiumForUser,
   toggleClassReminder,
@@ -15,6 +16,10 @@ import {
   UserProfile,
   verifyEmailCode,
 } from "../server/journalStore.js";
+import {
+  resolveLocalMediaFilePath,
+  saveUploadedMediaFromDevice,
+} from "../server/mediaUpload.js";
 import {
   addSignalComment,
   addStreamComment,
@@ -27,22 +32,26 @@ import {
   createContentReport,
   createOrDraftAdminSignal,
   createPendingPaystackTransaction,
+  createStory,
   createStudentAiSession,
   deleteAcademyCourse,
   deleteAdminSignal,
   deleteAnnouncement,
   deleteChallenge,
   deleteCommunityMessage,
+  deleteStory,
   deleteStreamVideo,
   deleteStudentAiSession,
   deleteUpcomingClass,
   enrollInCourse,
   getCourseDetailForUser,
   getEducationalLeaderboard,
+  getMemberActivitySummary,
   getOrCreateDirectThread,
   getPlatformAnalyticsForAdmin,
   getPublishedSignalDetailForUser,
   getStudentAiSession,
+  listActiveStoriesForUser,
   listAdminSignals,
   listAllPaystackTransactionsForAdmin,
   listAnnouncements,
@@ -59,10 +68,12 @@ import {
   listStudentAiSessions,
   listUpcomingClasses,
   markCommunitySpaceRead,
+  markStoryViewed,
   postCommunityMessage,
   PREMIUM_MONTHLY_KOBO,
   PREMIUM_MONTHLY_NGN,
   publishStreamVideo,
+  reactToStory,
   resolveContentReport,
   saveLessonNote,
   sendDirectMessage,
@@ -255,6 +266,7 @@ platformRouter.post("/api/community/spaces/:id/messages", async (req: Request, r
     const message = postCommunityMessage(user, String(req.params.id), {
       text: String(req.body?.text || ""),
       imageUrl: typeof req.body?.imageUrl === "string" ? req.body.imageUrl : undefined,
+      videoUrl: typeof req.body?.videoUrl === "string" ? req.body.videoUrl : undefined,
       replyToId: typeof req.body?.replyToId === "string" ? req.body.replyToId : undefined,
     });
     await flushIfServerless();
@@ -323,22 +335,129 @@ platformRouter.post("/api/reports/content", async (req: Request, res: Response) 
   }
 });
 
-// --- DPX Team, Member Profiles & Follow ---
+// --- Device Media Uploads (Images & Videos from User/Admin Devices) ---
+platformRouter.post("/api/media/upload", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const dataBase64 = typeof req.body?.dataBase64 === "string" ? req.body.dataBase64 : "";
+    const mimeType = typeof req.body?.mimeType === "string" ? req.body.mimeType : "";
+    const fileName = typeof req.body?.fileName === "string" ? req.body.fileName : undefined;
+    const asset = await saveUploadedMediaFromDevice({
+      uploaderId: user.id,
+      dataBase64,
+      mimeType,
+      fileName,
+    });
+    await flushIfServerless();
+    res.status(201).json({ asset });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/media/:fileName", (req: Request, res: Response) => {
+  const found = resolveLocalMediaFilePath(String(req.params.fileName || ""));
+  if (!found) {
+    res.status(404).json({ detail: "Media asset not found." });
+    return;
+  }
+  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  res.setHeader("Content-Type", found.mimeType);
+  res.sendFile(found.filePath);
+});
+
+// --- Instagram-Style 24h Stories ---
+platformRouter.get("/api/stories", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ authors: listActiveStoriesForUser(user) });
+});
+
+platformRouter.post("/api/stories", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const story = createStory(user, {
+      mediaUrl: String(req.body?.mediaUrl || ""),
+      mediaType: req.body?.mediaType === "video" ? "video" : "image",
+      caption: typeof req.body?.caption === "string" ? req.body.caption : undefined,
+      symbolTag: typeof req.body?.symbolTag === "string" ? req.body.symbolTag : undefined,
+    });
+    await flushIfServerless();
+    res.status(201).json({ story, authors: listActiveStoriesForUser(user) });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/stories/:id/view", async (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const story = markStoryViewed(user, String(req.params.id));
+  if (!story) {
+    res.status(404).json({ detail: "Story not found or expired." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ ok: true, storyId: story.id });
+});
+
+platformRouter.post("/api/stories/:id/react", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const story = reactToStory(user, String(req.params.id), String(req.body?.emoji || ""));
+    await flushIfServerless();
+    res.json({ story, authors: listActiveStoriesForUser(user) });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/stories/:id", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const deleted = deleteStory(user, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Story not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true, authors: listActiveStoriesForUser(user) });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- DPX Team, Member Directory, Profiles & Follow ---
 platformRouter.get("/api/team", (req: Request, res: Response) => {
   const user = requireAuth(req, res);
   if (!user) return;
   res.json({ team: listTeamMembersPublic() });
 });
 
+platformRouter.get("/api/members", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const q = typeof req.query.q === "string" ? req.query.q : "";
+  res.json({ members: listPublicMemberDirectory(user.id, q) });
+});
+
 platformRouter.get("/api/members/:id", (req: Request, res: Response) => {
   const user = requireAuth(req, res);
   if (!user) return;
-  const profile = getPublicMemberProfile(String(req.params.id), user.id);
+  const targetId = String(req.params.id);
+  const profile = getPublicMemberProfile(targetId, user.id);
   if (!profile) {
     res.status(404).json({ detail: "Member not found." });
     return;
   }
-  res.json({ member: profile });
+  const activity = profile.isPrivate
+    ? { postsCount: 0, enrolledCoursesCount: 0, activeStoriesCount: 0, recentPosts: [] }
+    : getMemberActivitySummary(targetId);
+  res.json({ member: { ...profile, activity } });
 });
 
 platformRouter.post("/api/members/:id/follow", async (req: Request, res: Response) => {
@@ -365,7 +484,18 @@ platformRouter.post("/api/dm/threads", async (req: Request, res: Response) => {
   try {
     const user = requireAuth(req, res);
     if (!user) return;
-    const thread = getOrCreateDirectThread(user, req.body ?? {});
+    const body = req.body ?? {};
+    const recipientId =
+      typeof body.recipientId === "string" && body.recipientId.trim()
+        ? body.recipientId.trim()
+        : typeof body.targetUserId === "string" && body.targetUserId.trim()
+          ? body.targetUserId.trim()
+          : undefined;
+    const thread = getOrCreateDirectThread(user, {
+      recipientId,
+      department: body.department,
+      subject: typeof body.subject === "string" ? body.subject : undefined,
+    });
     await flushIfServerless();
     res.status(201).json({ thread });
   } catch (err) {
@@ -389,7 +519,14 @@ platformRouter.post("/api/dm/threads/:id/messages", async (req: Request, res: Re
   try {
     const user = requireAuth(req, res);
     if (!user) return;
-    const message = sendDirectMessage(user, String(req.params.id), req.body ?? {});
+    const message = sendDirectMessage(user, String(req.params.id), {
+      text: String(req.body?.text || ""),
+      attachmentUrl: typeof req.body?.attachmentUrl === "string" ? req.body.attachmentUrl : undefined,
+      attachmentType:
+        req.body?.attachmentType === "video" || req.body?.attachmentType === "file"
+          ? req.body.attachmentType
+          : undefined,
+    });
     await flushIfServerless();
     res.status(201).json({ message });
   } catch (err) {
@@ -584,11 +721,33 @@ platformRouter.get("/api/announcements", (req: Request, res: Response) => {
   res.json({ announcements: listAnnouncements(12) });
 });
 
-// --- Student DPX AI Assistant (Isolated from Admin AI) ---
+// --- Student DPX AI Assistant (Premium + Isolated from Admin AI Provider Details) ---
+function sanitizeStudentAiSessionForViewer(
+  sess: ReturnType<typeof listStudentAiSessions>[number],
+  showProviderMeta: boolean
+) {
+  if (showProviderMeta) return sess;
+  return {
+    ...sess,
+    turns: sess.turns.map((t) => ({
+      id: t.id,
+      role: t.role,
+      content: t.content,
+      recommendedCourseIds: t.recommendedCourseIds,
+      createdAt: t.createdAt,
+    })),
+  };
+}
+
 platformRouter.get("/api/student-ai/sessions", (req: Request, res: Response) => {
   const user = requireAuth(req, res);
   if (!user) return;
-  res.json({ sessions: listStudentAiSessions(user.id) });
+  const showProviderMeta = isExecutiveAdminRole(user.role);
+  res.json({
+    sessions: listStudentAiSessions(user.id).map((s) =>
+      sanitizeStudentAiSessionForViewer(s, showProviderMeta)
+    ),
+  });
 });
 
 platformRouter.post("/api/student-ai/sessions", async (req: Request, res: Response) => {
@@ -599,7 +758,9 @@ platformRouter.post("/api/student-ai/sessions", async (req: Request, res: Respon
     typeof req.body?.title === "string" ? req.body.title : undefined
   );
   await flushIfServerless();
-  res.status(201).json({ session });
+  res.status(201).json({
+    session: sanitizeStudentAiSessionForViewer(session, isExecutiveAdminRole(user.role)),
+  });
 });
 
 platformRouter.delete("/api/student-ai/sessions/:id", async (req: Request, res: Response) => {
@@ -611,7 +772,13 @@ platformRouter.delete("/api/student-ai/sessions/:id", async (req: Request, res: 
     return;
   }
   await flushIfServerless();
-  res.json({ deleted: true, sessions: listStudentAiSessions(user.id) });
+  const showProviderMeta = isExecutiveAdminRole(user.role);
+  res.json({
+    deleted: true,
+    sessions: listStudentAiSessions(user.id).map((s) =>
+      sanitizeStudentAiSessionForViewer(s, showProviderMeta)
+    ),
+  });
 });
 
 platformRouter.post("/api/student-ai/chat", async (req: Request, res: Response) => {
@@ -646,11 +813,12 @@ platformRouter.post("/api/student-ai/chat", async (req: Request, res: Response) 
     });
 
     await flushIfServerless();
+    const showProviderMeta = isExecutiveAdminRole(user.role);
     res.json({
-      session: updatedSession,
+      session: sanitizeStudentAiSessionForViewer(updatedSession, showProviderMeta),
       reply: result.reply,
       recommendedCourses: result.recommendedCourses,
-      providerMeta: result.providerMeta,
+      ...(showProviderMeta ? { providerMeta: result.providerMeta } : {}),
     });
   } catch (err) {
     const msg = formatProviderErrorMessage(err);

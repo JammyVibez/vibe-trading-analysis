@@ -127,6 +127,8 @@ import { checkAllOpenJournalSetups } from "./server/outcomeTracker.js";
 import { initPlatformStore } from "./server/platformStore.js";
 import {
   ALL_USER_ROLES,
+  canAccessPremiumContent,
+  canAssignUserRoles,
   canUsePrivateAdminAi,
   isExecutiveAdminRole,
   isStaffRole,
@@ -255,7 +257,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   app.use(cors({ origin: true, credentials: true }));
   app.use(
     express.json({
-      limit: "15mb",
+      limit: "36mb",
       verify: (req, _res, buf) => {
         if ((req as Request).originalUrl?.includes("/api/billing/paystack/webhook")) {
           (req as Request & { rawBody?: string }).rawBody = buf.toString("utf-8");
@@ -330,7 +332,6 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     "/api/auth/reset-password",
     "/api/auth/google",
     "/api/billing/paystack/webhook",
-    "/api/ai-providers",
     "/api/market-scan",
     "/api/market-data",
     "/api/connections",
@@ -363,6 +364,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     const fullPath = `/api${req.path}`;
     const isPublic =
       fullPath === "/api" ||
+      (req.method === "GET" && fullPath.startsWith("/api/media/")) ||
       PUBLIC_API_PREFIXES.some((prefix) => fullPath === prefix || fullPath.startsWith(`${prefix}/`));
     if (isPublic) {
       next();
@@ -387,6 +389,39 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     if (!user || !canUsePrivateAdminAi(user.role)) {
       res.status(403).json({
         detail: "Private AI Signal Studio is restricted to DPX Administrators. Use DPX AI Assistant for educational Q&A.",
+      });
+      return;
+    }
+    next();
+  });
+
+  // Strict Premium membership guard for Backtest Lab, Paper Journal & Portfolio, and DPX AI Tutor
+  const PREMIUM_FEATURE_PREFIXES = [
+    "/api/backtest",
+    "/api/journal",
+    "/api/broker",
+    "/api/wallet",
+    "/api/portfolio",
+    "/api/paper-accounts",
+    "/api/paper-trade",
+    "/api/student-ai",
+  ];
+  app.use(PREMIUM_FEATURE_PREFIXES, (_req: Request, res: Response, next: NextFunction) => {
+    const user = getCurrentUserProfile();
+    if (!user) {
+      res.status(401).json({ detail: "Please sign in to continue." });
+      return;
+    }
+    if (
+      !canAccessPremiumContent({
+        role: user.role,
+        membershipTier: user.membershipTier,
+        premiumExpiresAt: user.premiumExpiresAt,
+      })
+    ) {
+      res.status(403).json({
+        detail: "DPX Premium membership is required to access Backtest Lab, Paper Journal, and DPX AI.",
+        premiumRequired: true,
       });
       return;
     }
@@ -565,8 +600,8 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         res.status(401).json({ detail: "Authentication required" });
         return;
       }
-      if (!isExecutiveAdminRole(current.role)) {
-        res.status(403).json({ detail: "Executive Admin privileges required." });
+      if (!canAssignUserRoles(current.role)) {
+        res.status(403).json({ detail: "Super Admin privileges required to assign or change user roles." });
         return;
       }
       const targetUserId = String(req.params.id || "").trim();
@@ -1999,8 +2034,13 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     res.json({ deleted: true, status: getStorageStatus() });
   });
 
-  // --- Multi-Provider AI Priority & Auto-Failover Configuration (Non-Secret) ---
+  // --- Multi-Provider AI Priority & Auto-Failover Configuration (Admin-Only) ---
   app.get("/api/ai-providers", (_req: Request, res: Response) => {
+    const current = getCurrentUserProfile();
+    if (!current || !isExecutiveAdminRole(current.role)) {
+      res.status(403).json({ detail: "Admin privileges required to view AI provider status." });
+      return;
+    }
     res.json(listAiProvidersStatus());
   });
 
@@ -2057,6 +2097,11 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.post("/api/ai-providers/test", async (req: Request, res: Response) => {
+    const current = getCurrentUserProfile();
+    if (!current || !isExecutiveAdminRole(current.role)) {
+      res.status(403).json({ detail: "Admin privileges required to test AI providers." });
+      return;
+    }
     const rawId = String(req.body?.providerId || "").trim() as AiProviderId;
     const validIds = new Set<AiProviderId>([
       "gemini",

@@ -1357,6 +1357,7 @@ export interface CommunityMessageView {
   avatarUrl?: string;
   text: string;
   imageUrl?: string;
+  videoUrl?: string;
   replyToId?: string;
   replyPreview?: { userName: string; text: string };
   reactions: Record<string, string[]>;
@@ -1406,6 +1407,7 @@ export interface DirectMessageView {
   senderRole: UserRole;
   text: string;
   attachmentUrl?: string;
+  attachmentType?: "image" | "video" | "file";
   readBy: string[];
   createdAt: string;
 }
@@ -1638,4 +1640,95 @@ export interface AdminPlatformAnalytics {
   totalRevenueNgn: number;
   successfulPaymentsCount: number;
 }
+
+export interface StoryViewerItemView {
+  userId: string;
+  userName: string;
+  userHandle: string;
+  avatarColor: string;
+  avatarUrl?: string;
+  viewedAt: string;
+}
+
+export interface StoryItemView {
+  id: string;
+  userId: string;
+  userName: string;
+  userHandle: string;
+  userRole: UserRole;
+  avatarColor: string;
+  avatarUrl?: string;
+  mediaUrl: string;
+  mediaType: "image" | "video";
+  caption: string;
+  symbolTag?: string;
+  reactions: Record<string, string[]>;
+  viewCount: number;
+  viewedByMe: boolean;
+  viewers: StoryViewerItemView[];
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface StoryAuthorGroupView {
+  authorId: string;
+  userName: string;
+  userHandle: string;
+  userRole: UserRole;
+  avatarColor: string;
+  avatarUrl?: string;
+  hasUnviewed: boolean;
+  latestCreatedAt: string;
+  stories: StoryItemView[];
+}
+
+export interface PublicMemberSummary {
+  id: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  membershipTier: "free" | "premium";
+  bio: string;
+  teamTitle?: string;
+  teamAvailability?: "Online" | "Away" | "Offline";
+  avatarColor: string;
+  avatarUrl?: string;
+  xpPoints: number;
+  streakDays: number;
+  followersCount: number;
+  followingCount: number;
+  isFollowing: boolean;
+}
+
+export interface PublicMemberFollowPerson {
+  id: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  avatarColor: string;
+  avatarUrl?: string;
+}
+
+export interface PublicMemberProfile extends PublicMemberSummary {
+  experienceLevel: string;
+  tradingStyle: string;
+  preferredMarkets: string[];
+  followsMe: boolean;
+  followersList: PublicMemberFollowPerson[];
+  followingList: PublicMemberFollowPerson[];
+  activity?: {
+    postsCount: number;
+    enrolledCoursesCount: number;
+    activeStoriesCount: number;
+    recentPosts: Array<{
+      id: string;
+      spaceId: string;
+      text: string;
+      imageUrl?: string;
+      videoUrl?: string;
+      createdAt: string;
+    }>;
+  };
+}
+
 

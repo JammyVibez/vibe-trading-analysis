@@ -210,3 +210,67 @@ export function formatRoleLabel(role?: string): string {
   }
 }
 
+export function isClientSuperAdmin(role?: string): boolean {
+  return role === "super_admin";
+}
+
+export interface UploadedDeviceMedia {
+  assetId: string;
+  url: string;
+  mimeType: string;
+  mediaType: "image" | "video";
+  sizeBytes: number;
+  fileName: string;
+}
+
+const MAX_DEVICE_MEDIA_BYTES = 24 * 1024 * 1024;
+
+export async function uploadMediaFromDevice(
+  file: File,
+  allowedKind: "image" | "video" | "any" = "any"
+): Promise<UploadedDeviceMedia> {
+  if (!file) {
+    throw new Error("Please select a file from your device.");
+  }
+  const mime = (file.type || "").toLowerCase();
+  const isImage = mime.startsWith("image/");
+  const isVideo = mime.startsWith("video/");
+  if (allowedKind === "image" && !isImage) {
+    throw new Error("Please choose an image file (PNG, JPG, WEBP, or GIF) from your device.");
+  }
+  if (allowedKind === "video" && !isVideo) {
+    throw new Error("Please choose a video file (MP4, WEBM, or MOV) from your device.");
+  }
+  if (allowedKind === "any" && !isImage && !isVideo) {
+    throw new Error("Unsupported file type. Select an image or video from your device.");
+  }
+  if (file.size > MAX_DEVICE_MEDIA_BYTES) {
+    throw new Error("File exceeds the 24 MB device upload limit.");
+  }
+
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read file from your device."));
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error("Could not encode selected file."));
+        return;
+      }
+      resolve(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+
+  const data = await apiRequest<{ asset: UploadedDeviceMedia }>("/api/media/upload", "POST", {
+    dataBase64,
+    mimeType: mime || (isVideo ? "video/mp4" : "image/png"),
+    fileName: file.name,
+  });
+
+  if (!data?.asset?.url) {
+    throw new Error("Media upload did not return an asset URL.");
+  }
+  return data.asset;
+}
+
+

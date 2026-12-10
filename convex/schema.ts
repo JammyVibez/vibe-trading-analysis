@@ -300,4 +300,363 @@ export default defineSchema({
     payloadJson: v.string(),
     updatedAt: v.string(),
   }).index("by_snapshot_key", ["snapshotKey"]),
+
+  signals: defineTable({
+    signalId: v.string(),
+    symbol: v.string(),
+    category: v.string(),
+    direction: v.string(),
+    timeframe: v.string(),
+    tier: v.string(),
+    status: v.string(),
+    outcomeStatus: v.string(),
+    confidenceScore: v.number(),
+    previewSummary: v.string(),
+    entryZone: v.string(),
+    stopLoss: v.string(),
+    takeProfit1: v.string(),
+    takeProfit2: v.optional(v.string()),
+    riskRewardRatio: v.string(),
+    invalidationLevel: v.string(),
+    marketContext: v.string(),
+    educationalExplanation: v.string(),
+    ictSmcEvidence: v.array(v.string()),
+    chartImageUrl: v.optional(v.string()),
+    createdById: v.string(),
+    createdByName: v.string(),
+    approvedById: v.optional(v.string()),
+    publishedAt: v.optional(v.string()),
+    commentsJson: v.string(),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+  })
+    .index("by_signal_id", ["signalId"])
+    .index("by_status", ["status"]),
+
+  communitySpaces: defineTable({
+    spaceId: v.string(),
+    name: v.string(),
+    slug: v.string(),
+    category: v.string(),
+    description: v.string(),
+    accessTier: v.string(),
+    postPermission: v.string(),
+    pinnedNotice: v.optional(v.string()),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+  })
+    .index("by_space_id", ["spaceId"])
+    .index("by_slug", ["slug"]),
+
+  communityMessages: defineTable({
+    messageId: v.string(),
+    spaceId: v.string(),
+    userId: v.string(),
+    userName: v.string(),
+    userHandle: v.string(),
+    userRole: v.string(),
+    avatarColor: v.string(),
+    avatarUrl: v.optional(v.string()),
+    text: v.string(),
+    imageUrl: v.optional(v.string()),
+    videoUrl: v.optional(v.string()),
+    replyToId: v.optional(v.string()),
+    replyPreviewJson: v.optional(v.string()),
+    reactionsJson: v.string(),
+    isPinned: v.boolean(),
+    createdAt: v.string(),
+  })
+    .index("by_message_id", ["messageId"])
+    .index("by_space_id", ["spaceId"])
+    .index("by_user_id", ["userId"]),
+
+  contentReports: defineTable({
+    reportId: v.string(),
+    targetType: v.string(),
+    targetId: v.string(),
+    spaceId: v.optional(v.string()),
+    reporterId: v.string(),
+    reporterName: v.string(),
+    reason: v.string(),
+    snippet: v.optional(v.string()),
+    status: v.string(),
+    resolutionNote: v.optional(v.string()),
+    createdAt: v.string(),
+    resolvedAt: v.optional(v.string()),
+  })
+    .index("by_report_id", ["reportId"])
+    .index("by_status", ["status"]),
+
+  directThreads: defineTable({
+    threadId: v.string(),
+    participantIds: v.array(v.string()),
+    subject: v.optional(v.string()),
+    department: v.optional(v.string()),
+    lastMessageText: v.string(),
+    lastMessageAt: v.string(),
+    unreadByUserJson: v.string(),
+    createdAt: v.string(),
+  }).index("by_thread_id", ["threadId"]),
+
+  directMessages: defineTable({
+    messageId: v.string(),
+    threadId: v.string(),
+    senderId: v.string(),
+    senderName: v.string(),
+    senderRole: v.string(),
+    text: v.string(),
+    attachmentUrl: v.optional(v.string()),
+    attachmentType: v.optional(v.string()),
+    readBy: v.array(v.string()),
+    createdAt: v.string(),
+  })
+    .index("by_message_id", ["messageId"])
+    .index("by_thread_id", ["threadId"]),
+
+  academyCourses: defineTable({
+    courseId: v.string(),
+    title: v.string(),
+    slug: v.string(),
+    category: v.string(),
+    level: v.string(),
+    accessTier: v.string(),
+    description: v.string(),
+    coverImageUrl: v.optional(v.string()),
+    instructorId: v.string(),
+    instructorName: v.string(),
+    published: v.boolean(),
+    xpReward: v.number(),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+  })
+    .index("by_course_id", ["courseId"])
+    .index("by_slug", ["slug"]),
+
+  academyModules: defineTable({
+    moduleId: v.string(),
+    courseId: v.string(),
+    title: v.string(),
+    description: v.string(),
+    orderIndex: v.number(),
+  })
+    .index("by_module_id", ["moduleId"])
+    .index("by_course_id", ["courseId"]),
+
+  academyLessons: defineTable({
+    lessonId: v.string(),
+    moduleId: v.string(),
+    courseId: v.string(),
+    title: v.string(),
+    summary: v.string(),
+    contentMarkdown: v.string(),
+    videoUrl: v.optional(v.string()),
+    durationMinutes: v.number(),
+    orderIndex: v.number(),
+    isFreePreview: v.boolean(),
+  })
+    .index("by_lesson_id", ["lessonId"])
+    .index("by_course_id", ["courseId"])
+    .index("by_module_id", ["moduleId"]),
+
+  courseEnrollments: defineTable({
+    enrollmentId: v.string(),
+    userId: v.string(),
+    courseId: v.string(),
+    enrolledAt: v.string(),
+    completedLessonIds: v.array(v.string()),
+    lastLessonId: v.optional(v.string()),
+    completedAt: v.optional(v.string()),
+  })
+    .index("by_enrollment_id", ["enrollmentId"])
+    .index("by_user_id", ["userId"])
+    .index("by_course_id", ["courseId"]),
+
+  lessonNotes: defineTable({
+    noteKey: v.string(),
+    userId: v.string(),
+    lessonId: v.string(),
+    note: v.string(),
+    updatedAt: v.string(),
+  })
+    .index("by_note_key", ["noteKey"])
+    .index("by_user_id", ["userId"]),
+
+  lessonQuestions: defineTable({
+    questionId: v.string(),
+    lessonId: v.string(),
+    courseId: v.string(),
+    userId: v.string(),
+    userName: v.string(),
+    userRole: v.string(),
+    question: v.string(),
+    answer: v.optional(v.string()),
+    answeredByName: v.optional(v.string()),
+    createdAt: v.string(),
+    answeredAt: v.optional(v.string()),
+  })
+    .index("by_question_id", ["questionId"])
+    .index("by_course_id", ["courseId"])
+    .index("by_lesson_id", ["lessonId"]),
+
+  upcomingClasses: defineTable({
+    classId: v.string(),
+    title: v.string(),
+    topic: v.string(),
+    category: v.string(),
+    instructorId: v.string(),
+    instructorName: v.string(),
+    scheduledAt: v.string(),
+    durationMinutes: v.number(),
+    accessTier: v.string(),
+    joinUrl: v.optional(v.string()),
+    description: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_class_id", ["classId"])
+    .index("by_scheduled_at", ["scheduledAt"]),
+
+  streamVideos: defineTable({
+    videoId: v.string(),
+    title: v.string(),
+    caption: v.string(),
+    category: v.string(),
+    videoUrl: v.string(),
+    thumbnailUrl: v.optional(v.string()),
+    creatorId: v.string(),
+    creatorName: v.string(),
+    creatorHandle: v.string(),
+    creatorRole: v.string(),
+    accessTier: v.string(),
+    likesUserIds: v.array(v.string()),
+    viewsCount: v.number(),
+    sharesCount: v.number(),
+    commentsJson: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_video_id", ["videoId"])
+    .index("by_creator_id", ["creatorId"]),
+
+  challenges: defineTable({
+    challengeId: v.string(),
+    title: v.string(),
+    description: v.string(),
+    type: v.string(),
+    status: v.string(),
+    accessTier: v.string(),
+    xpReward: v.number(),
+    badgeTitle: v.string(),
+    startsAt: v.string(),
+    endsAt: v.string(),
+    questionsJson: v.string(),
+    taskChecklist: v.optional(v.array(v.string())),
+    createdById: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_challenge_id", ["challengeId"])
+    .index("by_status", ["status"]),
+
+  challengeSubmissions: defineTable({
+    submissionId: v.string(),
+    challengeId: v.string(),
+    userId: v.string(),
+    userName: v.string(),
+    scorePct: v.number(),
+    correctCount: v.number(),
+    totalQuestions: v.number(),
+    xpAwarded: v.number(),
+    reflectionNote: v.optional(v.string()),
+    submittedAt: v.string(),
+  })
+    .index("by_submission_id", ["submissionId"])
+    .index("by_challenge_id", ["challengeId"])
+    .index("by_user_id", ["userId"]),
+
+  announcements: defineTable({
+    announcementId: v.string(),
+    title: v.string(),
+    body: v.string(),
+    tag: v.string(),
+    ctaLabel: v.optional(v.string()),
+    ctaTab: v.optional(v.string()),
+    pinned: v.boolean(),
+    createdByName: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_announcement_id", ["announcementId"])
+    .index("by_created_at", ["createdAt"]),
+
+  paymentTransactions: defineTable({
+    txId: v.string(),
+    reference: v.string(),
+    userId: v.string(),
+    userEmail: v.string(),
+    userName: v.string(),
+    planCode: v.string(),
+    amountNgn: v.number(),
+    amountKobo: v.number(),
+    currency: v.string(),
+    status: v.string(),
+    channel: v.optional(v.string()),
+    authorizationUrl: v.optional(v.string()),
+    verifiedAt: v.optional(v.string()),
+    createdAt: v.string(),
+  })
+    .index("by_tx_id", ["txId"])
+    .index("by_reference", ["reference"])
+    .index("by_user_id", ["userId"]),
+
+  studentAiSessions: defineTable({
+    sessionId: v.string(),
+    userId: v.string(),
+    title: v.string(),
+    turnsJson: v.string(),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+  })
+    .index("by_session_id", ["sessionId"])
+    .index("by_user_id", ["userId"]),
+
+  stories: defineTable({
+    storyId: v.string(),
+    userId: v.string(),
+    userName: v.string(),
+    userHandle: v.string(),
+    userRole: v.string(),
+    avatarColor: v.string(),
+    avatarUrl: v.optional(v.string()),
+    mediaUrl: v.string(),
+    mediaType: v.union(v.literal("image"), v.literal("video")),
+    caption: v.optional(v.string()),
+    symbolTag: v.optional(v.string()),
+    viewedByUserIds: v.array(v.string()),
+    reactionsJson: v.string(),
+    createdAt: v.string(),
+    expiresAt: v.string(),
+  })
+    .index("by_story_id", ["storyId"])
+    .index("by_user_id", ["userId"])
+    .index("by_expires_at", ["expiresAt"]),
+
+  userFollows: defineTable({
+    followKey: v.string(),
+    followerId: v.string(),
+    followingId: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_follow_key", ["followKey"])
+    .index("by_follower", ["followerId"])
+    .index("by_following", ["followingId"]),
+
+  mediaAssets: defineTable({
+    assetId: v.string(),
+    uploaderId: v.string(),
+    mimeType: v.string(),
+    fileName: v.string(),
+    sizeBytes: v.number(),
+    storageId: v.optional(v.id("_storage")),
+    publicUrl: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_asset_id", ["assetId"])
+    .index("by_uploader_id", ["uploaderId"]),
 });

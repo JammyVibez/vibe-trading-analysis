@@ -6,7 +6,7 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { apiRequest } from "../apiClient";
+import { apiRequest, isClientExecutiveAdmin } from "../apiClient";
 import {
   AcademyCourseSummary,
   PlatformViewTab,
@@ -237,7 +237,7 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
                     </div>
                   )}
 
-                  {turn.providerLabel && (
+                  {isClientExecutiveAdmin(user.role) && turn.providerLabel && (
                     <div className="text-[10px] text-[#5C6472] dark:text-[#8B93A1]">
                       {turn.providerLabel}
                     </div>

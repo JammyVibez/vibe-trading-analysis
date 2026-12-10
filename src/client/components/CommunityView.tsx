@@ -7,49 +7,38 @@ import {
   Flag,
   HelpCircle,
   Image as ImageIcon,
+  Loader2,
   Lock,
   MessageSquare,
   Pin,
   Plus,
   Search,
   Send,
+  Sparkles,
   Trash2,
-  UserCheck,
-  UserPlus,
+  Users,
   X,
 } from "lucide-react";
-import { apiRequest, formatRoleLabel, isClientStaffRole } from "../apiClient";
+import {
+  apiRequest,
+  formatRoleLabel,
+  isClientStaffRole,
+  uploadMediaFromDevice,
+} from "../apiClient";
 import {
   CommunityMessageView,
   CommunitySpaceView,
   PlatformViewTab,
-  TeamContactMember,
+  PublicMemberSummary,
   UserProfile,
 } from "../types";
+import { MemberProfileModal } from "./MemberProfileModal";
+import { StoriesBarAndViewer } from "./StoriesBarAndViewer";
 
 interface CommunityViewProps {
   user: UserProfile;
   initialSpaceId?: string;
   onNavigate: (tab: PlatformViewTab, context?: { threadId?: string }) => void;
-}
-
-interface MemberPublicProfile {
-  id: string;
-  displayName: string;
-  handle: string;
-  role: UserProfile["role"];
-  bio: string;
-  teamTitle?: string;
-  teamAvailability?: "Online" | "Away" | "Offline";
-  avatarColor: string;
-  avatarUrl?: string;
-  experienceLevel: string;
-  learningInterests: string[];
-  xpPoints: number;
-  streakDays: number;
-  isFollowing: boolean;
-  followersCount: number;
-  allowDirectMessages: boolean;
 }
 
 const SPACE_CATEGORIES = [
@@ -80,7 +69,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const isStaff = isClientStaffRole(user.role);
 
   const [spaces, setSpaces] = useState<CommunitySpaceView[]>([]);
-  const [team, setTeam] = useState<TeamContactMember[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -92,11 +80,19 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
 
   const [composerText, setComposerText] = useState("");
   const [composerImage, setComposerImage] = useState<string>("");
+  const [composerVideo, setComposerVideo] = useState<string>("");
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const [replyTarget, setReplyTarget] = useState<CommunityMessageView | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [memberModal, setMemberModal] = useState<MemberPublicProfile | null>(null);
+  const [profileModalMemberId, setProfileModalMemberId] = useState<string | null>(null);
+  const [membersDrawerOpen, setMembersDrawerOpen] = useState(false);
+  const [memberSearchQuery, setMemberSearchQuery] = useState("");
+  const [directoryMembers, setDirectoryMembers] = useState<PublicMemberSummary[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [followBusyId, setFollowBusyId] = useState<string | null>(null);
+
   const [reportTarget, setReportTarget] = useState<CommunityMessageView | null>(null);
   const [reportReason, setReportReason] = useState("");
   const [reportSubmitting, setReportSubmitting] = useState(false);
@@ -111,13 +107,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
 
   const loadSpaces = async () => {
     try {
-      const [data, teamRes] = await Promise.all([
-        apiRequest<{ spaces: CommunitySpaceView[] }>("/api/community/spaces"),
-        apiRequest<{ team: TeamContactMember[] }>("/api/team").catch(() => ({ team: [] })),
-      ]);
+      const data = await apiRequest<{ spaces: CommunitySpaceView[] }>("/api/community/spaces");
       const list = data.spaces || [];
       setSpaces(list);
-      setTeam(teamRes.team || []);
       setActiveSpaceId((prev) => {
         if (initialSpaceId && list.some((s) => s.id === initialSpaceId)) return initialSpaceId;
         if (prev && list.some((s) => s.id === prev)) return prev;
@@ -228,31 +220,72 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     });
   }, [spaces, selectedCategory, searchQuery]);
 
-  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const loadDirectoryMembers = async (q = memberSearchQuery) => {
+    setLoadingMembers(true);
+    try {
+      const res = await apiRequest<{ members: PublicMemberSummary[] }>(
+        `/api/members${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`
+      );
+      setDirectoryMembers(res.members || []);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingMembers(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!membersDrawerOpen) return;
+    const t = window.setTimeout(() => void loadDirectoryMembers(memberSearchQuery), 180);
+    return () => window.clearTimeout(t);
+  }, [membersDrawerOpen, memberSearchQuery]);
+
+  const handleQuickFollowToggle = async (memberId: string) => {
+    setFollowBusyId(memberId);
+    try {
+      const res = await apiRequest<{ following: boolean; followersCount: number }>(
+        `/api/members/${encodeURIComponent(memberId)}/follow`,
+        "POST"
+      );
+      setDirectoryMembers((prev) =>
+        prev.map((m) =>
+          m.id === memberId
+            ? { ...m, isFollowing: res.following, followersCount: res.followersCount }
+            : m
+        )
+      );
+    } catch {
+      // ignore
+    } finally {
+      setFollowBusyId(null);
+    }
+  };
+
+  const handleMediaPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxW = 900;
-        const scale = img.width > maxW ? maxW / img.width : 1;
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        setComposerImage(canvas.toDataURL("image/jpeg", 0.82));
-      };
-      img.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
+    setUploadingMedia(true);
+    setError(null);
+    try {
+      const asset = await uploadMediaFromDevice(file, "any");
+      if (asset.mediaType === "video") {
+        setComposerVideo(asset.url);
+        setComposerImage("");
+      } else {
+        setComposerImage(asset.url);
+        setComposerVideo("");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload media from device.");
+    } finally {
+      setUploadingMedia(false);
+    }
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeSpace || (!composerText.trim() && !composerImage)) return;
+    if (!activeSpace || (!composerText.trim() && !composerImage && !composerVideo)) return;
     setSending(true);
     setError(null);
     try {
@@ -262,6 +295,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         {
           text: composerText.trim(),
           imageUrl: composerImage || undefined,
+          videoUrl: composerVideo || undefined,
           replyToId: replyTarget?.id,
         }
       );
@@ -270,6 +304,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
       );
       setComposerText("");
       setComposerImage("");
+      setComposerVideo("");
       setReplyTarget(null);
       window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 80);
     } catch (err) {
@@ -316,49 +351,8 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     }
   };
 
-  const openMemberProfile = async (memberId: string) => {
-    try {
-      const data = await apiRequest<{ member: MemberPublicProfile }>(`/api/members/${memberId}`);
-      setMemberModal(data.member);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleFollowMember = async () => {
-    if (!memberModal) return;
-    try {
-      const out = await apiRequest<{ following: boolean }>(
-        `/api/members/${memberModal.id}/follow`,
-        "POST"
-      );
-      setMemberModal((prev) =>
-        prev
-          ? {
-              ...prev,
-              isFollowing: out.following,
-              followersCount: out.following
-                ? prev.followersCount + 1
-                : Math.max(0, prev.followersCount - 1),
-            }
-          : null
-      );
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleStartDmWithMember = async (member: MemberPublicProfile) => {
-    try {
-      const data = await apiRequest<{ thread: { id: string } }>("/api/dm/threads", "POST", {
-        targetUserId: member.id,
-        department: "Peer",
-      });
-      setMemberModal(null);
-      onNavigate("team_dm", { threadId: data.thread.id });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+  const openMemberProfile = (memberId: string) => {
+    setProfileModalMemberId(memberId);
   };
 
   const handleSubmitReport = async (e: React.FormEvent) => {
@@ -431,11 +425,23 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => setMembersDrawerOpen((v) => !v)}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition ${
+              membersDrawerOpen
+                ? "border-[#17C6B8] bg-[#17C6B8]/15 text-[#17C6B8]"
+                : "border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] text-[#0D1016] dark:text-white hover:border-[#17C6B8]"
+            }`}
+          >
+            <Users className="w-4 h-4 text-[#17C6B8]" />
+            <span>Traders</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSearchOpen((v) => !v)}
             aria-label="Search spaces"
-            className="min-h-[40px] min-w-[40px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] inline-flex items-center justify-center text-[#0D1016] dark:text-white cursor-pointer"
+            className="min-h-[40px] min-w-[40px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] inline-flex items-center justify-center text-[#0D1016] dark:text-white cursor-pointer hover:border-[#17C6B8]"
           >
-            <Search className="w-4 h-4" />
+            <Search className="w-4.5 h-4.5" />
           </button>
           {isStaff && (
             <button
@@ -443,58 +449,116 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               onClick={() => setCreateSpaceOpen(true)}
               className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-full bg-[#17C6B8] text-black text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4.5 h-4.5" />
               New Space
             </button>
           )}
         </div>
       </div>
 
-      {/* Stories / Active Mentors Strip (matching reference Messages screen) */}
+      {/* Instagram-style Stories Strip */}
       {!mobileRoomOpen && (
-        <div className="flex items-center gap-4 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => onNavigate("stream")}
-            className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <div className="w-14 h-14 rounded-full border border-dashed border-[#5C6472]/50 dark:border-[#2E3440] bg-white dark:bg-[#0E1014] flex items-center justify-center text-[#0D1016] dark:text-white">
-              <Plus className="w-5 h-5" />
-            </div>
-            <span className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">Your story</span>
-          </button>
+        <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#050608] px-4 py-3">
+          <StoriesBarAndViewer
+            currentUser={user}
+            onOpenMemberProfile={(id) => setProfileModalMemberId(id)}
+            onNavigateToDm={(threadId) => onNavigate("team_dm", { threadId })}
+            compact
+          />
+        </div>
+      )}
 
-          {team.slice(0, 6).map((member) => (
-            <button
-              key={member.id}
-              type="button"
-              onClick={() => onNavigate("team_dm")}
-              className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <div className="p-0.5 rounded-full bg-gradient-to-tr from-[#17C6B8] to-[#20B879]">
-                <div className="p-0.5 rounded-full bg-[#F8F9FB] dark:bg-black">
-                  {member.avatarUrl ? (
-                    <img
-                      src={member.avatarUrl}
-                      alt={member.displayName}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-full object-cover"
-                    />
-                  ) : (
-                    <div
-                      className="w-12 h-12 rounded-full flex items-center justify-center text-xs font-bold text-black"
-                      style={{ backgroundColor: member.avatarColor || "#17C6B8" }}
-                    >
-                      {member.displayName.slice(0, 2).toUpperCase()}
-                    </div>
-                  )}
+      {/* Traders Discovery & Follow Panel */}
+      {membersDrawerOpen && (
+        <div className="rounded-3xl border border-[#17C6B8]/30 bg-white dark:bg-[#090B0F] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-[#17C6B8]/15 text-[#17C6B8] flex items-center justify-center">
+                <Users className="w-4.5 h-4.5" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-[#0D1016] dark:text-white">
+                  DPX Member Directory
+                </div>
+                <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
+                  Tap any trader to view profile, XP, followers, or follow
                 </div>
               </div>
-              <span className="text-[11px] font-medium text-[#0D1016] dark:text-neutral-200 max-w-[66px] truncate">
-                {member.displayName.split(" ")[0]}
-              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMembersDrawerOpen(false)}
+              className="p-1.5 rounded-xl text-[#5C6472] hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
             </button>
-          ))}
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#5C6472] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={memberSearchQuery}
+              onChange={(e) => setMemberSearchQuery(e.target.value)}
+              placeholder="Search traders by name or @handle..."
+              className="w-full min-h-[40px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] pl-10 pr-4 text-xs text-[#0D1016] dark:text-white focus:outline-none focus:border-[#17C6B8]"
+            />
+          </div>
+
+          {loadingMembers ? (
+            <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#8B93A1]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#17C6B8]" />
+              Loading traders...
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
+              {directoryMembers
+                .filter((m) => m.id !== user.id)
+                .map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setProfileModalMemberId(m.id)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-black overflow-hidden shrink-0"
+                        style={{ backgroundColor: m.avatarColor || "#17C6B8" }}
+                      >
+                        {m.avatarUrl ? (
+                          <img src={m.avatarUrl} alt={m.displayName} className="w-full h-full object-cover" />
+                        ) : (
+                          m.displayName.slice(0, 1).toUpperCase()
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#0D1016] dark:text-white truncate group-hover:text-[#17C6B8]">
+                          {m.displayName}
+                        </div>
+                        <div className="text-[10px] text-[#5C6472] dark:text-[#8B93A1] truncate">
+                          @{m.handle} · {m.followersCount} followers
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={followBusyId === m.id}
+                      onClick={() => void handleQuickFollowToggle(m.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition ${
+                        m.isFollowing
+                          ? "border border-[#E3E7EE] dark:border-[#2A303D] text-[#0D1016] dark:text-white"
+                          : "bg-[#17C6B8] text-black"
+                      }`}
+                    >
+                      {m.isFollowing ? "Following" : "Follow"}
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -721,8 +785,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                         Loading discussion...
                       </div>
                     ) : messages.length === 0 ? (
-                      <div className="py-12 text-center space-y-2">
-                        <MessageSquare className="w-7 h-7 text-[#17C6B8] mx-auto" />
+                      <div className="py-12 text-center space-y-3">
+                        <div className="w-14 h-14 rounded-2xl bg-[#17C6B8]/15 border border-[#17C6B8]/30 text-[#17C6B8] flex items-center justify-center mx-auto">
+                          <MessageSquare className="w-7 h-7" />
+                        </div>
                         <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
                           No messages in {activeSpace.name} yet
                         </div>
@@ -731,6 +797,16 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                             ? "Start the conversation by saying hi or asking a trading question."
                             : "Staff announcements posted by DPX Admins will appear here."}
                         </p>
+                        {canPostHere && (
+                          <button
+                            type="button"
+                            onClick={() => setComposerText("👋 Hey everyone! Excited to learn and trade with DPX.")}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#17C6B8]/15 border border-[#17C6B8]/40 text-xs font-bold text-[#0B847A] dark:text-[#17C6B8] cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            Wave &amp; Say Hi
+                          </button>
+                        )}
                       </div>
                     ) : (
                       messages.map((msg) => {
@@ -839,7 +915,16 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                                   src={msg.imageUrl}
                                   alt="Shared chart attachment"
                                   referrerPolicy="no-referrer"
-                                  className="rounded-2xl max-h-64 object-cover border border-[#E3E7EE] dark:border-[#20242C]"
+                                  className="rounded-2xl max-h-72 object-cover border border-[#E3E7EE] dark:border-[#20242C]"
+                                />
+                              )}
+
+                              {msg.videoUrl && (
+                                <video
+                                  src={msg.videoUrl}
+                                  controls
+                                  playsInline
+                                  className="rounded-2xl max-h-72 w-full bg-black border border-[#E3E7EE] dark:border-[#20242C]"
                                 />
                               )}
 
@@ -911,16 +996,28 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                         </div>
                       )}
 
-                      {composerImage && (
+                      {(composerImage || composerVideo) && (
                         <div className="relative inline-block">
-                          <img
-                            src={composerImage}
-                            alt="Upload preview"
-                            className="h-16 rounded-xl border border-[#E3E7EE] dark:border-[#20242C]"
-                          />
+                          {composerVideo ? (
+                            <video
+                              src={composerVideo}
+                              controls
+                              playsInline
+                              className="h-24 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-black"
+                            />
+                          ) : (
+                            <img
+                              src={composerImage}
+                              alt="Upload preview"
+                              className="h-20 rounded-xl border border-[#E3E7EE] dark:border-[#20242C]"
+                            />
+                          )}
                           <button
                             type="button"
-                            onClick={() => setComposerImage("")}
+                            onClick={() => {
+                              setComposerImage("");
+                              setComposerVideo("");
+                            }}
                             className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black text-white inline-flex items-center justify-center cursor-pointer"
                           >
                             <X className="w-3 h-3" />
@@ -929,12 +1026,20 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       )}
 
                       <div className="flex items-center gap-2">
-                        <label className="min-h-[42px] min-w-[42px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] inline-flex items-center justify-center text-[#5C6472] hover:text-[#17C6B8] cursor-pointer shrink-0">
-                          <ImageIcon className="w-4 h-4" />
+                        <label
+                          title="Upload photo or video from device"
+                          className="min-h-[42px] min-w-[42px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] inline-flex items-center justify-center text-[#17C6B8] hover:border-[#17C6B8] cursor-pointer shrink-0"
+                        >
+                          {uploadingMedia ? (
+                            <Loader2 className="w-4.5 h-4.5 animate-spin" />
+                          ) : (
+                            <ImageIcon className="w-4.5 h-4.5" />
+                          )}
                           <input
                             type="file"
-                            accept="image/*"
-                            onChange={handleImagePick}
+                            accept="image/*,video/*"
+                            disabled={uploadingMedia}
+                            onChange={(e) => void handleMediaPick(e)}
                             className="hidden"
                           />
                         </label>
@@ -947,11 +1052,15 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                         />
                         <button
                           type="submit"
-                          disabled={sending || (!composerText.trim() && !composerImage)}
+                          disabled={
+                            sending ||
+                            uploadingMedia ||
+                            (!composerText.trim() && !composerImage && !composerVideo)
+                          }
                           className="min-h-[42px] min-w-[42px] rounded-full bg-[#17C6B8] hover:opacity-90 disabled:opacity-40 text-black inline-flex items-center justify-center cursor-pointer shrink-0"
                           aria-label="Send message"
                         >
-                          <Send className="w-4 h-4" />
+                          <Send className="w-4.5 h-4.5" />
                         </button>
                       </div>
                     </form>
@@ -967,110 +1076,14 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         </div>
       </div>
 
-      {/* Member Profile Modal */}
-      {memberModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-4">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                {memberModal.avatarUrl ? (
-                  <img
-                    src={memberModal.avatarUrl}
-                    alt={memberModal.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-12 h-12 rounded-full object-cover"
-                  />
-                ) : (
-                  <div
-                    className="w-12 h-12 rounded-full flex items-center justify-center text-sm font-bold text-black"
-                    style={{ backgroundColor: memberModal.avatarColor || "#17C6B8" }}
-                  >
-                    {memberModal.displayName.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <div>
-                  <h3 className="text-base font-display font-bold text-[#0D1016] dark:text-white">
-                    {memberModal.displayName}
-                  </h3>
-                  <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
-                    @{memberModal.handle} · {formatRoleLabel(memberModal.role)}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMemberModal(null)}
-                className="p-1.5 rounded-lg border border-[#E3E7EE] dark:border-[#20242C] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {memberModal.bio && (
-              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] leading-relaxed">
-                {memberModal.bio}
-              </p>
-            )}
-
-            <div className="grid grid-cols-3 gap-2 text-center rounded-2xl bg-[#F8F9FB] dark:bg-[#161920] p-3 text-xs tabular-nums">
-              <div>
-                <div className="font-bold text-[#0D1016] dark:text-white">
-                  {memberModal.xpPoints}
-                </div>
-                <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">XP</div>
-              </div>
-              <div>
-                <div className="font-bold text-[#0D1016] dark:text-white">
-                  {memberModal.followersCount}
-                </div>
-                <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">Followers</div>
-              </div>
-              <div>
-                <div className="font-bold text-[#0D1016] dark:text-white">
-                  {memberModal.experienceLevel}
-                </div>
-                <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">Level</div>
-              </div>
-            </div>
-
-            {memberModal.id !== user.id && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleFollowMember()}
-                  className={`flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                    memberModal.isFollowing
-                      ? "border border-[#E3E7EE] dark:border-[#20242C] text-[#0D1016] dark:text-white"
-                      : "bg-[#17C6B8] text-black"
-                  }`}
-                >
-                  {memberModal.isFollowing ? (
-                    <>
-                      <UserCheck className="w-3.5 h-3.5" />
-                      Following
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-3.5 h-3.5" />
-                      Follow
-                    </>
-                  )}
-                </button>
-                {memberModal.allowDirectMessages && (
-                  <button
-                    type="button"
-                    onClick={() => void handleStartDmWithMember(memberModal)}
-                    className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#17C6B8]/50 text-[#17C6B8] text-xs font-semibold cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    Message
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <MemberProfileModal
+        memberId={profileModalMemberId}
+        currentUserId={user.id}
+        onClose={() => setProfileModalMemberId(null)}
+        onSelectMember={(id) => setProfileModalMemberId(id)}
+        onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}
+        onFollowUpdated={() => void loadDirectoryMembers(memberSearchQuery)}
+      />
 
       {/* Report Message Modal */}
       {reportTarget && (

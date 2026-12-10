@@ -6,19 +6,24 @@ import {
   GraduationCap,
   Headphones,
   Image as ImageIcon,
+  Loader2,
   MessageSquare,
+  Search,
   Send,
   ShieldCheck,
+  Users,
   X,
 } from "lucide-react";
-import { apiRequest, formatRoleLabel } from "../apiClient";
+import { apiRequest, formatRoleLabel, uploadMediaFromDevice } from "../apiClient";
 import {
   DirectMessageView,
   DirectThreadView,
   PlatformViewTab,
+  PublicMemberSummary,
   TeamContactMember,
   UserProfile,
 } from "../types";
+import { MemberProfileModal } from "./MemberProfileModal";
 
 interface TeamAndMessagesViewProps {
   user: UserProfile;
@@ -69,9 +74,14 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
   const [messages, setMessages] = useState<DirectMessageView[]>([]);
   const [text, setText] = useState("");
   const [attachmentUrl, setAttachmentUrl] = useState("");
+  const [attachmentType, setAttachmentType] = useState<"image" | "video" | "">("");
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const [sending, setSending] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(Boolean(initialThreadId));
   const [error, setError] = useState<string | null>(null);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [directoryMembers, setDirectoryMembers] = useState<PublicMemberSummary[]>([]);
+  const [profileModalMemberId, setProfileModalMemberId] = useState<string | null>(null);
 
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -112,6 +122,17 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
   useEffect(() => {
     void loadDirectoryAndThreads();
   }, []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      apiRequest<{ members: PublicMemberSummary[] }>(
+        `/api/members${memberSearch.trim() ? `?q=${encodeURIComponent(memberSearch.trim())}` : ""}`
+      )
+        .then((res) => setDirectoryMembers(res.members || []))
+        .catch(() => {});
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [memberSearch]);
 
   useEffect(() => {
     if (initialThreadId) {
@@ -163,9 +184,9 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
 
     try {
       const data = await apiRequest<{ thread: DirectThreadView }>("/api/dm/threads", "POST", {
-        targetUserId: matchingMember?.id,
+        recipientId: matchingMember?.id,
         department: category,
-        subject: `DPX ${category} Desk`,
+        subject: category === "Instructor" ? "DPX Mentorship" : `DPX ${category} Desk`,
       });
       setThreads((prev) =>
         prev.some((t) => t.id === data.thread.id) ? prev : [data.thread, ...prev]
@@ -178,11 +199,17 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
   };
 
   const openStaffMemberChat = async (member: TeamContactMember) => {
+    const maskedLabel =
+      member.teamCategory === "CEO"
+        ? "CEO"
+        : member.teamCategory === "Instructor"
+          ? "DPX Mentorship"
+          : member.displayName;
     try {
       const data = await apiRequest<{ thread: DirectThreadView }>("/api/dm/threads", "POST", {
-        targetUserId: member.id,
+        recipientId: member.id,
         department: member.teamCategory,
-        subject: `${member.displayName} (${member.teamTitle})`,
+        subject: `${maskedLabel} (${member.teamTitle})`,
       });
       setThreads((prev) =>
         prev.some((t) => t.id === data.thread.id) ? prev : [data.thread, ...prev]
@@ -194,26 +221,21 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
     }
   };
 
-  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMediaPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxW = 900;
-        const scale = img.width > maxW ? maxW / img.width : 1;
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        setAttachmentUrl(canvas.toDataURL("image/jpeg", 0.82));
-      };
-      img.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
+    setUploadingMedia(true);
+    setError(null);
+    try {
+      const asset = await uploadMediaFromDevice(file, "any");
+      setAttachmentUrl(asset.url);
+      setAttachmentType(asset.mediaType);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload attachment from device.");
+    } finally {
+      setUploadingMedia(false);
+    }
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -228,6 +250,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
         {
           text: text.trim(),
           attachmentUrl: attachmentUrl || undefined,
+          attachmentType: attachmentType || undefined,
         }
       );
       setMessages((prev) =>
@@ -235,6 +258,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
       );
       setText("");
       setAttachmentUrl("");
+      setAttachmentType("");
       window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), 80);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -267,22 +291,23 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
         </div>
       </div>
 
-      {/* DPX Team Directory Cards */}
+      {/* DPX Team Directory Cards (Personal admin names hidden for CEO & Mentorship) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {DEPARTMENT_CARDS.map((dept) => {
           const Icon = dept.icon;
           const staffForDept = team.filter((m) => m.teamCategory === dept.category);
           const primary = staffForDept[0];
+          const hidePersonalName = dept.category === "CEO" || dept.category === "Instructor";
           return (
             <button
               key={dept.category}
               type="button"
               onClick={() => void openDepartmentChat(dept.category)}
-              className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+              className="group rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-full bg-[#17C6B8]/15 text-[#17C6B8] flex items-center justify-center shrink-0">
-                  <Icon className="w-5 h-5" />
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#17C6B8]/25 to-[#0B847A]/15 border border-[#17C6B8]/30 text-[#17C6B8] flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                  <Icon className="w-5.5 h-5.5" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-[#0D1016] dark:text-white truncate">
@@ -290,7 +315,9 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                   </div>
                   <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate">
                     {primary
-                      ? `${primary.displayName} · ${primary.availability}`
+                      ? hidePersonalName
+                        ? `${dept.subtitle} · ${primary.availability}`
+                        : `${primary.displayName} · ${primary.availability}`
                       : dept.subtitle}
                   </div>
                 </div>
@@ -301,28 +328,72 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
         })}
       </div>
 
-      {/* Individual Staff Contacts */}
-      {team.length > 0 && (
+      {/* Staff Contacts + Peer Discovery Search */}
+      <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#0D1016] dark:text-white">
+            <Users className="w-4 h-4 text-[#17C6B8]" />
+            <span>Connect with Mentors &amp; Traders</span>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[#5C6472] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={memberSearch}
+              onChange={(e) => setMemberSearch(e.target.value)}
+              placeholder="Search members to follow or DM..."
+              className="w-full min-h-[34px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] pl-8 pr-3 text-xs text-[#0D1016] dark:text-white focus:outline-none focus:border-[#17C6B8]"
+            />
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           {team
             .filter((m) => m.id !== user.id)
-            .map((member) => (
+            .map((member) => {
+              const displayLabel =
+                member.teamCategory === "CEO"
+                  ? "CEO"
+                  : member.teamCategory === "Instructor"
+                    ? "DPX Mentorship"
+                    : member.displayName;
+              return (
+                <button
+                  key={member.id}
+                  type="button"
+                  onClick={() => void openStaffMemberChat(member)}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#17C6B8]/35 bg-[#17C6B8]/8 hover:border-[#17C6B8] text-xs cursor-pointer"
+                >
+                  <span className="font-semibold text-[#0D1016] dark:text-white">
+                    {displayLabel}
+                  </span>
+                  <span className="text-[#5C6472] dark:text-[#8B93A1]">
+                    {member.teamTitle} · {member.availability}
+                  </span>
+                </button>
+              );
+            })}
+
+          {directoryMembers
+            .filter((m) => m.id !== user.id && !team.some((t) => t.id === m.id))
+            .slice(0, 10)
+            .map((m) => (
               <button
-                key={member.id}
+                key={m.id}
                 type="button"
-                onClick={() => void openStaffMemberChat(member)}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8] text-xs cursor-pointer"
+                onClick={() => setProfileModalMemberId(m.id)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] hover:border-[#17C6B8] text-xs cursor-pointer"
               >
                 <span className="font-semibold text-[#0D1016] dark:text-white">
-                  {member.displayName}
+                  {m.displayName}
                 </span>
                 <span className="text-[#5C6472] dark:text-[#8B93A1]">
-                  {member.teamTitle} · {member.availability}
+                  @{m.handle}
                 </span>
               </button>
             ))}
         </div>
-      )}
+      </div>
 
       {error && (
         <div className="rounded-xl border border-[#E05C65]/40 bg-[#E05C65]/10 px-4 py-2.5 text-xs text-[#CF444E] dark:text-[#E05C65]">
@@ -447,14 +518,24 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                             {m.senderName} · {formatRoleLabel(m.senderRole)}
                           </div>
                           {m.text && <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>}
-                          {m.attachmentUrl && (
-                            <img
-                              src={m.attachmentUrl}
-                              alt="Attachment"
-                              referrerPolicy="no-referrer"
-                              className="rounded-xl max-h-56 object-cover"
-                            />
-                          )}
+                          {m.attachmentUrl &&
+                            (m.attachmentType === "video" ||
+                            /\.(mp4|webm|mov)(\?|$)/i.test(m.attachmentUrl) ||
+                            m.attachmentUrl.startsWith("data:video/") ? (
+                              <video
+                                src={m.attachmentUrl}
+                                controls
+                                playsInline
+                                className="rounded-xl max-h-60 w-full bg-black"
+                              />
+                            ) : (
+                              <img
+                                src={m.attachmentUrl}
+                                alt="Attachment"
+                                referrerPolicy="no-referrer"
+                                className="rounded-xl max-h-56 object-cover"
+                              />
+                            ))}
                           <div
                             className={`text-[10px] text-right ${
                               isMine ? "text-black/70" : "text-[#5C6472] dark:text-[#8B93A1]"
@@ -479,14 +560,26 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
               >
                 {attachmentUrl && (
                   <div className="relative inline-block">
-                    <img
-                      src={attachmentUrl}
-                      alt="Attachment preview"
-                      className="h-14 rounded-xl border border-[#E3E7EE] dark:border-[#20242C]"
-                    />
+                    {attachmentType === "video" ? (
+                      <video
+                        src={attachmentUrl}
+                        controls
+                        playsInline
+                        className="h-20 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-black"
+                      />
+                    ) : (
+                      <img
+                        src={attachmentUrl}
+                        alt="Attachment preview"
+                        className="h-16 rounded-xl border border-[#E3E7EE] dark:border-[#20242C]"
+                      />
+                    )}
                     <button
                       type="button"
-                      onClick={() => setAttachmentUrl("")}
+                      onClick={() => {
+                        setAttachmentUrl("");
+                        setAttachmentType("");
+                      }}
                       className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black text-white inline-flex items-center justify-center cursor-pointer"
                     >
                       <X className="w-3 h-3" />
@@ -495,9 +588,22 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                 )}
 
                 <div className="flex items-center gap-2">
-                  <label className="min-h-[42px] min-w-[42px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] inline-flex items-center justify-center text-[#5C6472] hover:text-[#17C6B8] cursor-pointer shrink-0">
-                    <ImageIcon className="w-4 h-4" />
-                    <input type="file" accept="image/*" onChange={handleImagePick} className="hidden" />
+                  <label
+                    title="Upload photo or video from device"
+                    className="min-h-[42px] min-w-[42px] rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#14171D] inline-flex items-center justify-center text-[#17C6B8] hover:border-[#17C6B8] cursor-pointer shrink-0"
+                  >
+                    {uploadingMedia ? (
+                      <Loader2 className="w-4.5 h-4.5 animate-spin" />
+                    ) : (
+                      <ImageIcon className="w-4.5 h-4.5" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*,video/*"
+                      disabled={uploadingMedia}
+                      onChange={(e) => void handleMediaPick(e)}
+                      className="hidden"
+                    />
                   </label>
                   <input
                     type="text"
@@ -508,11 +614,11 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                   />
                   <button
                     type="submit"
-                    disabled={sending || (!text.trim() && !attachmentUrl)}
+                    disabled={sending || uploadingMedia || (!text.trim() && !attachmentUrl)}
                     className="min-h-[42px] min-w-[42px] rounded-full bg-[#17C6B8] hover:opacity-90 disabled:opacity-40 text-black inline-flex items-center justify-center cursor-pointer shrink-0"
                     aria-label="Send direct message"
                   >
-                    <Send className="w-4 h-4" />
+                    <Send className="w-4.5 h-4.5" />
                   </button>
                 </div>
               </form>
@@ -520,6 +626,18 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
           )}
         </div>
       </div>
+
+      <MemberProfileModal
+        memberId={profileModalMemberId}
+        currentUserId={user.id}
+        onClose={() => setProfileModalMemberId(null)}
+        onSelectMember={(id) => setProfileModalMemberId(id)}
+        onMessageMember={(threadId) => {
+          setActiveThreadId(threadId);
+          setMobileChatOpen(true);
+          void loadDirectoryAndThreads();
+        }}
+      />
     </div>
   );
 };

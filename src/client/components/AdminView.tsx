@@ -12,6 +12,7 @@ import {
   CreditCard,
   FlaskConical,
   History,
+  ImagePlus,
   Loader2,
   Megaphone,
   MessageSquare,
@@ -26,7 +27,9 @@ import {
   Sparkles,
   Trash2,
   Trophy,
+  Upload,
   Users,
+  Video,
   X,
 } from "lucide-react";
 import {
@@ -34,6 +37,8 @@ import {
   fetchJsonWithWarmup,
   formatRoleLabel,
   isClientExecutiveAdmin,
+  isClientSuperAdmin,
+  uploadMediaFromDevice,
 } from "../apiClient";
 import { AdminSignalDraft, buildSignalDraftFromBrief } from "../signalExtractor";
 import {
@@ -143,6 +148,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onNavigate,
 }) => {
   const isExecutive = isClientExecutiveAdmin(currentUser.role);
+  const isSuperAdmin = isClientSuperAdmin(currentUser.role);
 
   const [moduleTab, setModuleTab] = useState<AdminModuleTab>("overview");
   const [studioTab, setStudioTab] = useState<PrivateStudioTab>("studio");
@@ -178,6 +184,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [sigContext, setSigContext] = useState("");
   const [sigEdu, setSigEdu] = useState("");
   const [sigEvidence, setSigEvidence] = useState("");
+  const [sigChartUrl, setSigChartUrl] = useState("");
+  const [uploadingSigChart, setUploadingSigChart] = useState(false);
   const [sigSaving, setSigSaving] = useState(false);
   const [quickSignalDraft, setQuickSignalDraft] = useState<AdminSignalDraft | null>(null);
   const [quickSignalSaving, setQuickSignalSaving] = useState(false);
@@ -194,12 +202,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [cTier, setCTier] = useState<"free" | "premium">("free");
   const [cDesc, setCDesc] = useState("");
   const [cXp, setCXp] = useState(120);
+  const [cCoverUrl, setCCoverUrl] = useState("");
+  const [uploadingCourseCover, setUploadingCourseCover] = useState(false);
   const [mTitle, setMTitle] = useState("");
   const [mDesc, setMDesc] = useState("");
   const [lModuleId, setLModuleId] = useState("");
   const [lTitle, setLTitle] = useState("");
   const [lSummary, setLSummary] = useState("");
   const [lVideoUrl, setLVideoUrl] = useState("");
+  const [uploadingLessonVideo, setUploadingLessonVideo] = useState(false);
   const [lDuration, setLDuration] = useState(12);
   const [lFreePreview, setLFreePreview] = useState(false);
   const [lMarkdown, setLMarkdown] = useState("");
@@ -243,6 +254,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [vidTitle, setVidTitle] = useState("");
   const [vidCategory, setVidCategory] = useState<StreamVideoView["category"]>("Educational");
   const [vidUrl, setVidUrl] = useState("");
+  const [vidThumbUrl, setVidThumbUrl] = useState("");
+  const [uploadingStreamVideo, setUploadingStreamVideo] = useState(false);
+  const [uploadingStreamThumb, setUploadingStreamThumb] = useState(false);
   const [vidCaption, setVidCaption] = useState("");
   const [vidTier, setVidTier] = useState<"free" | "premium">("free");
 
@@ -427,6 +441,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigContext("");
     setSigEdu("");
     setSigEvidence("");
+    setSigChartUrl("");
   };
 
   const handleSaveSignal = async (status: "draft" | "approved" | "published") => {
@@ -455,6 +470,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         marketContext: sigContext,
         educationalExplanation: sigEdu,
         ictSmcEvidence: evidence,
+        chartImageUrl: sigChartUrl || undefined,
       };
       if (editingSignalId) {
         await apiRequest(`/api/admin/signals/${encodeURIComponent(editingSignalId)}`, "PATCH", body);
@@ -587,10 +603,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
         accessTier: cTier,
         description: cDesc,
         xpReward: cXp,
+        coverImageUrl: cCoverUrl || undefined,
         published: true,
       });
       setCTitle("");
       setCDesc("");
+      setCCoverUrl("");
       setSelectedCourseId(res.course.id);
       await loadAllAdminData(true);
       flashNotice(`Published course "${res.course.title}".`);
@@ -851,16 +869,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handlePublishStream = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!vidUrl) {
+      setError("Please upload a video from your device first.");
+      return;
+    }
     try {
       await apiRequest("/api/stream/videos", "POST", {
         title: vidTitle,
         category: vidCategory,
         videoUrl: vidUrl,
+        thumbnailUrl: vidThumbUrl || undefined,
         caption: vidCaption,
         accessTier: vidTier,
       });
       setVidTitle("");
       setVidUrl("");
+      setVidThumbUrl("");
       setVidCaption("");
       await loadAllAdminData(true);
       flashNotice("Stream video published.");
@@ -1488,6 +1512,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
               />
             </div>
 
+            <div className="space-y-1.5">
+              <label className="text-[11px] text-neutral-500 block">Chart Screenshot (from device, optional)</label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
+                  {uploadingSigChart ? <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" /> : <ImagePlus className="w-3.5 h-3.5 text-dpx-teal" />}
+                  {uploadingSigChart ? "Uploading..." : sigChartUrl ? "Replace Chart Image" : "Upload Chart Image"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingSigChart}
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setUploadingSigChart(true);
+                      uploadMediaFromDevice(file, "image")
+                        .then((asset) => setSigChartUrl(asset.url))
+                        .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                        .finally(() => setUploadingSigChart(false));
+                    }}
+                  />
+                </label>
+                {sigChartUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setSigChartUrl("")}
+                    className="text-xs text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {sigChartUrl && (
+                <img
+                  src={sigChartUrl}
+                  alt="Signal chart preview"
+                  className="max-h-36 rounded-xl border border-neutral-200 dark:border-dpx-border object-cover"
+                />
+              )}
+            </div>
+
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
@@ -1610,6 +1676,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         setSigContext(sig.marketContext);
                         setSigEdu(sig.educationalExplanation);
                         setSigEvidence(sig.ictSmcEvidence.join("\n"));
+                        setSigChartUrl(sig.chartImageUrl || "");
                       }}
                       className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
                     >
@@ -1692,9 +1759,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 placeholder="Course description..."
                 className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
               />
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
+                  {uploadingCourseCover ? <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" /> : <ImagePlus className="w-3.5 h-3.5 text-dpx-teal" />}
+                  {uploadingCourseCover ? "Uploading..." : cCoverUrl ? "Cover Attached" : "Upload Course Cover"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingCourseCover}
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setUploadingCourseCover(true);
+                      uploadMediaFromDevice(file, "image")
+                        .then((asset) => setCCoverUrl(asset.url))
+                        .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                        .finally(() => setUploadingCourseCover(false));
+                    }}
+                  />
+                </label>
+                {cCoverUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setCCoverUrl("")}
+                    className="text-xs text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {cCoverUrl && (
+                <img
+                  src={cCoverUrl}
+                  alt="Course cover preview"
+                  className="max-h-28 w-full object-cover rounded-xl border border-neutral-200 dark:border-dpx-border"
+                />
+              )}
               <button
                 type="submit"
-                className="w-full min-h-[38px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
+                disabled={uploadingCourseCover}
+                className="w-full min-h-[38px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-50"
               >
                 Publish Course
               </button>
@@ -1834,13 +1940,47 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           placeholder="Lesson title"
                           className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
                         />
-                        <input
-                          type="url"
-                          value={lVideoUrl}
-                          onChange={(e) => setLVideoUrl(e.target.value)}
-                          placeholder="YouTube / Vimeo / MP4 URL (optional)"
-                          className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
-                        />
+                        <div className="flex items-center gap-2 min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated">
+                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer flex-1 truncate">
+                            {uploadingLessonVideo ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal shrink-0" />
+                            ) : (
+                              <Video className="w-3.5 h-3.5 text-dpx-teal shrink-0" />
+                            )}
+                            <span className="truncate">
+                              {uploadingLessonVideo
+                                ? "Uploading lesson video..."
+                                : lVideoUrl
+                                  ? "Device video attached"
+                                  : "Upload Lesson Video (optional)"}
+                            </span>
+                            <input
+                              type="file"
+                              accept="video/*"
+                              disabled={uploadingLessonVideo}
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!file) return;
+                                setUploadingLessonVideo(true);
+                                uploadMediaFromDevice(file, "video")
+                                  .then((asset) => setLVideoUrl(asset.url))
+                                  .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                                  .finally(() => setUploadingLessonVideo(false));
+                              }}
+                            />
+                          </label>
+                          {lVideoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setLVideoUrl("")}
+                              className="text-[11px] text-rose-500 hover:underline cursor-pointer shrink-0"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
                         <div className="flex items-center gap-2">
                           <input
                             type="number"
@@ -2232,6 +2372,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </div>
 
+            {!isSuperAdmin && (
+              <div className="px-4 py-2.5 border-b border-neutral-200 dark:border-dpx-border bg-amber-500/10 text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-2">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                Only Super Admin can change user roles. You can still verify emails and manage memberships.
+              </div>
+            )}
+
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -2260,10 +2407,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </td>
                         <td className="py-3 px-3">
                           <select
-                            disabled={busy || isSelf}
+                            disabled={busy || isSelf || !isSuperAdmin}
+                            title={!isSuperAdmin ? "Only Super Admin can reassign roles" : undefined}
                             value={u.role}
                             onChange={(e) => void handleSetRole(u, e.target.value as UserRole)}
-                            className="min-h-[32px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs"
+                            className="min-h-[32px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             {ALL_ROLES.map((r) => (
                               <option key={r} value={r}>{formatRoleLabel(r)}</option>
@@ -2456,14 +2604,58 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 placeholder="Video title..."
                 className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
               />
-              <input
-                type="url"
-                required
-                value={vidUrl}
-                onChange={(e) => setVidUrl(e.target.value)}
-                placeholder="YouTube, Vimeo, or MP4 URL"
-                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
-              />
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-dashed border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
+                    {uploadingStreamVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" /> : <Upload className="w-3.5 h-3.5 text-dpx-teal" />}
+                    {uploadingStreamVideo ? "Uploading video..." : vidUrl ? "Replace Video" : "Upload Video from Device"}
+                    <input
+                      type="file"
+                      accept="video/*"
+                      disabled={uploadingStreamVideo}
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        setUploadingStreamVideo(true);
+                        uploadMediaFromDevice(file, "video")
+                          .then((asset) => setVidUrl(asset.url))
+                          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                          .finally(() => setUploadingStreamVideo(false));
+                      }}
+                    />
+                  </label>
+                  <label className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
+                    {uploadingStreamThumb ? <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" /> : <ImagePlus className="w-3.5 h-3.5 text-dpx-teal" />}
+                    {vidThumbUrl ? "Cover Ready" : "Cover (opt)"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingStreamThumb}
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        setUploadingStreamThumb(true);
+                        uploadMediaFromDevice(file, "image")
+                          .then((asset) => setVidThumbUrl(asset.url))
+                          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                          .finally(() => setUploadingStreamThumb(false));
+                      }}
+                    />
+                  </label>
+                </div>
+                {vidUrl && (
+                  <div className="flex items-center justify-between text-[11px] text-emerald-600 dark:text-emerald-400 px-1">
+                    <span className="font-semibold">Video ready from device</span>
+                    <button type="button" onClick={() => setVidUrl("")} className="text-rose-500 underline cursor-pointer">
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <select
                   value={vidCategory}
@@ -2491,7 +2683,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 placeholder="Short caption..."
                 className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
               />
-              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer">
+              <button
+                type="submit"
+                disabled={!vidUrl || uploadingStreamVideo || uploadingStreamThumb}
+                className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-50"
+              >
                 Publish Video
               </button>
             </form>

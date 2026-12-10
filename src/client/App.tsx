@@ -6,12 +6,12 @@ import {
   BookOpen,
   BookOpenCheck,
   Compass,
-  Cpu,
   Crown,
   GraduationCap,
   Home,
   LayoutGrid,
   Loader2,
+  Lock,
   LogOut,
   MessageSquare,
   Moon,
@@ -49,6 +49,7 @@ import { NotificationCenter, NotificationToast } from "./components/Notification
 import { OnboardingFlow } from "./components/OnboardingFlow";
 import { PaperJournalView } from "./components/PaperJournalView";
 import { PreAuthOnboarding, PreAuthOnboardingData } from "./components/PreAuthOnboarding";
+import { PremiumGateCard } from "./components/PremiumGateCard";
 import { ProfileSettingsView } from "./components/ProfileSettingsView";
 import { SignalsCentreView } from "./components/SignalsCentreView";
 import { StreamView } from "./components/StreamView";
@@ -80,17 +81,18 @@ const NAV_ITEMS: Array<{
   group: "main" | "tools" | "account";
   icon: React.ComponentType<{ className?: string }>;
   staffOnly?: boolean;
+  premiumOnly?: boolean;
 }> = [
   { id: "home", label: "Home", group: "main", icon: Home },
   { id: "community", label: "Community", group: "main", icon: Users },
   { id: "signals", label: "Signals", group: "main", icon: Compass },
   { id: "academy", label: "DPX Academy", group: "main", icon: GraduationCap },
   { id: "challenges", label: "Challenges", group: "main", icon: Award },
-  { id: "dpx_ai", label: "DPX AI", group: "main", icon: Sparkles },
+  { id: "dpx_ai", label: "DPX AI", group: "main", icon: Sparkles, premiumOnly: true },
   { id: "stream", label: "DPX Stream", group: "main", icon: Play },
   { id: "team_dm", label: "DPX Team & DMs", group: "main", icon: MessageSquare },
-  { id: "journal", label: "Paper Journal", group: "tools", icon: BookOpenCheck },
-  { id: "backtest", label: "Backtest Lab", group: "tools", icon: Activity },
+  { id: "journal", label: "Paper Journal", group: "tools", icon: BookOpenCheck, premiumOnly: true },
+  { id: "backtest", label: "Backtest Lab", group: "tools", icon: Activity, premiumOnly: true },
   { id: "membership", label: "Membership", group: "account", icon: Crown },
   { id: "profile", label: "Profile & Settings", group: "account", icon: UserIcon },
   { id: "admin", label: "Admin Console", group: "account", icon: ShieldCheck, staffOnly: true },
@@ -272,7 +274,8 @@ export const App: React.FC = () => {
     }
   };
 
-  const loadWallet = async () => {
+  const loadWallet = async (userOverride?: UserProfile | null) => {
+    if (!isClientPremium(userOverride ?? user)) return;
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/wallet");
       if (!ok) return;
@@ -286,15 +289,17 @@ export const App: React.FC = () => {
     }
   };
 
-  const loadJournal = async (roleOverride?: UserProfile["role"]) => {
+  const loadJournal = async (roleOverride?: UserProfile["role"], userOverride?: UserProfile | null) => {
+    const targetUser = userOverride ?? user;
+    if (!isClientPremium(targetUser)) return;
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/journal");
       if (!ok) return;
       setJournalEntries(data.entries || []);
       if (data.stats) setJournalStats(data.stats);
       await Promise.all([
-        isClientExecutiveAdmin(roleOverride ?? user?.role) ? loadMemories(roleOverride) : Promise.resolve(),
-        loadWallet(),
+        isClientExecutiveAdmin(roleOverride ?? targetUser?.role) ? loadMemories(roleOverride) : Promise.resolve(),
+        loadWallet(targetUser),
       ]);
     } catch {
       // ignore transient failure
@@ -315,12 +320,14 @@ export const App: React.FC = () => {
     await loadJournal();
   };
 
-  const reloadAllState = async (roleOverride?: UserProfile["role"]) => {
-    const isExec = isClientExecutiveAdmin(roleOverride ?? user?.role);
+  const reloadAllState = async (roleOverride?: UserProfile["role"], userOverride?: UserProfile | null) => {
+    const targetUser = userOverride ?? user;
+    const isExec = isClientExecutiveAdmin(roleOverride ?? targetUser?.role);
+    const hasPremium = isClientPremium(roleOverride ? { ...(targetUser || {}), role: roleOverride } : targetUser);
     try {
       const [jRes, wRes, nRes, cRes, sRes, mRes, aiRes] = await Promise.all([
-        fetchJsonWithWarmup("/api/journal"),
-        fetchJsonWithWarmup("/api/wallet"),
+        hasPremium ? fetchJsonWithWarmup("/api/journal") : Promise.resolve(null),
+        hasPremium ? fetchJsonWithWarmup("/api/wallet") : Promise.resolve(null),
         fetchJsonWithWarmup("/api/notifications"),
         fetchJsonWithWarmup("/api/connections"),
         isExec ? fetchJsonWithWarmup("/api/agent-sessions") : Promise.resolve(null),
@@ -328,11 +335,11 @@ export const App: React.FC = () => {
         isExec ? fetchJsonWithWarmup("/api/ai-providers") : Promise.resolve(null),
       ]);
 
-      if (jRes.ok) {
+      if (jRes?.ok) {
         setJournalEntries(jRes.data.entries || []);
         if (jRes.data.stats) setJournalStats(jRes.data.stats);
       }
-      if (wRes.ok) {
+      if (wRes?.ok) {
         if (wRes.data.wallet) {
           setWallet(wRes.data.wallet);
           setAccountBalance(wRes.data.wallet.balance);
@@ -438,7 +445,7 @@ export const App: React.FC = () => {
         }
         if (data.liveReadiness) setLiveReadiness(data.liveReadiness);
         if (data.user.onboardingCompleted) {
-          await reloadAllState(data.user.role);
+          await reloadAllState(data.user.role, data.user);
         }
       } catch {
         if (!cancelled) {
@@ -464,7 +471,7 @@ export const App: React.FC = () => {
     if (payload.liveReadiness) setLiveReadiness(payload.liveReadiness);
     setNav(pendingPaystackRef ? "membership" : "home");
     if (payload.user.onboardingCompleted) {
-      await reloadAllState(payload.user.role);
+      await reloadAllState(payload.user.role, payload.user);
     }
   };
 
@@ -477,7 +484,7 @@ export const App: React.FC = () => {
     }
     if (payload.liveReadiness) setLiveReadiness(payload.liveReadiness);
     setNav(pendingPaystackRef ? "membership" : "home");
-    await reloadAllState(payload.user.role);
+    await reloadAllState(payload.user.role, payload.user);
   };
 
   // Real-time Platform SSE (Signals, Community, DMs, Stream, Announcements)
@@ -880,31 +887,41 @@ export const App: React.FC = () => {
         {items.map((item) => {
           const Icon = item.icon;
           const active = nav === item.id;
+          const lockedForFree = Boolean(item.premiumOnly && !isPremium);
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => handleNavigate(item.id)}
-              className={`w-full min-h-[40px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap ${
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap ${
                 active
-                  ? "bg-dpx-teal text-black font-semibold"
+                  ? "bg-dpx-teal text-black font-semibold shadow-sm"
                   : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
               }`}
             >
-              <span className="flex items-center gap-2.5 truncate">
-                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-teal"}`} />
+              <span className="flex items-center gap-3 truncate">
+                <span
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${
+                    active
+                      ? "bg-black/15 text-black"
+                      : "bg-dpx-teal/12 text-dpx-teal"
+                  }`}
+                >
+                  <Icon className="w-4.5 h-4.5 stroke-[2.1]" />
+                </span>
                 <span className="truncate">{item.label}</span>
               </span>
-              {item.id === "journal" && journalStats.totalLogged > 0 && (
+              {lockedForFree ? (
+                <Lock className={`w-3.5 h-3.5 shrink-0 ${active ? "text-black/75" : "text-[#D6A63D]"}`} />
+              ) : item.id === "journal" && journalStats.totalLogged > 0 ? (
                 <span className={`text-xs font-mono tabular-nums ${active ? "text-black/80" : "text-neutral-400"}`}>
                   {journalStats.totalLogged}
                 </span>
-              )}
-              {item.id === "membership" && !isPremium && (
+              ) : item.id === "membership" && !isPremium ? (
                 <span className={`text-[10px] font-mono font-bold ${active ? "text-black" : "text-dpx-teal"}`}>
                   ₦5k
                 </span>
-              )}
+              ) : null}
             </button>
           );
         })}
@@ -986,25 +1003,13 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {isExec && (
-              <button
-                type="button"
-                onClick={() => setAiModalOpen(true)}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
-                title="Admin AI Provider Routing"
-              >
-                <Cpu className="w-3.5 h-3.5 text-dpx-teal" />
-                <span className="hidden md:inline">AI Routing</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="relative min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              className="relative min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Notifications"
             >
-              <Bell className={`w-3.5 h-3.5 ${unreadNotifCount > 0 ? "text-dpx-teal" : ""}`} />
+              <Bell className={`w-4.5 h-4.5 stroke-[2.1] ${unreadNotifCount > 0 ? "text-dpx-teal" : ""}`} />
               {unreadNotifCount > 0 && (
                 <span className="px-1.5 py-0.2 rounded-md bg-dpx-teal text-black text-[10px] font-mono font-bold tabular-nums leading-4">
                   {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
@@ -1015,19 +1020,19 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Toggle color theme"
             >
-              {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {dark ? <Sun className="w-4.5 h-4.5" /> : <Moon className="w-4.5 h-4.5" />}
             </button>
 
             <button
               type="button"
               onClick={() => setMoreSheetOpen((v) => !v)}
-              className="lg:hidden min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-semibold text-neutral-800 dark:text-white hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              className="lg:hidden min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-semibold text-neutral-800 dark:text-white hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Explore all DPX tools"
             >
-              <LayoutGrid className="w-3.5 h-3.5 text-dpx-teal" />
+              <LayoutGrid className="w-4.5 h-4.5 text-dpx-teal" />
               <span>Menu</span>
             </button>
 
@@ -1130,9 +1135,23 @@ export const App: React.FC = () => {
             />
           )}
 
-          {nav === "dpx_ai" && (
-            <StudentAiView user={user} onNavigate={handleNavigate} />
-          )}
+          {nav === "dpx_ai" &&
+            (isPremium ? (
+              <StudentAiView user={user} onNavigate={handleNavigate} />
+            ) : (
+              <PremiumGateCard
+                featureName="DPX AI Tutor"
+                headline="Your 24/7 Institutional ICT & SMC Study Assistant"
+                description="Ask unlimited chart structure, liquidity sweep, risk sizing, and execution questions tailored to your DPX Academy curriculum."
+                highlights={[
+                  "Unlimited interactive trading study threads",
+                  "ICT, Smart Money Concepts & risk discipline breakdowns",
+                  "Direct recommendations to exact DPX Academy lessons",
+                  "Step-by-step guidance from beginner to consistency",
+                ]}
+                onUpgrade={() => handleNavigate("membership")}
+              />
+            ))}
 
           {nav === "stream" && (
             <StreamView user={user} onNavigate={handleNavigate} />
@@ -1167,19 +1186,49 @@ export const App: React.FC = () => {
             />
           )}
 
-          {nav === "journal" && (
-            <PaperJournalView
-              entries={journalEntries}
-              stats={journalStats}
-              accountBalance={accountBalance}
-              wallet={wallet}
-              liveReadiness={liveReadiness}
-              onRefresh={() => loadJournal()}
-              onWalletUpdated={handleWalletUpdated}
-            />
-          )}
+          {nav === "journal" &&
+            (isPremium ? (
+              <PaperJournalView
+                entries={journalEntries}
+                stats={journalStats}
+                accountBalance={accountBalance}
+                wallet={wallet}
+                liveReadiness={liveReadiness}
+                onRefresh={() => loadJournal()}
+                onWalletUpdated={handleWalletUpdated}
+              />
+            ) : (
+              <PremiumGateCard
+                featureName="Paper Journal & Wallet"
+                headline="Track Every Trade With Live-Readiness Analytics"
+                description="Log simulated setups, monitor profit factor, consecutive losses, drawdown discipline, and unlock small-live capital readiness checks."
+                highlights={[
+                  "Real-time simulated paper wallet & PnL curve",
+                  "Aligned vs unaligned ICT win-rate analytics",
+                  "Automated Live-Readiness risk discipline score",
+                  "Full trade execution history synced to your account",
+                ]}
+                onUpgrade={() => handleNavigate("membership")}
+              />
+            ))}
 
-          {nav === "backtest" && <BacktestView />}
+          {nav === "backtest" &&
+            (isPremium ? (
+              <BacktestView />
+            ) : (
+              <PremiumGateCard
+                featureName="Backtest Lab"
+                headline="Validate Strategies Across Real Historical Market Data"
+                description="Run institutional ICT, FVG sweep, order block, and traditional backtests side-by-side before risking real capital."
+                highlights={[
+                  "Multi-strategy comparison across Crypto, Forex & Gold",
+                  "Full equity curve vs buy-and-hold benchmark",
+                  "Sharpe ratio, max drawdown, and profit factor metrics",
+                  "Exportable trade-by-trade execution logs",
+                ]}
+                onUpgrade={() => handleNavigate("membership")}
+              />
+            ))}
 
           {nav === "admin" && isStaff && (
             <AdminView
@@ -1259,19 +1308,25 @@ export const App: React.FC = () => {
                 .map((item) => {
                   const Icon = item.icon;
                   const active = nav === item.id;
+                  const lockedForFree = Boolean(item.premiumOnly && !isPremium);
                   return (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => handleNavigate(item.id)}
-                      className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 text-xs font-semibold cursor-pointer ${
+                      className={`p-3 rounded-2xl border text-left flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer ${
                         active
                           ? "bg-dpx-teal text-black border-dpx-teal"
                           : "border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-neutral-900 dark:text-white"
                       }`}
                     >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-teal"}`} />
-                      <span className="truncate">{item.label}</span>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className={`w-5 h-5 shrink-0 ${active ? "text-black" : "text-dpx-teal"}`} />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {lockedForFree && (
+                        <Lock className={`w-3.5 h-3.5 shrink-0 ${active ? "text-black/75" : "text-[#D6A63D]"}`} />
+                      )}
                     </button>
                   );
                 })}

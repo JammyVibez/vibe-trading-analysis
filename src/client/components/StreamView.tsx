@@ -5,6 +5,8 @@ import {
   Flag,
   Flame,
   Heart,
+  ImagePlus,
+  Loader2,
   Lock,
   MessageCircle,
   Play,
@@ -12,11 +14,18 @@ import {
   Send,
   Share2,
   Trophy,
+  Upload,
   UserCheck,
   UserPlus,
+  Video,
   X,
 } from "lucide-react";
-import { apiRequest, formatRoleLabel, isClientStaffRole } from "../apiClient";
+import {
+  apiRequest,
+  formatRoleLabel,
+  isClientStaffRole,
+  uploadMediaFromDevice,
+} from "../apiClient";
 import {
   CommunityMessageView,
   CommunitySpaceView,
@@ -24,10 +33,11 @@ import {
   StreamVideoView,
   UserProfile,
 } from "../types";
+import { MemberProfileModal } from "./MemberProfileModal";
 
 interface StreamViewProps {
   user: UserProfile;
-  onNavigate: (tab: PlatformViewTab) => void;
+  onNavigate: (tab: PlatformViewTab, context?: { threadId?: string }) => void;
 }
 
 const STREAM_TABS = [
@@ -86,16 +96,23 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
   const [followedAuthors, setFollowedAuthors] = useState<Record<string, boolean>>({});
   const [winComposerOpen, setWinComposerOpen] = useState(false);
   const [winText, setWinText] = useState("");
+  const [winImageUrl, setWinImageUrl] = useState("");
+  const [winVideoUrl, setWinVideoUrl] = useState("");
+  const [winUploading, setWinUploading] = useState(false);
   const [winSubmitting, setWinSubmitting] = useState(false);
 
-  // Staff video upload modal
+  // Staff video upload modal (device uploads)
   const [uploadOpen, setUploadOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newCaption, setNewCaption] = useState("");
   const [newVideoUrl, setNewVideoUrl] = useState("");
+  const [newThumbUrl, setNewThumbUrl] = useState("");
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [uploadingThumb, setUploadingThumb] = useState(false);
   const [newCategory, setNewCategory] =
     useState<StreamVideoView["category"]>("Educational");
   const [newTier, setNewTier] = useState<"free" | "premium">("free");
+  const [profileModalMemberId, setProfileModalMemberId] = useState<string | null>(null);
 
   const loadVideos = async (activeTab = tab) => {
     setLoading(true);
@@ -232,6 +249,38 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
     }
   };
 
+  const handleStreamVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingVideo(true);
+    setError(null);
+    try {
+      const asset = await uploadMediaFromDevice(file, "video");
+      setNewVideoUrl(asset.url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload video from device.");
+    } finally {
+      setUploadingVideo(false);
+    }
+  };
+
+  const handleStreamThumbUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingThumb(true);
+    setError(null);
+    try {
+      const asset = await uploadMediaFromDevice(file, "image");
+      setNewThumbUrl(asset.url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload thumbnail from device.");
+    } finally {
+      setUploadingThumb(false);
+    }
+  };
+
   const handlePublishVideo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newVideoUrl.trim()) return;
@@ -240,6 +289,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
         title: newTitle.trim(),
         caption: newCaption.trim(),
         videoUrl: newVideoUrl.trim(),
+        thumbnailUrl: newThumbUrl.trim() || undefined,
         category: newCategory,
         accessTier: newTier,
       });
@@ -248,6 +298,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
       setNewTitle("");
       setNewCaption("");
       setNewVideoUrl("");
+      setNewThumbUrl("");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -267,18 +318,46 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
     }
   };
 
+  const handleWinMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setWinUploading(true);
+    setError(null);
+    try {
+      const asset = await uploadMediaFromDevice(file, "any");
+      if (asset.mediaType === "video") {
+        setWinVideoUrl(asset.url);
+        setWinImageUrl("");
+      } else {
+        setWinImageUrl(asset.url);
+        setWinVideoUrl("");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload media from device.");
+    } finally {
+      setWinUploading(false);
+    }
+  };
+
   const handleShareWin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!storiesSpaceId || !winText.trim()) return;
+    if (!storiesSpaceId || (!winText.trim() && !winImageUrl && !winVideoUrl)) return;
     setWinSubmitting(true);
     try {
       const res = await apiRequest<{ message: CommunityMessageView }>(
         `/api/community/spaces/${storiesSpaceId}/messages`,
         "POST",
-        { text: winText.trim() }
+        {
+          text: winText.trim(),
+          imageUrl: winImageUrl || undefined,
+          videoUrl: winVideoUrl || undefined,
+        }
       );
       setStories((prev) => [res.message, ...prev]);
       setWinText("");
+      setWinImageUrl("");
+      setWinVideoUrl("");
       setWinComposerOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -461,9 +540,13 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                     <div className="relative z-10 mt-auto bg-gradient-to-t from-black/95 via-black/65 to-transparent p-4 pt-12 flex items-end justify-between gap-3">
                       <div className="min-w-0 space-y-2">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white truncate">
+                          <button
+                            type="button"
+                            onClick={() => setProfileModalMemberId(vid.creatorId)}
+                            className="text-xs font-bold text-white hover:text-[#17C6B8] truncate cursor-pointer"
+                          >
                             @{vid.creatorHandle}
-                          </span>
+                          </button>
                           {vid.creatorId !== user.id && (
                             <button
                               type="button"
@@ -587,7 +670,11 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                   className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-4 sm:p-5 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setProfileModalMemberId(st.userId)}
+                      className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
+                    >
                       {st.avatarUrl ? (
                         <img
                           src={st.avatarUrl}
@@ -605,7 +692,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                       )}
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-sm font-bold text-[#0D1016] dark:text-white truncate">
+                          <span className="text-sm font-bold text-[#0D1016] dark:text-white group-hover:text-[#17C6B8] truncate">
                             {st.userName}
                           </span>
                           {isStaffAuthor && (
@@ -619,7 +706,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                           {formatRoleLabel(st.userRole)}
                         </div>
                       </div>
-                    </div>
+                    </button>
 
                     {st.userId !== user.id && (
                       <button
@@ -658,6 +745,14 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                       alt="Member win screenshot"
                       referrerPolicy="no-referrer"
                       className="rounded-2xl max-h-72 object-cover border border-[#E3E7EE] dark:border-[#20242C]"
+                    />
+                  )}
+                  {st.videoUrl && (
+                    <video
+                      src={st.videoUrl}
+                      controls
+                      playsInline
+                      className="rounded-2xl max-h-72 w-full bg-black border border-[#E3E7EE] dark:border-[#20242C]"
                     />
                   )}
 
@@ -730,15 +825,51 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
             </div>
             <textarea
               rows={4}
-              required
               value={winText}
               onChange={(e) => setWinText(e.target.value)}
               placeholder="Share a disciplined setup, completed module, or learning milestone..."
               className="w-full rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] p-3.5 text-sm text-[#0D1016] dark:text-white focus:outline-none focus:border-[#17C6B8]"
             />
+
+            {(winImageUrl || winVideoUrl) ? (
+              <div className="relative rounded-2xl overflow-hidden border border-[#E3E7EE] dark:border-[#20242C] bg-black max-h-44">
+                {winVideoUrl ? (
+                  <video src={winVideoUrl} controls playsInline className="w-full max-h-44 object-contain" />
+                ) : (
+                  <img src={winImageUrl} alt="Story attachment" className="w-full max-h-44 object-cover" />
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWinImageUrl("");
+                    setWinVideoUrl("");
+                  }}
+                  className="absolute top-2 right-2 p-1 rounded-full bg-black/75 text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <label className="w-full py-3 px-4 rounded-2xl border border-dashed border-[#17C6B8]/40 bg-[#F8F9FB] dark:bg-[#161920] flex items-center justify-center gap-2 text-xs font-semibold text-[#0D1016] dark:text-white cursor-pointer hover:border-[#17C6B8]">
+                {winUploading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#17C6B8]" />
+                ) : (
+                  <ImagePlus className="w-4 h-4 text-[#17C6B8]" />
+                )}
+                <span>{winUploading ? "Uploading from device..." : "Attach Screenshot or Clip from Device"}</span>
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  disabled={winUploading}
+                  onChange={(e) => void handleWinMediaUpload(e)}
+                  className="hidden"
+                />
+              </label>
+            )}
+
             <button
               type="submit"
-              disabled={winSubmitting}
+              disabled={winSubmitting || winUploading || (!winText.trim() && !winImageUrl && !winVideoUrl)}
               className="w-full min-h-[44px] rounded-full bg-[#17C6B8] text-black text-xs font-bold cursor-pointer disabled:opacity-60"
             >
               {winSubmitting ? "Posting..." : "Post to Success Stories"}
@@ -826,14 +957,58 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               placeholder="Video title (e.g. Master Market Structure in 3 Minutes)"
               className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] px-3 text-xs"
             />
-            <input
-              type="url"
-              required
-              value={newVideoUrl}
-              onChange={(e) => setNewVideoUrl(e.target.value)}
-              placeholder="YouTube, Vimeo, or MP4 video URL"
-              className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] px-3 text-xs"
-            />
+
+            <div className="space-y-2">
+              <label className="w-full py-4 px-3 rounded-xl border border-dashed border-[#17C6B8]/45 bg-[#F8F9FB] dark:bg-[#161920] flex flex-col items-center justify-center gap-1.5 text-xs cursor-pointer hover:border-[#17C6B8]">
+                {uploadingVideo ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin text-[#17C6B8]" />
+                    <span>Uploading video from device...</span>
+                  </>
+                ) : newVideoUrl ? (
+                  <>
+                    <Video className="w-5 h-5 text-[#20B879]" />
+                    <span className="font-semibold text-[#20B879]">Video ready from device (tap to replace)</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-5 h-5 text-[#17C6B8]" />
+                    <span className="font-semibold">Select Stream Video from Device</span>
+                    <span className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">MP4, WEBM, MOV · max 24 MB</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="video/*"
+                  disabled={uploadingVideo}
+                  onChange={(e) => void handleStreamVideoUpload(e)}
+                  className="hidden"
+                />
+              </label>
+
+              <label className="w-full py-2.5 px-3 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] flex items-center justify-center gap-2 text-xs cursor-pointer hover:border-[#17C6B8]">
+                {uploadingThumb ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#17C6B8]" />
+                ) : (
+                  <ImagePlus className="w-4 h-4 text-[#17C6B8]" />
+                )}
+                <span>
+                  {uploadingThumb
+                    ? "Uploading cover..."
+                    : newThumbUrl
+                      ? "Cover image attached (tap to replace)"
+                      : "Optional: Upload Cover Thumbnail from Device"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingThumb}
+                  onChange={(e) => void handleStreamThumbUpload(e)}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={newCategory}
@@ -863,13 +1038,22 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
             />
             <button
               type="submit"
-              className="w-full min-h-[44px] rounded-xl bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
+              disabled={!newTitle.trim() || !newVideoUrl || uploadingVideo || uploadingThumb}
+              className="w-full min-h-[44px] rounded-xl bg-[#17C6B8] disabled:opacity-50 text-black text-xs font-bold cursor-pointer"
             >
               Publish to DPX Stream
             </button>
           </form>
         </div>
       )}
+
+      <MemberProfileModal
+        memberId={profileModalMemberId}
+        currentUserId={user.id}
+        onClose={() => setProfileModalMemberId(null)}
+        onSelectMember={(id) => setProfileModalMemberId(id)}
+        onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}
+      />
     </div>
   );
 };

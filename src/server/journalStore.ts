@@ -8,6 +8,7 @@ import { anyApi } from "convex/server";
 import {
   ALL_USER_ROLES,
   canAccessPremiumContent,
+  canAssignUserRoles,
   isExecutiveAdminRole,
   isStaffRole,
   normalizeUserRole,
@@ -1276,6 +1277,19 @@ export async function initMemoryStore(): Promise<void> {
         }
       }
       ensureInitialAdminAssigned(true);
+    }
+    const remoteFollows = (await convexClient
+      .query(anyApi.platformTables.listFollows, {})
+      .catch(() => [])) as Array<{ followerId?: string; followingId?: string }>;
+    if (Array.isArray(remoteFollows)) {
+      for (const rel of remoteFollows) {
+        if (rel?.followerId && rel?.followingId) {
+          const follower = usersById.get(rel.followerId);
+          if (follower && !follower.followedUserIds.includes(rel.followingId)) {
+            follower.followedUserIds.push(rel.followingId);
+          }
+        }
+      }
     }
     if (Array.isArray(remoteAuthSessions)) {
       for (const s of remoteAuthSessions) {
@@ -3870,7 +3884,10 @@ export function awardUserXp(userId: string, delta: number): UserProfile | null {
   return sanitizeUser(rec);
 }
 
-export function toggleFollowUser(userId: string, targetUserId: string): { followedUserIds: string[]; following: boolean } {
+export function toggleFollowUser(
+  userId: string,
+  targetUserId: string
+): { followedUserIds: string[]; following: boolean; followersCount: number } {
   const rec = usersById.get(userId);
   if (!rec) throw new Error("User not found.");
   if (userId === targetUserId) throw new Error("You cannot follow yourself.");
@@ -3883,10 +3900,22 @@ export function toggleFollowUser(userId: string, targetUserId: string): { follow
   } else {
     rec.followedUserIds = [...rec.followedUserIds, targetUserId];
   }
-  rec.updatedAt = new Date().toISOString();
+  const now = new Date().toISOString();
+  rec.updatedAt = now;
   saveLocalState();
   syncUserToConvex(rec);
-  return { followedUserIds: [...rec.followedUserIds], following: !exists };
+  if (convexClient) {
+    fireConvexWrite(() =>
+      convexClient!.mutation(anyApi.platformTables.setUserFollow, {
+        followerId: userId,
+        followingId: targetUserId,
+        following: !exists,
+        createdAt: now,
+      })
+    );
+  }
+  const followersCount = getRealUsers().filter((u) => u.followedUserIds.includes(targetUserId)).length;
+  return { followedUserIds: [...rec.followedUserIds], following: !exists, followersCount };
 }
 
 export function toggleClassReminder(userId: string, classId: string): { remindedClassIds: string[]; reminded: boolean } {
@@ -4005,6 +4034,75 @@ export function listTeamMembersPublic(): TeamContactMember[] {
     });
 }
 
+function mapCompactMemberNode(u: StoredUserRecord) {
+  return {
+    id: u.id,
+    displayName: u.displayName,
+    handle: u.handle,
+    role: u.role,
+    membershipTier: u.membershipTier,
+    teamTitle: u.teamTitle,
+    avatarColor: u.avatarColor,
+    avatarUrl: u.avatarUrl,
+  };
+}
+
+export function listPublicMemberDirectory(viewerId?: string, queryText?: string) {
+  const viewer = viewerId ? usersById.get(viewerId) : undefined;
+  const q = (queryText || "").trim().toLowerCase();
+  const realUsers = getRealUsers();
+
+  return realUsers
+    .filter((u) => {
+      if (!q) return true;
+      return (
+        u.displayName.toLowerCase().includes(q) ||
+        u.handle.toLowerCase().includes(q) ||
+        (u.teamTitle || "").toLowerCase().includes(q) ||
+        u.bio.toLowerCase().includes(q)
+      );
+    })
+    .map((u) => {
+      const safe = sanitizeUser(u);
+      const isSelf = viewerId === safe.id;
+      const isViewerStaff = viewer ? isStaffRole(viewer.role) : false;
+      const isPrivate = !safe.privacySettings.showProfilePublicly && !isSelf && !isViewerStaff;
+      const followersCount = realUsers.filter((other) => other.followedUserIds.includes(safe.id)).length;
+      const followingCount = safe.followedUserIds.filter((fid) => usersById.has(fid)).length;
+
+      return {
+        id: safe.id,
+        displayName: safe.displayName,
+        handle: safe.handle,
+        role: safe.role,
+        membershipTier: safe.membershipTier,
+        teamTitle: safe.teamTitle,
+        teamAvailability: safe.teamAvailability,
+        avatarColor: safe.avatarColor,
+        avatarUrl: safe.avatarUrl,
+        bio: isPrivate ? "Private DPX member profile" : safe.bio,
+        experienceLevel: safe.experienceLevel,
+        xpPoints: isPrivate ? 0 : safe.xpPoints,
+        streakDays: isPrivate ? 0 : safe.streakDays,
+        isPrivate,
+        allowDirectMessages: isPrivate
+          ? isStaffRole(safe.role)
+          : safe.privacySettings.allowDirectMessages || isStaffRole(safe.role),
+        isFollowing: Boolean(viewer?.followedUserIds.includes(safe.id)),
+        followsMe: Boolean(viewerId && safe.followedUserIds.includes(viewerId)),
+        followersCount,
+        followingCount,
+      };
+    })
+    .sort((a, b) => {
+      const aStaff = isStaffRole(a.role) ? 1 : 0;
+      const bStaff = isStaffRole(b.role) ? 1 : 0;
+      if (aStaff !== bStaff) return bStaff - aStaff;
+      return b.xpPoints - a.xpPoints || b.followersCount - a.followersCount;
+    })
+    .slice(0, 80);
+}
+
 export function getPublicMemberProfile(targetUserId: string, viewerId?: string) {
   const target = usersById.get(targetUserId);
   if (!target || target.id === DEFAULT_USER_ID) return null;
@@ -4012,6 +4110,11 @@ export function getPublicMemberProfile(targetUserId: string, viewerId?: string) 
   const viewer = viewerId ? usersById.get(viewerId) : undefined;
   const isSelf = viewerId === safe.id;
   const isViewerStaff = viewer ? isStaffRole(viewer.role) : false;
+  const realUsers = getRealUsers();
+  const followers = realUsers.filter((u) => u.followedUserIds.includes(safe.id));
+  const following = safe.followedUserIds
+    .map((fid) => usersById.get(fid))
+    .filter((u): u is StoredUserRecord => Boolean(u && u.id !== DEFAULT_USER_ID));
 
   if (!safe.privacySettings.showProfilePublicly && !isSelf && !isViewerStaff) {
     return {
@@ -4019,20 +4122,26 @@ export function getPublicMemberProfile(targetUserId: string, viewerId?: string) 
       displayName: safe.displayName,
       handle: safe.handle,
       role: safe.role,
+      membershipTier: safe.membershipTier,
+      teamTitle: safe.teamTitle,
+      teamAvailability: safe.teamAvailability,
       avatarColor: safe.avatarColor,
       avatarUrl: safe.avatarUrl,
       isPrivate: true,
-      allowDirectMessages: false,
+      allowDirectMessages: isStaffRole(safe.role),
       xpPoints: 0,
       streakDays: 0,
       learningInterests: [],
       bio: "This student has set their profile to private.",
       isFollowing: Boolean(viewer?.followedUserIds.includes(safe.id)),
-      followersCount: 0,
+      followsMe: Boolean(viewerId && safe.followedUserIds.includes(viewerId)),
+      followersCount: followers.length,
+      followingCount: 0,
+      followersList: [],
+      followingList: [],
     };
   }
 
-  const followersCount = getRealUsers().filter((u) => u.followedUserIds.includes(safe.id)).length;
   return {
     id: safe.id,
     displayName: safe.displayName,
@@ -4040,6 +4149,7 @@ export function getPublicMemberProfile(targetUserId: string, viewerId?: string) 
     role: safe.role,
     membershipTier: safe.membershipTier,
     teamTitle: safe.teamTitle,
+    teamAvailability: safe.teamAvailability,
     avatarColor: safe.avatarColor,
     avatarUrl: safe.avatarUrl,
     bio: safe.bio,
@@ -4050,7 +4160,11 @@ export function getPublicMemberProfile(targetUserId: string, viewerId?: string) 
     isPrivate: false,
     allowDirectMessages: safe.privacySettings.allowDirectMessages || isStaffRole(safe.role),
     isFollowing: Boolean(viewer?.followedUserIds.includes(safe.id)),
-    followersCount,
+    followsMe: Boolean(viewerId && safe.followedUserIds.includes(viewerId)),
+    followersCount: followers.length,
+    followingCount: following.length,
+    followersList: followers.slice(0, 30).map(mapCompactMemberNode),
+    followingList: following.slice(0, 30).map(mapCompactMemberNode),
     createdAt: safe.createdAt,
   };
 }
@@ -4206,8 +4320,8 @@ export function setUserRoleByAdmin(
   teamMeta?: { teamTitle?: string; teamAvailability?: "Online" | "Away" | "Offline"; teamBio?: string }
 ): { user: UserProfile; overview: AdminOverviewData } {
   const actor = usersById.get(actingAdminId);
-  if (!actor || !isExecutiveAdminRole(actor.role)) {
-    throw new Error("Executive admin privileges required.");
+  if (!actor || !canAssignUserRoles(actor.role)) {
+    throw new Error("Super Admin privileges required to assign or modify user roles.");
   }
   if (!ALL_USER_ROLES.includes(nextRole)) {
     throw new Error(`Invalid role '${nextRole}'.`);
@@ -4216,8 +4330,8 @@ export function setUserRoleByAdmin(
   if (!target || target.id === DEFAULT_USER_ID) {
     throw new Error("Target user account was not found.");
   }
-  if (target.id === actor.id && !isExecutiveAdminRole(nextRole)) {
-    throw new Error("You cannot remove your own executive admin privileges while signed in.");
+  if (target.id === actor.id && nextRole !== "super_admin") {
+    throw new Error("You cannot demote your own Super Admin role while signed in.");
   }
   if (target.role === "super_admin" && nextRole !== "super_admin") {
     const superCount = getRealUsers().filter((u) => u.role === "super_admin").length;

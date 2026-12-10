@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as platformTables from "../platformTables.js";
 import type * as tradingMemory from "../tradingMemory.js";
 
 import type {
@@ -17,6 +18,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  platformTables: typeof platformTables;
   tradingMemory: typeof tradingMemory;
 }>;
 

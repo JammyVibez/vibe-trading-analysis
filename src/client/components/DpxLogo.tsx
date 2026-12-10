@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 
 interface DpxLogoProps {
   size?: "sm" | "md" | "lg" | "xl";
@@ -15,6 +15,9 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
   compact = false,
   stacked = false,
 }) => {
+  const uniqueId = useId().replace(/:/g, "");
+  const gradId = `dpxBrandGrad-${uniqueId}`;
+
   const boxSize =
     size === "xl"
       ? "w-16 h-16"
@@ -42,27 +45,27 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="dpxBrandGrad" x1="6" y1="38" x2="42" y2="8" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradId} x1="6" y1="38" x2="42" y2="8" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#0B847A" />
           <stop offset="50%" stopColor="#17C6B8" />
           <stop offset="100%" stopColor="#5EEAD4" />
         </linearGradient>
       </defs>
       {/* Rising candlesticks / bars */}
-      <rect x="8" y="27" width="5" height="11" rx="1.2" fill="url(#dpxBrandGrad)" fillOpacity="0.82" />
-      <rect x="16" y="22" width="5" height="16" rx="1.2" fill="url(#dpxBrandGrad)" fillOpacity="0.92" />
-      <rect x="24" y="16" width="5" height="22" rx="1.2" fill="url(#dpxBrandGrad)" />
+      <rect x="8" y="27" width="5" height="11" rx="1.2" fill={`url(#${gradId})`} fillOpacity="0.82" />
+      <rect x="16" y="22" width="5" height="16" rx="1.2" fill={`url(#${gradId})`} fillOpacity="0.92" />
+      <rect x="24" y="16" width="5" height="22" rx="1.2" fill={`url(#${gradId})`} />
       {/* Bold sweeping arrow */}
       <path
         d="M7 28L18 19L24 23L39 9"
-        stroke="url(#dpxBrandGrad)"
+        stroke={`url(#${gradId})`}
         strokeWidth="3.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M30 9H39V18"
-        stroke="url(#dpxBrandGrad)"
+        stroke={`url(#${gradId})`}
         strokeWidth="3.6"
         strokeLinecap="round"
         strokeLinejoin="round"
