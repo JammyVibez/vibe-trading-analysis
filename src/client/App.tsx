@@ -15,10 +15,10 @@ import {
   LogOut,
   MessageSquare,
   Moon,
-  Play,
   ShieldCheck,
   Sparkles,
   Sun,
+  Trophy,
   User as UserIcon,
   Users,
   X,
@@ -51,6 +51,7 @@ import { PaperJournalView } from "./components/PaperJournalView";
 import { PreAuthOnboarding, PreAuthOnboardingData } from "./components/PreAuthOnboarding";
 import { PremiumGateCard } from "./components/PremiumGateCard";
 import { ProfileSettingsView } from "./components/ProfileSettingsView";
+import { RoleBadge } from "./components/RoleBadge";
 import { SignalsCentreView } from "./components/SignalsCentreView";
 import { StreamView } from "./components/StreamView";
 import { StudentAiView } from "./components/StudentAiView";
@@ -89,7 +90,7 @@ const NAV_ITEMS: Array<{
   { id: "academy", label: "DPX Academy", group: "main", icon: GraduationCap },
   { id: "challenges", label: "Challenges", group: "main", icon: Award },
   { id: "dpx_ai", label: "DPX AI", group: "main", icon: Sparkles, premiumOnly: true },
-  { id: "stream", label: "DPX Stream", group: "main", icon: Play },
+  { id: "stream", label: "Success Stories", group: "main", icon: Trophy },
   { id: "team_dm", label: "DPX Team & DMs", group: "main", icon: MessageSquare },
   { id: "journal", label: "Paper Journal", group: "tools", icon: BookOpenCheck, premiumOnly: true },
   { id: "backtest", label: "Backtest Lab", group: "tools", icon: Activity, premiumOnly: true },
@@ -105,7 +106,7 @@ const MOBILE_BAR_TABS: Array<{
 }> = [
   { id: "home", label: "Home", icon: Home },
   { id: "community", label: "Messages", icon: MessageSquare },
-  { id: "stream", label: "Stream", icon: Play },
+  { id: "stream", label: "Stories", icon: Trophy },
   { id: "academy", label: "Academy", icon: BookOpen },
   { id: "challenges", label: "Challenges", icon: Award },
 ];
@@ -966,8 +967,15 @@ export const App: React.FC = () => {
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
-                {user.displayName}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
+                  {user.displayName}
+                </span>
+                <RoleBadge
+                  role={user.role}
+                  membershipTier={user.membershipTier}
+                  premiumExpiresAt={user.premiumExpiresAt}
+                />
               </div>
               <div className="text-[11px] text-neutral-500 dark:text-dpx-muted truncate tabular-nums">
                 {formatRoleLabel(user.role)} · {user.xpPoints ?? 0} XP

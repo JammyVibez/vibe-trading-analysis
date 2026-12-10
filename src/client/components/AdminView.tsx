@@ -6,20 +6,22 @@ import {
   BookOpen,
   Brain,
   CandlestickChart,
+  Check,
   CheckCircle2,
   Compass,
   Cpu,
   CreditCard,
+  Edit3,
   FileText,
   Film,
   FlaskConical,
   History,
   ImagePlus,
   Loader2,
+  Lock,
   Megaphone,
   MessageSquare,
   MessageSquarePlus,
-  Play,
   Radio,
   RefreshCw,
   Search,
@@ -29,7 +31,6 @@ import {
   Sparkles,
   Trash2,
   Trophy,
-  Upload,
   Users,
   Video,
   X,
@@ -55,6 +56,8 @@ import {
   AgentSession,
   AiProviderStatusResponse,
   CommunityMessageView,
+  CommunityPostPermission,
+  CommunitySpaceView,
   ConfluenceReport,
   ContentReportView,
   DirectMessageView,
@@ -78,6 +81,7 @@ import { IctAnalysisView } from "./IctAnalysisView";
 import { MemoryView } from "./MemoryView";
 import { QuantStudioView } from "./QuantStudioView";
 import { ReportsHistoryView } from "./ReportsHistoryView";
+import { RoleBadge } from "./RoleBadge";
 import { UnifiedAiStudio } from "./UnifiedAiStudio";
 
 export interface AdminViewProps {
@@ -125,6 +129,7 @@ const ALL_ROLES: UserRole[] = [
   "super_admin",
   "admin",
   "ceo",
+  "investor",
   "instructor",
   "premium_student",
   "free_student",
@@ -200,6 +205,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [courses, setCourses] = useState<AcademyCourseSummary[]>([]);
   const [classes, setClasses] = useState<UpcomingClassItem[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState("");
+  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
+  const [bulkDeletingCourses, setBulkDeletingCourses] = useState(false);
   const [courseModules, setCourseModules] = useState<AcademyModuleItem[]>([]);
   const [courseLessons, setCourseLessons] = useState<AcademyLessonItem[]>([]);
   const [cTitle, setCTitle] = useState("");
@@ -227,14 +234,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [clsJoinUrl, setClsJoinUrl] = useState("");
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
 
-  // Moderation & Spaces
+  // Moderation & Channels
+  const [communitySpaces, setCommunitySpaces] = useState<CommunitySpaceView[]>([]);
   const [reports, setReports] = useState<ContentReportView[]>([]);
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
   const [spaceName, setSpaceName] = useState("");
   const [spaceCategory, setSpaceCategory] = useState<"General" | "Learning" | "Market Analysis" | "Announcements" | "Success Stories" | "Premium">("General");
   const [spaceDesc, setSpaceDesc] = useState("");
   const [spaceTier, setSpaceTier] = useState<"all" | "premium">("all");
-  const [spacePerm, setSpacePerm] = useState<"all" | "staff">("all");
+  const [spacePerm, setSpacePerm] = useState<CommunityPostPermission>("all");
+  const [spaceAvatarUrl, setSpaceAvatarUrl] = useState("");
+  const [uploadingSpaceAvatar, setUploadingSpaceAvatar] = useState(false);
+
+  // Edit existing channel modal/card state
+  const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
+  const [editSpaceName, setEditSpaceName] = useState("");
+  const [editSpaceDesc, setEditSpaceDesc] = useState("");
+  const [editSpaceNotice, setEditSpaceNotice] = useState("");
+  const [editSpaceAvatar, setEditSpaceAvatar] = useState("");
+  const [editSpaceTier, setEditSpaceTier] = useState<"all" | "premium">("all");
+  const [editSpacePerm, setEditSpacePerm] = useState<CommunityPostPermission>("all");
+  const [uploadingEditSpaceAvatar, setUploadingEditSpaceAvatar] = useState(false);
+  const [savingSpace, setSavingSpace] = useState(false);
 
   // Staff Inbox & Team status
   const [inboxThreads, setInboxThreads] = useState<DirectThreadView[]>([]);
@@ -247,7 +268,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   );
   const [teamBio, setTeamBio] = useState(currentUser.teamBio || "");
 
-  // Content Hub: Stream, Announcements, Challenges
+  // Content Hub: Announcements, Challenges
   const [announcements, setAnnouncements] = useState<PlatformAnnouncementView[]>([]);
   const [annTitle, setAnnTitle] = useState("");
   const [annBody, setAnnBody] = useState("");
@@ -257,14 +278,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [annPinned, setAnnPinned] = useState(false);
 
   const [streamVideos, setStreamVideos] = useState<StreamVideoView[]>([]);
-  const [vidTitle, setVidTitle] = useState("");
-  const [vidCategory, setVidCategory] = useState<StreamVideoView["category"]>("Educational");
-  const [vidUrl, setVidUrl] = useState("");
-  const [vidThumbUrl, setVidThumbUrl] = useState("");
-  const [uploadingStreamVideo, setUploadingStreamVideo] = useState(false);
-  const [uploadingStreamThumb, setUploadingStreamThumb] = useState(false);
-  const [vidCaption, setVidCaption] = useState("");
-  const [vidTier, setVidTier] = useState<"free" | "premium">("free");
 
   const [challenges, setChallenges] = useState<LearningChallengeView[]>([]);
   const [chTitle, setChTitle] = useState("");
@@ -303,23 +316,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     else setRefreshing(true);
     setError(null);
     try {
-      const [
-        ovRes,
-        anRes,
-        sigRes,
-        acRes,
-        repRes,
-        dmRes,
-        annRes,
-        stRes,
-        chRes,
-        txRes,
-        subRes,
-        gRes,
-        medRes,
-        admStoriesRes,
-        admCommRes,
-      ] = await Promise.all([
+      const results = await Promise.allSettled([
         fetchJsonWithWarmup<AdminOverviewData & { detail?: string }>("/api/admin/overview"),
         fetchJsonWithWarmup<{ analytics: AdminPlatformAnalytics }>("/api/admin/analytics"),
         fetchJsonWithWarmup<{ signals: AdminSignalRecord[] }>("/api/admin/signals"),
@@ -339,44 +336,74 @@ export const AdminView: React.FC<AdminViewProps> = ({
         fetchJsonWithWarmup<{ media: AdminMediaAssetView[] }>("/api/admin/media"),
         fetchJsonWithWarmup<{ stories: StoryItemView[] }>("/api/admin/stories"),
         fetchJsonWithWarmup<{ messages: CommunityMessageView[] }>("/api/admin/community/messages"),
+        fetchJsonWithWarmup<{ spaces: CommunitySpaceView[] }>("/api/community/spaces"),
       ]);
 
-      if (ovRes.ok && Array.isArray(ovRes.data?.users)) setOverview(ovRes.data);
-      else if (!ovRes.ok) {
-        setError(ovRes.data?.detail || "Could not load registered users list.");
+      const unwrap = <T,>(idx: number) => {
+        const item = results[idx];
+        return item && item.status === "fulfilled" ? (item.value as { ok: boolean; status: number; data: T }) : null;
+      };
+
+      const ovRes = unwrap<AdminOverviewData & { detail?: string }>(0);
+      const anRes = unwrap<{ analytics: AdminPlatformAnalytics }>(1);
+      const sigRes = unwrap<{ signals: AdminSignalRecord[] }>(2);
+      const acRes = unwrap<{ courses: AcademyCourseSummary[]; classes: UpcomingClassItem[] }>(3);
+      const repRes = unwrap<{ reports: ContentReportView[] }>(4);
+      const dmRes = unwrap<{ threads: DirectThreadView[] }>(5);
+      const annRes = unwrap<{ announcements: PlatformAnnouncementView[] }>(6);
+      const stRes = unwrap<{ videos: StreamVideoView[] }>(7);
+      const chRes = unwrap<{ challenges: LearningChallengeView[] }>(8);
+      const txRes = unwrap<{ transactions: PaystackTransactionView[] }>(9);
+      const subRes = unwrap<{ paystackConfigured?: boolean }>(10);
+      const gRes = unwrap<{ configured?: boolean; hasResendEmail?: boolean }>(11);
+      const medRes = unwrap<{ media: AdminMediaAssetView[] }>(12);
+      const admStoriesRes = unwrap<{ stories: StoryItemView[] }>(13);
+      const admCommRes = unwrap<{ messages: CommunityMessageView[] }>(14);
+      const spRes = unwrap<{ spaces: CommunitySpaceView[] }>(15);
+
+      if (ovRes?.ok && Array.isArray(ovRes.data?.users)) {
+        setOverview(ovRes.data);
+      } else {
+        setError(ovRes?.data?.detail || "Could not load registered users list. Click Retry Fetch Users.");
       }
 
-      if (anRes.ok && anRes.data?.analytics) setAnalytics(anRes.data.analytics);
-      if (sigRes.ok && sigRes.data?.signals) setSignals(sigRes.data.signals);
-      if (acRes.ok && acRes.data) {
+      if (anRes?.ok && anRes.data?.analytics) setAnalytics(anRes.data.analytics);
+      if (sigRes?.ok && sigRes.data?.signals) setSignals(sigRes.data.signals);
+      if (acRes?.ok && acRes.data) {
         const list = acRes.data.courses || [];
         setCourses(list);
         setClasses(acRes.data.classes || []);
+        setSelectedCourseIds((prev) => prev.filter((id) => list.some((c) => c.id === id)));
         if (list.length > 0) {
           setSelectedCourseId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0].id));
+        } else {
+          setSelectedCourseId("");
         }
       }
-      if (repRes.ok && repRes.data?.reports) setReports(repRes.data.reports);
-      if (dmRes.ok && dmRes.data?.threads) {
+      if (repRes?.ok && repRes.data?.reports) setReports(repRes.data.reports);
+      if (dmRes?.ok && dmRes.data?.threads) {
         const th = dmRes.data.threads;
         setInboxThreads(th);
         if (th.length > 0 && !activeThreadId) setActiveThreadId(th[0].id);
       }
-      if (annRes.ok && annRes.data?.announcements) setAnnouncements(annRes.data.announcements);
-      if (stRes.ok && stRes.data?.videos) setStreamVideos(stRes.data.videos);
-      if (chRes.ok && chRes.data?.challenges) setChallenges(chRes.data.challenges);
-      if (txRes.ok && txRes.data?.transactions) setTransactions(txRes.data.transactions);
-      if (subRes.ok) setPaystackConfigured(Boolean(subRes.data?.paystackConfigured));
-      if (gRes.ok) {
+      if (annRes?.ok && annRes.data?.announcements) setAnnouncements(annRes.data.announcements);
+      if (stRes?.ok && stRes.data?.videos) setStreamVideos(stRes.data.videos);
+      if (chRes?.ok && chRes.data?.challenges) setChallenges(chRes.data.challenges);
+      if (txRes?.ok && txRes.data?.transactions) setTransactions(txRes.data.transactions);
+      if (subRes?.ok) setPaystackConfigured(Boolean(subRes.data?.paystackConfigured));
+      if (gRes?.ok) {
         setGoogleConfigured(Boolean(gRes.data?.configured));
         setResendConfigured(Boolean(gRes.data?.hasResendEmail));
       }
-      if (medRes.ok && Array.isArray(medRes.data?.media)) setMediaAssets(medRes.data.media);
-      if (admStoriesRes.ok && Array.isArray(admStoriesRes.data?.stories)) {
+      if (medRes?.ok && Array.isArray(medRes.data?.media)) setMediaAssets(medRes.data.media);
+      if (admStoriesRes?.ok && Array.isArray(admStoriesRes.data?.stories)) {
         setAdminStories(admStoriesRes.data.stories);
       }
-      if (admCommRes.ok && Array.isArray(admCommRes.data?.messages)) {
+      if (admCommRes?.ok && Array.isArray(admCommRes.data?.messages)) {
         setAdminCommunityMsgs(admCommRes.data.messages);
+      }
+      if (spRes?.ok && Array.isArray(spRes.data?.spaces)) {
+        setCommunitySpaces(spRes.data.spaces);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -649,10 +676,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleDeleteCourse = async (courseId: string) => {
     try {
       await apiRequest(`/api/admin/academy/courses/${encodeURIComponent(courseId)}`, "DELETE");
+      setSelectedCourseIds((prev) => prev.filter((id) => id !== courseId));
       await loadAllAdminData(true);
       flashNotice("Course deleted.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const toggleSelectCourseId = (courseId: string) => {
+    setSelectedCourseIds((prev) =>
+      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [...prev, courseId]
+    );
+  };
+
+  const handleBulkDeleteCourses = async () => {
+    if (selectedCourseIds.length === 0) return;
+    setBulkDeletingCourses(true);
+    try {
+      const res = await apiRequest<{ deletedCount: number }>(
+        "/api/admin/academy/courses/bulk-delete",
+        "POST",
+        { courseIds: selectedCourseIds }
+      );
+      setSelectedCourseIds([]);
+      await loadAllAdminData(true);
+      flashNotice(`Deleted ${res.deletedCount} selected course(s).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBulkDeletingCourses(false);
     }
   };
 
@@ -751,7 +804,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  // --- Moderation & Community Spaces ---
+  // --- Moderation & Community Channels ---
   const handleCreateSpace = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -759,14 +812,54 @@ export const AdminView: React.FC<AdminViewProps> = ({
         name: spaceName,
         category: spaceCategory,
         description: spaceDesc,
+        avatarUrl: spaceAvatarUrl || undefined,
         accessTier: spaceTier,
         postPermission: spacePerm,
       });
       setSpaceName("");
       setSpaceDesc("");
-      flashNotice("Community space created.");
+      setSpaceAvatarUrl("");
+      await loadAllAdminData(true);
+      flashNotice("Community channel created.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const openEditSpace = (spc: CommunitySpaceView) => {
+    setEditingSpaceId(spc.id);
+    setEditSpaceName(spc.name);
+    setEditSpaceDesc(spc.description || "");
+    setEditSpaceNotice(spc.pinnedNotice || "");
+    setEditSpaceAvatar(spc.avatarUrl || "");
+    setEditSpaceTier(spc.accessTier === "premium" ? "premium" : "all");
+    setEditSpacePerm(spc.postPermission);
+  };
+
+  const handleSaveEditSpace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSpaceId) return;
+    setSavingSpace(true);
+    try {
+      const res = await apiRequest<{ space: CommunitySpaceView }>(
+        `/api/admin/community/spaces/${encodeURIComponent(editingSpaceId)}`,
+        "PATCH",
+        {
+          name: editSpaceName.trim(),
+          description: editSpaceDesc.trim(),
+          pinnedNotice: editSpaceNotice.trim() || null,
+          avatarUrl: editSpaceAvatar.trim() || null,
+          accessTier: editSpaceTier,
+          postPermission: editSpacePerm,
+        }
+      );
+      setCommunitySpaces((prev) => prev.map((s) => (s.id === editingSpaceId ? res.space : s)));
+      setEditingSpaceId(null);
+      flashNotice(`Updated channel #${res.space.name}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingSpace(false);
     }
   };
 
@@ -896,32 +989,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const handlePublishStream = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!vidUrl) {
-      setError("Please upload a video from your device first.");
-      return;
-    }
-    try {
-      await apiRequest("/api/stream/videos", "POST", {
-        title: vidTitle,
-        category: vidCategory,
-        videoUrl: vidUrl,
-        thumbnailUrl: vidThumbUrl || undefined,
-        caption: vidCaption,
-        accessTier: vidTier,
-      });
-      setVidTitle("");
-      setVidUrl("");
-      setVidThumbUrl("");
-      setVidCaption("");
-      await loadAllAdminData(true);
-      flashNotice("Stream video published.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleAddQuizQuestion = () => {
     const opts = [qOptA, qOptB, qOptC, qOptD].map((s) => s.trim()).filter(Boolean);
     if (!qPrompt.trim() || opts.length < 2) {
@@ -1045,6 +1112,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
     return users.filter((u) => {
       if (roleFilter === "staff" && !["super_admin", "admin", "ceo", "instructor"].includes(u.role)) {
         return false;
+      } else if (roleFilter === "investor" && u.role !== "investor") {
+        return false;
       } else if (roleFilter === "premium" && u.membershipTier !== "premium") {
         return false;
       } else if (roleFilter === "free" && u.membershipTier !== "free") {
@@ -1079,7 +1148,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     { id: "academy", label: "Academy & Classes", icon: BookOpen, badge: courses.length },
     {
       id: "moderation",
-      label: "Moderation",
+      label: "Channels & Mod",
       icon: ShieldAlert,
       badge: reports.filter((r) => r.status === "open").length,
     },
@@ -1089,7 +1158,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       icon: MessageSquare,
       badge: analytics?.openSupportThreadsCount,
     },
-    { id: "content_hub", label: "Stream & Quizzes", icon: Trophy },
+    { id: "content_hub", label: "Announcements & Quizzes", icon: Trophy },
     { id: "system_ai", label: "AI Providers & Secrets", icon: Cpu, execOnly: true },
   ];
 
@@ -1381,8 +1450,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     {filteredUsers.slice(0, 15).map((u) => (
                       <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
                         <td className="py-2.5 px-4">
-                          <div className="font-semibold text-neutral-950 dark:text-white">
-                            {u.displayName} {u.id === currentUser.id && <span className="text-dpx-teal font-mono">(You)</span>}
+                          <div className="font-semibold text-neutral-950 dark:text-white inline-flex items-center gap-1.5 flex-wrap">
+                            <span>{u.displayName}</span>
+                            <RoleBadge
+                              role={u.role}
+                              membershipTier={u.membershipTier}
+                              premiumExpiresAt={u.premiumExpiresAt}
+                            />
+                            {u.id === currentUser.id && <span className="text-dpx-teal font-mono text-[11px]">(You)</span>}
                           </div>
                           <div className="text-[11px] text-neutral-500">@{u.handle} · {u.email}</div>
                         </td>
@@ -2070,18 +2145,37 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           <div className="lg:col-span-7 space-y-4">
             <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
                   Courses ({courses.length})
                 </h3>
-                {selectedCourseId && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteCourse(selectedCourseId)}
-                    className="text-xs text-rose-500 hover:underline cursor-pointer"
-                  >
-                    Delete Selected Course
-                  </button>
+                {courses.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedCourseIds((prev) =>
+                          prev.length === courses.length ? [] : courses.map((c) => c.id)
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[11px] font-semibold hover:border-dpx-teal cursor-pointer"
+                    >
+                      {selectedCourseIds.length === courses.length ? "Clear Selection" : "Select All"}
+                    </button>
+                    {selectedCourseIds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={bulkDeletingCourses}
+                        onClick={() => void handleBulkDeleteCourses()}
+                        className="px-3 py-1 rounded-lg bg-rose-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        {bulkDeletingCourses
+                          ? "Deleting..."
+                          : `Delete Selected (${selectedCourseIds.length})`}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -2089,17 +2183,57 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <p className="text-neutral-500">Create your first course to add modules and lessons.</p>
               ) : (
                 <>
-                  <select
-                    value={selectedCourseId}
-                    onChange={(e) => setSelectedCourseId(e.target.value)}
-                    className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold"
-                  >
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.title} ({c.accessTier} · {c.lessonCount} lessons)
-                      </option>
-                    ))}
-                  </select>
+                  <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                    {courses.map((c) => {
+                      const checked = selectedCourseIds.includes(c.id);
+                      const isActive = selectedCourseId === c.id;
+                      return (
+                        <div
+                          key={c.id}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition ${
+                            isActive
+                              ? "border-dpx-teal bg-dpx-teal/10"
+                              : "border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/60 hover:border-neutral-300 dark:hover:border-neutral-700"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectCourseId(c.id)}
+                              aria-label={`Select ${c.title}`}
+                              className={`w-4.5 h-4.5 rounded border flex items-center justify-center shrink-0 cursor-pointer transition ${
+                                checked
+                                  ? "bg-dpx-teal border-dpx-teal text-black"
+                                  : "border-neutral-400 dark:border-neutral-600"
+                              }`}
+                            >
+                              {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCourseId(c.id)}
+                              className="text-left min-w-0 flex-1 cursor-pointer"
+                            >
+                              <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                                {c.title}
+                              </div>
+                              <div className="text-[11px] text-neutral-500">
+                                {c.category} · {c.accessTier.toUpperCase()} · {c.lessonCount} lessons
+                              </div>
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCourse(c.id)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Delete
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
 
                   <form onSubmit={handleCreateModule} className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
                     <input
@@ -2334,7 +2468,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* MODULE 5: COMMUNITY MODERATION */}
+      {/* MODULE 5: CHANNELS & MODERATION */}
       {moduleTab === "moderation" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form
@@ -2342,7 +2476,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             className="lg:col-span-5 rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3 h-fit"
           >
             <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
-              Create Community Space
+              Create Community Channel
             </h3>
             <input
               type="text"
@@ -2367,83 +2501,311 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 onChange={(e) => setSpaceTier(e.target.value as "all" | "premium")}
                 className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
               >
-                <option value="all">All Verified Members</option>
-                <option value="premium">Premium Only</option>
+                <option value="all">Visible: All Members</option>
+                <option value="premium">Visible: Premium Only</option>
               </select>
             </div>
-            <select
-              value={spacePerm}
-              onChange={(e) => setSpacePerm(e.target.value as "all" | "staff")}
-              className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
-            >
-              <option value="all">All Members Can Post</option>
-              <option value="staff">Staff Only Can Post</option>
-            </select>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                Who Can Send Messages
+              </label>
+              <select
+                value={spacePerm}
+                onChange={(e) => setSpacePerm(e.target.value as CommunityPostPermission)}
+                className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+              >
+                <option value="all">All Verified Members</option>
+                <option value="premium">Premium / VIP &amp; Staff Only</option>
+                <option value="free">Free Students &amp; Staff Only</option>
+                <option value="staff">Staff / Admins / CEO Only</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="flex-1 min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
+                {uploadingSpaceAvatar ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" />
+                ) : (
+                  <ImagePlus className="w-3.5 h-3.5 text-dpx-teal" />
+                )}
+                {uploadingSpaceAvatar ? "Uploading PFP..." : spaceAvatarUrl ? "Channel PFP Ready" : "Upload Channel PFP"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingSpaceAvatar}
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    setUploadingSpaceAvatar(true);
+                    uploadMediaFromDevice(file, "image")
+                      .then((asset) => setSpaceAvatarUrl(asset.url))
+                      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                      .finally(() => setUploadingSpaceAvatar(false));
+                  }}
+                />
+              </label>
+              {spaceAvatarUrl && (
+                <img src={spaceAvatarUrl} alt="PFP preview" className="w-9 h-9 rounded-full object-cover border border-dpx-teal" />
+              )}
+            </div>
             <textarea
               rows={2}
               value={spaceDesc}
               onChange={(e) => setSpaceDesc(e.target.value)}
-              placeholder="Channel purpose..."
+              placeholder="Channel description..."
               className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
             />
-            <button type="submit" className="w-full min-h-[38px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer">
-              Create Space
+            <button
+              type="submit"
+              disabled={uploadingSpaceAvatar}
+              className="w-full min-h-[38px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Create Channel
             </button>
           </form>
 
-          <div className="lg:col-span-7 space-y-3">
-            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
-              Reported Content Queue ({reports.length})
-            </h3>
-            {reports.length === 0 ? (
-              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
-                No reported messages or videos.
+          <div className="lg:col-span-7 space-y-4">
+            {/* Existing Channels Editor (PFP, Description, Messaging Permissions) */}
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                  Manage Channels — PFP, Description &amp; Permissions ({communitySpaces.length})
+                </h3>
               </div>
-            ) : (
-              reports.map((rep) => (
-                <div key={rep.id} className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2">
+
+              {editingSpaceId && (
+                <form
+                  onSubmit={handleSaveEditSpace}
+                  className="p-3.5 rounded-xl border border-dpx-teal/40 bg-dpx-teal/5 space-y-3"
+                >
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-neutral-950 dark:text-white">
-                      {rep.targetType.replace(/_/g, " ")} · Reported by {rep.reporterName}
+                    <span className="font-bold text-neutral-950 dark:text-white">
+                      Editing #{editSpaceName}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
-                      {rep.status}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingSpaceId(null)}
+                      className="text-xs text-neutral-500 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
                   </div>
-                  <div className="text-neutral-700 dark:text-neutral-300">Reason: {rep.reason}</div>
-                  {rep.snippet && (
-                    <div className="p-2 rounded-lg bg-neutral-50 dark:bg-dpx-elevated text-[11px] text-neutral-500">
-                      “{rep.snippet}”
-                    </div>
-                  )}
-                  {rep.status === "open" && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <input
-                        type="text"
-                        value={reportNotes[rep.id] || ""}
-                        onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
-                        placeholder="Resolution note..."
-                        className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent"
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    {editSpaceAvatar ? (
+                      <img
+                        src={editSpaceAvatar}
+                        alt={editSpaceName}
+                        className="w-12 h-12 rounded-full object-cover border border-dpx-teal shrink-0"
                       />
-                      <button
-                        type="button"
-                        onClick={() => void handleResolveReport(rep.id, "resolved")}
-                        className="px-3 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
-                      >
-                        Resolve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleResolveReport(rep.id, "dismissed")}
-                        className="px-3 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
-                      >
-                        Dismiss
-                      </button>
+                    ) : (
+                      <div className="w-12 h-12 rounded-full bg-dpx-teal/20 text-dpx-teal font-bold flex items-center justify-center shrink-0">
+                        {editSpaceName.slice(0, 2).toUpperCase() || "#"}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="min-h-[34px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
+                        {uploadingEditSpaceAvatar ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" />
+                        ) : (
+                          <ImagePlus className="w-3.5 h-3.5 text-dpx-teal" />
+                        )}
+                        {uploadingEditSpaceAvatar ? "Uploading..." : "Change Channel PFP"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={uploadingEditSpaceAvatar}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file) return;
+                            setUploadingEditSpaceAvatar(true);
+                            uploadMediaFromDevice(file, "image")
+                              .then((asset) => setEditSpaceAvatar(asset.url))
+                              .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                              .finally(() => setUploadingEditSpaceAvatar(false));
+                          }}
+                        />
+                      </label>
+                      {editSpaceAvatar && (
+                        <button
+                          type="button"
+                          onClick={() => setEditSpaceAvatar("")}
+                          className="text-xs text-rose-500 hover:underline cursor-pointer"
+                        >
+                          Remove PFP
+                        </button>
+                      )}
                     </div>
-                  )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={editSpaceName}
+                      onChange={(e) => setEditSpaceName(e.target.value)}
+                      placeholder="Channel title"
+                      className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                    />
+                    <select
+                      value={editSpaceTier}
+                      onChange={(e) => setEditSpaceTier(e.target.value as "all" | "premium")}
+                      className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                    >
+                      <option value="all">Visible: All Members</option>
+                      <option value="premium">Visible: Premium Only</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                      Who Can Send Messages in This Channel
+                    </label>
+                    <select
+                      value={editSpacePerm}
+                      onChange={(e) => setEditSpacePerm(e.target.value as CommunityPostPermission)}
+                      className="w-full min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                    >
+                      <option value="all">All Verified Members</option>
+                      <option value="premium">Premium / VIP &amp; Staff Only</option>
+                      <option value="free">Free Students &amp; Staff Only</option>
+                      <option value="staff">Staff / Admins / CEO Only</option>
+                    </select>
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={editSpaceDesc}
+                    onChange={(e) => setEditSpaceDesc(e.target.value)}
+                    placeholder="Channel description..."
+                    className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                  />
+
+                  <input
+                    type="text"
+                    value={editSpaceNotice}
+                    onChange={(e) => setEditSpaceNotice(e.target.value)}
+                    placeholder="Pinned notice / channel rules (optional)..."
+                    className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={savingSpace || uploadingEditSpaceAvatar}
+                    className="min-h-[36px] px-4 rounded-xl bg-dpx-teal text-black font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {savingSpace ? "Saving..." : "Save Channel Changes"}
+                  </button>
+                </form>
+              )}
+
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                {communitySpaces.map((spc) => (
+                  <div
+                    key={spc.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/50"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {spc.avatarUrl ? (
+                        <img
+                          src={spc.avatarUrl}
+                          alt={spc.name}
+                          className="w-10 h-10 rounded-full object-cover shrink-0 border border-neutral-200 dark:border-dpx-border"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-dpx-teal/15 text-dpx-teal font-bold flex items-center justify-center shrink-0">
+                          {spc.name.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-neutral-950 dark:text-white truncate">
+                            {spc.name}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-neutral-200/70 dark:bg-dpx-surface text-[10px] font-mono uppercase">
+                            Send: {spc.postPermission}
+                          </span>
+                          {spc.accessTier === "premium" && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-mono uppercase inline-flex items-center gap-0.5">
+                              <Lock className="w-2.5 h-2.5" /> VIP
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-neutral-500 truncate">
+                          {spc.description || "No description"}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openEditSpace(spc)}
+                      className="px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-semibold inline-flex items-center gap-1 hover:border-dpx-teal cursor-pointer shrink-0"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-dpx-teal" />
+                      Edit
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                Reported Content Queue ({reports.length})
+              </h3>
+              {reports.length === 0 ? (
+                <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
+                  No reported messages or videos.
                 </div>
-              ))
-            )}
+              ) : (
+                reports.map((rep) => (
+                  <div key={rep.id} className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-neutral-950 dark:text-white">
+                        {rep.targetType.replace(/_/g, " ")} · Reported by {rep.reporterName}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
+                        {rep.status}
+                      </span>
+                    </div>
+                    <div className="text-neutral-700 dark:text-neutral-300">Reason: {rep.reason}</div>
+                    {rep.snippet && (
+                      <div className="p-2 rounded-lg bg-neutral-50 dark:bg-dpx-elevated text-[11px] text-neutral-500">
+                        “{rep.snippet}”
+                      </div>
+                    )}
+                    {rep.status === "open" && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={reportNotes[rep.id] || ""}
+                          onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
+                          placeholder="Resolution note..."
+                          className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveReport(rep.id, "resolved")}
+                          className="px-3 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
+                        >
+                          Resolve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveReport(rep.id, "dismissed")}
+                          className="px-3 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -2595,6 +2957,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {[
                   { id: "all", label: `All Users (${overview?.users.length ?? 0})` },
                   { id: "staff", label: "Staff" },
+                  { id: "investor", label: "Investors" },
                   { id: "premium", label: "Premium" },
                   { id: "free", label: "Free" },
                 ].map((f) => (
@@ -2661,8 +3024,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       return (
                         <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
                           <td className="py-3 px-4">
-                            <div className="font-semibold text-neutral-950 dark:text-white">
-                              {u.displayName} {isSelf && <span className="text-dpx-teal font-mono">(You)</span>}
+                            <div className="font-semibold text-neutral-950 dark:text-white inline-flex items-center gap-1.5 flex-wrap">
+                              <span>{u.displayName}</span>
+                              <RoleBadge
+                                role={u.role}
+                                membershipTier={u.membershipTier}
+                                premiumExpiresAt={u.premiumExpiresAt}
+                              />
+                              {isSelf && <span className="text-dpx-teal font-mono text-[11px]">(You)</span>}
                             </div>
                             <div className="text-[11px] text-neutral-500">
                               @{u.handle} · {u.email}
@@ -3086,9 +3455,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* MODULE 8: STREAM, ANNOUNCEMENTS & WEEKLY QUIZZES */}
+      {/* MODULE 8: ANNOUNCEMENTS & WEEKLY QUIZZES */}
       {moduleTab === "content_hub" && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Announcements */}
           <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
             <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
@@ -3156,128 +3525,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     type="button"
                     onClick={() =>
                       void apiRequest(`/api/admin/announcements/${encodeURIComponent(a.id)}`, "DELETE").then(() =>
-                        loadAllAdminData(true)
-                      )
-                    }
-                    className="text-rose-500 cursor-pointer shrink-0"
-                  >
-                    Delete
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* DPX Stream Clips */}
-          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
-            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
-              <Play className="w-4 h-4 text-dpx-teal" />
-              DPX Stream ({streamVideos.length})
-            </h3>
-            <form onSubmit={handlePublishStream} className="space-y-2.5">
-              <input
-                type="text"
-                required
-                value={vidTitle}
-                onChange={(e) => setVidTitle(e.target.value)}
-                placeholder="Video title..."
-                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
-              />
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-dashed border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
-                    {uploadingStreamVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" /> : <Upload className="w-3.5 h-3.5 text-dpx-teal" />}
-                    {uploadingStreamVideo ? "Uploading video..." : vidUrl ? "Replace Video" : "Upload Video from Device"}
-                    <input
-                      type="file"
-                      accept="video/*"
-                      disabled={uploadingStreamVideo}
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (!file) return;
-                        setUploadingStreamVideo(true);
-                        uploadMediaFromDevice(file, "video")
-                          .then((asset) => setVidUrl(asset.url))
-                          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-                          .finally(() => setUploadingStreamVideo(false));
-                      }}
-                    />
-                  </label>
-                  <label className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold cursor-pointer hover:border-dpx-teal">
-                    {uploadingStreamThumb ? <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" /> : <ImagePlus className="w-3.5 h-3.5 text-dpx-teal" />}
-                    {vidThumbUrl ? "Cover Ready" : "Cover (opt)"}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      disabled={uploadingStreamThumb}
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (!file) return;
-                        setUploadingStreamThumb(true);
-                        uploadMediaFromDevice(file, "image")
-                          .then((asset) => setVidThumbUrl(asset.url))
-                          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-                          .finally(() => setUploadingStreamThumb(false));
-                      }}
-                    />
-                  </label>
-                </div>
-                {vidUrl && (
-                  <div className="flex items-center justify-between text-[11px] text-emerald-600 dark:text-emerald-400 px-1">
-                    <span className="font-semibold">Video ready from device</span>
-                    <button type="button" onClick={() => setVidUrl("")} className="text-rose-500 underline cursor-pointer">
-                      Remove
-                    </button>
-                  </div>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={vidCategory}
-                  onChange={(e) => setVidCategory(e.target.value as StreamVideoView["category"])}
-                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
-                >
-                  <option value="Educational">Educational</option>
-                  <option value="Market Breakdown">Market Breakdown</option>
-                  <option value="Psychology">Psychology</option>
-                  <option value="Platform Tip">Platform Tip</option>
-                </select>
-                <select
-                  value={vidTier}
-                  onChange={(e) => setVidTier(e.target.value as "free" | "premium")}
-                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
-                >
-                  <option value="free">Free</option>
-                  <option value="premium">Premium</option>
-                </select>
-              </div>
-              <textarea
-                rows={2}
-                value={vidCaption}
-                onChange={(e) => setVidCaption(e.target.value)}
-                placeholder="Short caption..."
-                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
-              />
-              <button
-                type="submit"
-                disabled={!vidUrl || uploadingStreamVideo || uploadingStreamThumb}
-                className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-50"
-              >
-                Publish Video
-              </button>
-            </form>
-            <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
-              {streamVideos.map((v) => (
-                <div key={v.id} className="flex items-start justify-between gap-2 text-[11px]">
-                  <span className="font-semibold text-neutral-900 dark:text-white">{v.title}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void apiRequest(`/api/stream/videos/${encodeURIComponent(v.id)}`, "DELETE").then(() =>
                         loadAllAdminData(true)
                       )
                     }

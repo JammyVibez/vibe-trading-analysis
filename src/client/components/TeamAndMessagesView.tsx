@@ -46,6 +46,7 @@ import {
   UserProfile,
 } from "../types";
 import { MemberProfileModal } from "./MemberProfileModal";
+import { RoleBadge } from "./RoleBadge";
 import {
   extractStandaloneEmojis,
   TELEGRAM_QUICK_REACTIONS,
@@ -773,8 +774,9 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
               >
                 <BadgeCheck className="w-3.5 h-3.5 text-[#2AABEE]" />
                 <span className="font-bold text-[#0D1016] dark:text-white">{label}</span>
+                <RoleBadge role={member.role} />
                 <span className="text-[#5C6472] dark:text-[#8B93A1]">
-                  · {formatRoleLabel(member.role)} · {member.availability}
+                  · {member.availability}
                 </span>
               </button>
             );
@@ -800,6 +802,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                   <span className="font-semibold text-[#0D1016] dark:text-white">
                     {m.role === "ceo" ? "CEO" : m.displayName}
                   </span>
+                  <RoleBadge role={m.role} membershipTier={m.membershipTier} />
                   <span className="text-[#5C6472] dark:text-[#8B93A1]">@{m.handle}</span>
                   {!canMsg && <Lock className="w-3 h-3 text-[#8B93A1]" />}
                 </button>
@@ -877,7 +880,6 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                   t.peer?.role === "ceo"
                     ? "CEO"
                     : t.peer?.displayName || t.subject || `DPX ${t.department || "Executive"}`;
-                const isExecPeer = isClientDirectMessageExec(t.peer?.role);
 
                 return (
                   <button
@@ -920,7 +922,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                           <span className="text-sm font-bold text-[#0D1016] dark:text-white truncate">
                             {title}
                           </span>
-                          {isExecPeer && <BadgeCheck className="w-3.5 h-3.5 text-[#2AABEE] shrink-0" />}
+                          <RoleBadge role={t.peer?.role} />
                           {muted && <BellOff className="w-3 h-3 text-[#7B8B9A] shrink-0" />}
                         </div>
                         <span className="text-[10px] text-[#7B8B9A] shrink-0 tabular-nums">
@@ -1005,15 +1007,13 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                       </div>
                     )}
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
                         <span className="text-sm font-bold text-[#0D1016] dark:text-white group-hover:text-[#2AABEE] truncate">
                           {activeThread.peer?.role === "ceo"
                             ? "CEO"
                             : activeThread.peer?.displayName || activeThread.subject || "Executive Desk"}
                         </span>
-                        {isClientDirectMessageExec(activeThread.peer?.role) && (
-                          <BadgeCheck className="w-3.5 h-3.5 text-[#2AABEE] shrink-0" />
-                        )}
+                        <RoleBadge role={activeThread.peer?.role} />
                       </div>
                       <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1] truncate">
                         {activeThread.peer
@@ -1338,17 +1338,12 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
 
                             {!isGrouped && !standaloneEmojis && (
                               <div
-                                className={`text-[11px] font-bold mb-0.5 flex items-center gap-1 ${
+                                className={`text-[11px] font-bold mb-0.5 flex items-center gap-1.5 ${
                                   isMine ? "text-[#389B38] dark:text-[#64B5F6]" : "text-[#2AABEE]"
                                 }`}
                               >
                                 <span>{m.senderRole === "ceo" ? "CEO" : m.senderName}</span>
-                                {isClientDirectMessageExec(m.senderRole) && (
-                                  <BadgeCheck className="w-3 h-3 shrink-0" />
-                                )}
-                                <span className="text-[10px] font-normal opacity-75">
-                                  · {formatRoleLabel(m.senderRole)}
-                                </span>
+                                <RoleBadge role={m.senderRole} />
                               </div>
                             )}
 
@@ -1702,11 +1697,14 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                     {(activeThread.peer?.displayName || "DPX").slice(0, 2).toUpperCase()}
                   </div>
                   <div>
-                    <div className="text-sm font-bold text-[#0D1016] dark:text-white inline-flex items-center gap-1">
-                      {activeThread.peer?.role === "ceo"
-                        ? "CEO"
-                        : activeThread.peer?.displayName || activeThread.subject}
+                    <div className="text-sm font-bold text-[#0D1016] dark:text-white inline-flex items-center gap-1.5 flex-wrap justify-center">
+                      <span>
+                        {activeThread.peer?.role === "ceo"
+                          ? "CEO"
+                          : activeThread.peer?.displayName || activeThread.subject}
+                      </span>
                       <BadgeCheck className="w-4 h-4 text-[#2AABEE]" />
+                      {activeThread.peer?.role && <RoleBadge role={activeThread.peer.role} />}
                     </div>
                     <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
                       {activeThread.peer

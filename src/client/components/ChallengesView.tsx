@@ -17,6 +17,7 @@ import {
   UserProfile,
 } from "../types";
 import { MemberProfileModal } from "./MemberProfileModal";
+import { RoleBadge } from "./RoleBadge";
 
 interface ChallengesViewProps {
   user: UserProfile;
@@ -354,8 +355,11 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     </span>
                     {idx === 0 && <Crown className="w-4 h-4 text-[#17C6B8] shrink-0" />}
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[#0D1016] dark:text-white truncate">
-                        {row.displayName}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-sm font-semibold text-[#0D1016] dark:text-white truncate">
+                          {row.displayName}
+                        </span>
+                        <RoleBadge role={row.role} membershipTier={row.membershipTier} />
                       </div>
                       <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1] inline-flex items-center gap-1.5">
                         <Flame className="w-3 h-3 text-[#17C6B8]" />
@@ -513,6 +517,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
       <MemberProfileModal
         memberId={profileMemberId}
         currentUserId={user.id}
+        currentUserRole={user.role}
         onClose={() => setProfileMemberId(null)}
         onSelectMember={(id) => setProfileMemberId(id)}
         onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}

@@ -9,6 +9,7 @@ import {
   ALL_USER_ROLES,
   canAccessPremiumContent,
   canAssignUserRoles,
+  isDirectMessageExec,
   isExecutiveAdminRole,
   isStaffRole,
   normalizeUserRole,
@@ -536,7 +537,7 @@ function syncUserPremiumState(rec: StoredUserRecord): boolean {
     changed = true;
   }
 
-  if (isStaffRole(rec.role)) {
+  if (isStaffRole(rec.role) || rec.role === "investor") {
     if (rec.membershipTier !== "premium") {
       rec.membershipTier = "premium";
       changed = true;
@@ -2079,7 +2080,7 @@ export function updateUserProfile(
     const cleanUrl = patch.avatarUrl.trim();
     if (!cleanUrl) {
       rec.avatarUrl = undefined;
-    } else if (/^(https:\/\/|http:\/\/|data:image\/)/i.test(cleanUrl)) {
+    } else if (/^(https:\/\/|http:\/\/|\/api\/media\/|data:image\/)/i.test(cleanUrl)) {
       rec.avatarUrl = cleanUrl.slice(0, 280_000);
     }
   }
@@ -3948,7 +3949,7 @@ export function activatePremiumForUser(
       : now.getTime();
   const expires = new Date(baseStartMs + Math.max(1, months) * 30 * 24 * 60 * 60 * 1000);
 
-  if (!isStaffRole(rec.role)) {
+  if (!isStaffRole(rec.role) && rec.role !== "investor") {
     rec.role = "premium_student";
   }
   rec.membershipTier = "premium";
@@ -3970,7 +3971,7 @@ export function revokePremiumForUser(actingAdminId: string, targetUserId: string
   if (!target || target.id === DEFAULT_USER_ID) {
     throw new Error("Target user not found.");
   }
-  if (!isStaffRole(target.role)) {
+  if (!isStaffRole(target.role) && target.role !== "investor") {
     target.role = "free_student";
     target.membershipTier = "free";
   }
@@ -4085,9 +4086,8 @@ export function listPublicMemberDirectory(viewerId?: string, queryText?: string)
         xpPoints: isPrivate ? 0 : safe.xpPoints,
         streakDays: isPrivate ? 0 : safe.streakDays,
         isPrivate,
-        allowDirectMessages: isPrivate
-          ? isStaffRole(safe.role)
-          : safe.privacySettings.allowDirectMessages || isStaffRole(safe.role),
+        allowDirectMessages:
+          isDirectMessageExec(safe.role) || (viewer ? isDirectMessageExec(viewer.role) : false),
         isFollowing: Boolean(viewer?.followedUserIds.includes(safe.id)),
         followsMe: Boolean(viewerId && safe.followedUserIds.includes(viewerId)),
         followersCount,
@@ -4115,6 +4115,7 @@ export function getPublicMemberProfile(targetUserId: string, viewerId?: string) 
   const following = safe.followedUserIds
     .map((fid) => usersById.get(fid))
     .filter((u): u is StoredUserRecord => Boolean(u && u.id !== DEFAULT_USER_ID));
+  const canDm = isDirectMessageExec(safe.role) || (viewer ? isDirectMessageExec(viewer.role) : false);
 
   if (!safe.privacySettings.showProfilePublicly && !isSelf && !isViewerStaff) {
     return {
@@ -4128,7 +4129,7 @@ export function getPublicMemberProfile(targetUserId: string, viewerId?: string) 
       avatarColor: safe.avatarColor,
       avatarUrl: safe.avatarUrl,
       isPrivate: true,
-      allowDirectMessages: isStaffRole(safe.role),
+      allowDirectMessages: canDm,
       xpPoints: 0,
       streakDays: 0,
       learningInterests: [],
@@ -4158,7 +4159,7 @@ export function getPublicMemberProfile(targetUserId: string, viewerId?: string) 
     xpPoints: safe.xpPoints,
     streakDays: safe.streakDays,
     isPrivate: false,
-    allowDirectMessages: safe.privacySettings.allowDirectMessages || isStaffRole(safe.role),
+    allowDirectMessages: canDm,
     isFollowing: Boolean(viewer?.followedUserIds.includes(safe.id)),
     followsMe: Boolean(viewerId && safe.followedUserIds.includes(viewerId)),
     followersCount: followers.length,
@@ -4207,6 +4208,7 @@ export interface AdminOverviewData {
     adminCount: number;
     ceoCount: number;
     instructorCount: number;
+    investorCount: number;
     premiumStudentCount: number;
     freeStudentCount: number;
     verifiedCount: number;
@@ -4289,6 +4291,7 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
   const adminCount = users.filter((u) => u.role === "super_admin" || u.role === "admin").length;
   const ceoCount = users.filter((u) => u.role === "ceo").length;
   const instructorCount = users.filter((u) => u.role === "instructor").length;
+  const investorCount = users.filter((u) => u.role === "investor").length;
   const staffCount = users.filter((u) => isStaffRole(u.role)).length;
   const premiumStudentCount = users.filter((u) => u.role === "premium_student").length;
   const freeStudentCount = users.filter((u) => u.role === "free_student").length;
@@ -4300,6 +4303,7 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
       adminCount,
       ceoCount,
       instructorCount,
+      investorCount,
       premiumStudentCount,
       freeStudentCount,
       verifiedCount: users.filter((u) => u.emailVerified).length,
@@ -4349,6 +4353,9 @@ export function setUserRoleByAdmin(
     }
   } else if (nextRole === "free_student") {
     target.membershipTier = "free";
+    target.premiumExpiresAt = undefined;
+  } else if (nextRole === "investor") {
+    target.membershipTier = "premium";
     target.premiumExpiresAt = undefined;
   } else {
     target.membershipTier = "premium";

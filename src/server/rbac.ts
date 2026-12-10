@@ -3,6 +3,7 @@ export type UserRole =
   | "admin"
   | "ceo"
   | "instructor"
+  | "investor"
   | "premium_student"
   | "free_student";
 
@@ -11,6 +12,7 @@ export const ALL_USER_ROLES: readonly UserRole[] = [
   "admin",
   "ceo",
   "instructor",
+  "investor",
   "premium_student",
   "free_student",
 ] as const;
@@ -40,6 +42,7 @@ export function normalizeUserRole(
     clean === "admin" ||
     clean === "ceo" ||
     clean === "instructor" ||
+    clean === "investor" ||
     clean === "premium_student" ||
     clean === "free_student"
   ) {
@@ -62,6 +65,12 @@ export function isStaffRole(role: UserRole | string | undefined): boolean {
 export function isExecutiveAdminRole(role: UserRole | string | undefined): boolean {
   if (!role) return false;
   return EXECUTIVE_ADMIN_ROLES.has(normalizeUserRole(role));
+}
+
+export function isDirectMessageExec(role: UserRole | string | undefined): boolean {
+  if (!role) return false;
+  const r = normalizeUserRole(role);
+  return r === "ceo" || r === "super_admin";
 }
 
 export function canUsePrivateAdminAi(role: UserRole | string | undefined): boolean {
@@ -90,7 +99,7 @@ export function canAccessPremiumContent(input: {
   premiumExpiresAt?: string;
 }): boolean {
   const role = normalizeUserRole(input.role);
-  if (isStaffRole(role)) return true;
+  if (isStaffRole(role) || role === "investor") return true;
   if (role === "premium_student" || input.membershipTier === "premium") {
     if (!input.premiumExpiresAt) {
       return role === "premium_student";
@@ -111,10 +120,12 @@ export function roleDisplayLabel(role: UserRole | string | undefined): string {
       return "CEO";
     case "instructor":
       return "Instructor";
+    case "investor":
+      return "Investor";
     case "premium_student":
-      return "Premium Student";
+      return "VIP Member";
     default:
-      return "Free Student";
+      return "DPX Member";
   }
 }
 

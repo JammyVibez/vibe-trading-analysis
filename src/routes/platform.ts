@@ -17,6 +17,8 @@ import {
   verifyEmailCode,
 } from "../server/journalStore.js";
 import {
+  deleteMediaAssetById,
+  listAllMediaAssets,
   resolveLocalMediaFilePath,
   saveUploadedMediaFromDevice,
 } from "../server/mediaUpload.js";
@@ -35,14 +37,18 @@ import {
   createStory,
   createStudentAiSession,
   deleteAcademyCourse,
+  deleteAcademyLesson,
   deleteAdminSignal,
   deleteAnnouncement,
   deleteChallenge,
   deleteCommunityMessage,
+  deleteDirectMessage,
   deleteStory,
   deleteStreamVideo,
   deleteStudentAiSession,
   deleteUpcomingClass,
+  editCommunityMessage,
+  editDirectMessage,
   enrollInCourse,
   getCourseDetailForUser,
   getEducationalLeaderboard,
@@ -53,7 +59,9 @@ import {
   getStudentAiSession,
   listActiveStoriesForUser,
   listAdminSignals,
+  listAllCommunityMessagesForAdmin,
   listAllPaystackTransactionsForAdmin,
+  listAllStoriesForAdmin,
   listAnnouncements,
   listChallengesForUser,
   listCommunityMessages,
@@ -69,27 +77,33 @@ import {
   listUpcomingClasses,
   markCommunitySpaceRead,
   markStoryViewed,
+  pinDirectMessage,
   postCommunityMessage,
   PREMIUM_MONTHLY_KOBO,
   PREMIUM_MONTHLY_NGN,
   publishStreamVideo,
+  reactToDirectMessage,
   reactToStory,
   resolveContentReport,
   saveLessonNote,
   sendDirectMessage,
   submitChallengeAttempt,
   subscribePlatformEvents,
+  toggleCommunityBookmark,
   toggleCommunityMessagePin,
   toggleCommunityReaction,
+  toggleCommunityRepost,
   toggleLessonCompletion,
   toggleStreamLike,
   trackStreamEngagement,
   updateAdminSignal,
+  updateCommunitySpace,
   upsertAcademyCourse,
   upsertAcademyLesson,
   upsertAcademyModule,
   upsertChallenge,
   upsertUpcomingClass,
+  voteCommunityPoll,
 } from "../server/platformStore.js";
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "../server/rbac.js";
 import { runStudentAiAssistant } from "../server/studentAi.js";
@@ -237,6 +251,30 @@ platformRouter.post("/api/community/spaces", async (req: Request, res: Response)
   }
 });
 
+platformRouter.patch("/api/community/spaces/:id", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const space = updateCommunitySpace(staff, String(req.params.id), req.body ?? {});
+    await flushIfServerless();
+    res.json({ space });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.patch("/api/admin/community/spaces/:id", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const space = updateCommunitySpace(staff, String(req.params.id), req.body ?? {});
+    await flushIfServerless();
+    res.json({ space });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 platformRouter.get("/api/community/spaces/:id/messages", (req: Request, res: Response) => {
   try {
     const user = requireAuth(req, res);
@@ -267,13 +305,39 @@ platformRouter.post("/api/community/spaces/:id/messages", async (req: Request, r
       text: String(req.body?.text || ""),
       imageUrl: typeof req.body?.imageUrl === "string" ? req.body.imageUrl : undefined,
       videoUrl: typeof req.body?.videoUrl === "string" ? req.body.videoUrl : undefined,
+      voiceUrl: typeof req.body?.voiceUrl === "string" ? req.body.voiceUrl : undefined,
+      voiceDurationSec:
+        typeof req.body?.voiceDurationSec === "number" ? req.body.voiceDurationSec : undefined,
+      fileName: typeof req.body?.fileName === "string" ? req.body.fileName : undefined,
+      fileSizeBytes:
+        typeof req.body?.fileSizeBytes === "number" ? req.body.fileSizeBytes : undefined,
       replyToId: typeof req.body?.replyToId === "string" ? req.body.replyToId : undefined,
+      forwardedFrom: req.body?.forwardedFrom,
+      poll: req.body?.poll,
     });
     await flushIfServerless();
     res.status(201).json({ message });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(msg.includes("Only") || msg.includes("Upgrade") ? 403 : 400).json({ detail: msg });
+    res.status(msg.includes("Only") || msg.includes("Upgrade") || msg.includes("configured") ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.patch("/api/community/spaces/:id/messages/:msgId", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = editCommunityMessage(
+      user,
+      String(req.params.id),
+      String(req.params.msgId),
+      String(req.body?.text || "")
+    );
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("only edit") ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -286,6 +350,47 @@ platformRouter.post("/api/community/spaces/:id/messages/:msgId/react", async (re
       String(req.params.id),
       String(req.params.msgId),
       String(req.body?.emoji || "")
+    );
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/community/spaces/:id/messages/:msgId/repost", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = toggleCommunityRepost(user, String(req.params.id), String(req.params.msgId));
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/community/spaces/:id/messages/:msgId/bookmark", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = toggleCommunityBookmark(user, String(req.params.id), String(req.params.msgId));
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/community/spaces/:id/messages/:msgId/poll-vote", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = voteCommunityPoll(
+      user,
+      String(req.params.id),
+      String(req.params.msgId),
+      String(req.body?.optionId || "")
     );
     await flushIfServerless();
     res.json({ message });
@@ -519,18 +624,90 @@ platformRouter.post("/api/dm/threads/:id/messages", async (req: Request, res: Re
   try {
     const user = requireAuth(req, res);
     if (!user) return;
+    const attType = req.body?.attachmentType;
     const message = sendDirectMessage(user, String(req.params.id), {
       text: String(req.body?.text || ""),
       attachmentUrl: typeof req.body?.attachmentUrl === "string" ? req.body.attachmentUrl : undefined,
       attachmentType:
-        req.body?.attachmentType === "video" || req.body?.attachmentType === "file"
-          ? req.body.attachmentType
+        attType === "video" || attType === "file" || attType === "audio" || attType === "image"
+          ? attType
           : undefined,
+      voiceUrl: typeof req.body?.voiceUrl === "string" ? req.body.voiceUrl : undefined,
+      voiceDurationSec:
+        typeof req.body?.voiceDurationSec === "number" ? req.body.voiceDurationSec : undefined,
+      fileName: typeof req.body?.fileName === "string" ? req.body.fileName : undefined,
+      fileSizeBytes:
+        typeof req.body?.fileSizeBytes === "number" ? req.body.fileSizeBytes : undefined,
+      replyToId: typeof req.body?.replyToId === "string" ? req.body.replyToId : undefined,
+      forwardedFrom: req.body?.forwardedFrom,
     });
     await flushIfServerless();
     res.status(201).json({ message });
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("only available") ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.patch("/api/dm/threads/:id/messages/:msgId", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = editDirectMessage(
+      user,
+      String(req.params.id),
+      String(req.params.msgId),
+      String(req.body?.text || "")
+    );
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/dm/threads/:id/messages/:msgId/react", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = reactToDirectMessage(
+      user,
+      String(req.params.id),
+      String(req.params.msgId),
+      String(req.body?.emoji || "")
+    );
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/dm/threads/:id/messages/:msgId/pin", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = pinDirectMessage(user, String(req.params.id), String(req.params.msgId));
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/dm/threads/:id/messages/:msgId", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const deleted = deleteDirectMessage(user, String(req.params.id), String(req.params.msgId));
+    if (!deleted) {
+      res.status(404).json({ detail: "Message not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -1059,6 +1236,14 @@ platformRouter.get("/api/platform/stream", (req: Request, res: Response) => {
         (isStaffRole(user.role) && Boolean(evt.thread.department && evt.thread.department !== "Peer"));
       if (!canSee) return;
     }
+    if (
+      evt.type === "dm:edit" ||
+      evt.type === "dm:reaction" ||
+      evt.type === "dm:pin" ||
+      evt.type === "dm:delete"
+    ) {
+      // client checks activeThreadId membership safely
+    }
     if (evt.type === "community:message" && evt.spaceId === "spc_premium_community") {
       if (!canAccessPremiumContent(user)) return;
     }
@@ -1156,6 +1341,18 @@ platformRouter.delete("/api/admin/academy/courses/:id", async (req: Request, res
   res.json({ deleted: true });
 });
 
+platformRouter.post("/api/admin/academy/courses/bulk-delete", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const ids = Array.isArray(req.body?.courseIds) ? req.body.courseIds.map((x: unknown) => String(x)) : [];
+  let deletedCount = 0;
+  for (const id of ids) {
+    if (deleteAcademyCourse(staff, id)) deletedCount++;
+  }
+  await flushIfServerless();
+  res.json({ deletedCount });
+});
+
 platformRouter.post("/api/admin/academy/modules", async (req: Request, res: Response) => {
   try {
     const staff = requireStaff(res);
@@ -1178,6 +1375,18 @@ platformRouter.post("/api/admin/academy/lessons", async (req: Request, res: Resp
   } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
   }
+});
+
+platformRouter.delete("/api/admin/academy/lessons/:id", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const deleted = deleteAcademyLesson(staff, String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ detail: "Lesson not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true });
 });
 
 platformRouter.post("/api/admin/academy/questions/:id/answer", async (req: Request, res: Response) => {
@@ -1332,6 +1541,49 @@ platformRouter.get("/api/admin/analytics", (_req: Request, res: Response) => {
     const staff = requireStaff(res);
     if (!staff) return;
     res.json({ analytics: getPlatformAnalyticsForAdmin(staff) });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/admin/media", async (_req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const media = await listAllMediaAssets();
+    res.json({ media });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/admin/media/:assetId", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const deleted = await deleteMediaAssetById(String(req.params.assetId || ""));
+    await flushIfServerless();
+    res.json({ deleted });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/admin/stories", (_req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    res.json({ stories: listAllStoriesForAdmin(staff) });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/admin/community/messages", (_req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    res.json({ messages: listAllCommunityMessagesForAdmin(staff) });
   } catch (err) {
     res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
   }

@@ -13,6 +13,7 @@ import {
 } from "./journalStore.js";
 import {
   canAccessPremiumContent,
+  isDirectMessageExec,
   isExecutiveAdminRole,
   isStaffRole,
   type PublishedSignalRecord,
@@ -23,17 +24,31 @@ import {
 
 export type { PublishedSignalRecord, PublicSignalView };
 
+export type CommunityPostPermission = "all" | "premium" | "free" | "staff";
+
 export interface CommunitySpace {
   id: string;
   name: string;
   slug: string;
   category: "General" | "Learning" | "Market Analysis" | "Announcements" | "Success Stories" | "Premium";
   description: string;
+  avatarUrl?: string;
   accessTier: "all" | "premium";
-  postPermission: "all" | "staff";
+  postPermission: CommunityPostPermission;
   pinnedNotice?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CommunityPollOption {
+  id: string;
+  text: string;
+  voterIds: string[];
+}
+
+export interface CommunityPoll {
+  question: string;
+  options: CommunityPollOption[];
 }
 
 export interface CommunityMessage {
@@ -43,15 +58,26 @@ export interface CommunityMessage {
   userName: string;
   userHandle: string;
   userRole: UserRole;
+  userMembershipTier?: "free" | "premium";
+  isVerifiedAuthor?: boolean;
   avatarColor: string;
   avatarUrl?: string;
   text: string;
   imageUrl?: string;
   videoUrl?: string;
+  voiceUrl?: string;
+  voiceDurationSec?: number;
+  fileName?: string;
+  fileSizeBytes?: number;
   replyToId?: string;
   replyPreview?: { userName: string; text: string };
   reactions: Record<string, string[]>;
+  repostedBy?: string[];
+  bookmarkedBy?: string[];
+  forwardedFrom?: { userName: string; spaceName?: string };
+  poll?: CommunityPoll;
   isPinned: boolean;
+  editedAt?: string;
   createdAt: string;
 }
 
@@ -89,7 +115,17 @@ export interface DirectMessageRecord {
   senderRole: UserRole;
   text: string;
   attachmentUrl?: string;
-  attachmentType?: "image" | "video" | "file";
+  attachmentType?: "image" | "video" | "audio" | "file";
+  voiceUrl?: string;
+  voiceDurationSec?: number;
+  fileName?: string;
+  fileSizeBytes?: number;
+  replyToId?: string;
+  replyPreview?: { userName: string; text: string };
+  reactions?: Record<string, string[]>;
+  forwardedFrom?: { userName: string; spaceName?: string };
+  isPinned?: boolean;
+  editedAt?: string;
   readBy: string[];
   createdAt: string;
 }
@@ -335,10 +371,15 @@ interface PlatformStateData {
 export type PlatformRealtimeEvent =
   | { type: "connected"; connectedAt: string }
   | { type: "community:message"; spaceId: string; message: CommunityMessage }
+  | { type: "community:edit"; spaceId: string; message: CommunityMessage }
   | { type: "community:reaction"; spaceId: string; messageId: string; reactions: Record<string, string[]> }
   | { type: "community:pin"; spaceId: string; messageId: string; isPinned: boolean }
   | { type: "community:delete"; spaceId: string; messageId: string }
   | { type: "dm:message"; thread: DirectMessageThread; message: DirectMessageRecord }
+  | { type: "dm:edit"; threadId: string; message: DirectMessageRecord }
+  | { type: "dm:reaction"; threadId: string; messageId: string; reactions: Record<string, string[]> }
+  | { type: "dm:pin"; threadId: string; messageId: string; isPinned: boolean }
+  | { type: "dm:delete"; threadId: string; messageId: string }
   | { type: "signal:updated"; signalId: string; action: "published" | "updated" | "deleted" }
   | { type: "announcement:created"; announcement: PlatformAnnouncement }
   | { type: "stream:updated"; videoId: string }
@@ -543,7 +584,7 @@ function isSafeMediaUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  if (/^(https:\/\/|http:\/\/|\/api\/media\/|data:image\/|data:video\/)/i.test(trimmed)) {
+  if (/^(https:\/\/|http:\/\/|\/api\/media\/|data:image\/|data:video\/|data:audio\/|data:application\/pdf)/i.test(trimmed)) {
     return trimmed.slice(0, 600_000);
   }
   return undefined;
@@ -605,6 +646,24 @@ function syncStoryToConvex(story: StoryItem): void {
   );
 }
 
+function syncCommunitySpaceToConvex(spc: CommunitySpace): void {
+  fireConvexTableWrite((c) =>
+    c.mutation(anyApi.platformTables.upsertCommunitySpace, {
+      spaceId: spc.id,
+      name: spc.name,
+      slug: spc.slug,
+      category: spc.category,
+      description: spc.description,
+      avatarUrl: spc.avatarUrl,
+      accessTier: spc.accessTier,
+      postPermission: spc.postPermission,
+      pinnedNotice: spc.pinnedNotice,
+      createdAt: spc.createdAt,
+      updatedAt: spc.updatedAt,
+    })
+  );
+}
+
 function syncCommunityMessageToConvex(msg: CommunityMessage): void {
   fireConvexTableWrite((c) =>
     c.mutation(anyApi.platformTables.upsertCommunityMessage, {
@@ -619,10 +678,19 @@ function syncCommunityMessageToConvex(msg: CommunityMessage): void {
       text: msg.text,
       imageUrl: msg.imageUrl,
       videoUrl: msg.videoUrl,
+      voiceUrl: msg.voiceUrl,
+      voiceDurationSec: msg.voiceDurationSec,
+      fileName: msg.fileName,
+      fileSizeBytes: msg.fileSizeBytes,
       replyToId: msg.replyToId,
       replyPreviewJson: msg.replyPreview ? JSON.stringify(msg.replyPreview) : undefined,
       reactionsJson: JSON.stringify(msg.reactions || {}),
+      repostedBy: msg.repostedBy,
+      bookmarkedBy: msg.bookmarkedBy,
+      forwardedFromJson: msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : undefined,
+      pollJson: msg.poll ? JSON.stringify(msg.poll) : undefined,
       isPinned: msg.isPinned,
+      editedAt: msg.editedAt,
       createdAt: msg.createdAt,
     })
   );
@@ -654,6 +722,16 @@ function syncDirectMessageToConvex(msg: DirectMessageRecord): void {
       text: msg.text,
       attachmentUrl: msg.attachmentUrl,
       attachmentType: msg.attachmentType,
+      voiceUrl: msg.voiceUrl,
+      voiceDurationSec: msg.voiceDurationSec,
+      fileName: msg.fileName,
+      fileSizeBytes: msg.fileSizeBytes,
+      replyToId: msg.replyToId,
+      replyPreviewJson: msg.replyPreview ? JSON.stringify(msg.replyPreview) : undefined,
+      reactionsJson: msg.reactions ? JSON.stringify(msg.reactions) : undefined,
+      forwardedFromJson: msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : undefined,
+      isPinned: Boolean(msg.isPinned),
+      editedAt: msg.editedAt,
       readBy: msg.readBy,
       createdAt: msg.createdAt,
     })
@@ -767,6 +845,7 @@ export async function initPlatformStore(): Promise<void> {
           slug: r.slug,
           category: r.category,
           description: r.description,
+          avatarUrl: r.avatarUrl,
           accessTier: r.accessTier,
           postPermission: r.postPermission,
           pinnedNotice: r.pinnedNotice,
@@ -789,10 +868,43 @@ export async function initPlatformStore(): Promise<void> {
           text: r.text,
           imageUrl: r.imageUrl,
           videoUrl: r.videoUrl,
+          voiceUrl: r.voiceUrl,
+          voiceDurationSec: r.voiceDurationSec,
+          fileName: r.fileName,
+          fileSizeBytes: r.fileSizeBytes,
           replyToId: r.replyToId,
           replyPreview: r.replyPreviewJson ? JSON.parse(r.replyPreviewJson) : undefined,
           reactions: r.reactionsJson ? JSON.parse(r.reactionsJson) : {},
+          repostedBy: Array.isArray(r.repostedBy) ? r.repostedBy : undefined,
+          bookmarkedBy: Array.isArray(r.bookmarkedBy) ? r.bookmarkedBy : undefined,
+          forwardedFrom: r.forwardedFromJson ? JSON.parse(r.forwardedFromJson) : undefined,
+          poll: r.pollJson ? JSON.parse(r.pollJson) : undefined,
           isPinned: Boolean(r.isPinned),
+          editedAt: r.editedAt,
+          createdAt: r.createdAt,
+        }));
+      }
+      if (Array.isArray(tables.directMessages) && tables.directMessages.length > 0 && state.directMessages.length === 0) {
+        state.directMessages = tables.directMessages.map((r) => ({
+          id: r.messageId,
+          threadId: r.threadId,
+          senderId: r.senderId,
+          senderName: r.senderName,
+          senderRole: r.senderRole,
+          text: r.text,
+          attachmentUrl: r.attachmentUrl,
+          attachmentType: r.attachmentType,
+          voiceUrl: r.voiceUrl,
+          voiceDurationSec: r.voiceDurationSec,
+          fileName: r.fileName,
+          fileSizeBytes: r.fileSizeBytes,
+          replyToId: r.replyToId,
+          replyPreview: r.replyPreviewJson ? JSON.parse(r.replyPreviewJson) : undefined,
+          reactions: r.reactionsJson ? JSON.parse(r.reactionsJson) : undefined,
+          forwardedFrom: r.forwardedFromJson ? JSON.parse(r.forwardedFromJson) : undefined,
+          isPinned: Boolean(r.isPinned),
+          editedAt: r.editedAt,
+          readBy: Array.isArray(r.readBy) ? r.readBy : [],
           createdAt: r.createdAt,
         }));
       }
@@ -833,20 +945,7 @@ export async function initPlatformStore(): Promise<void> {
 
     // Backfill default core community spaces to Convex table
     for (const spc of state.spaces) {
-      fireConvexTableWrite((c) =>
-        c.mutation(anyApi.platformTables.upsertCommunitySpace, {
-          spaceId: spc.id,
-          name: spc.name,
-          slug: spc.slug,
-          category: spc.category,
-          description: spc.description,
-          accessTier: spc.accessTier,
-          postPermission: spc.postPermission,
-          pinnedNotice: spc.pinnedNotice,
-          createdAt: spc.createdAt,
-          updatedAt: spc.updatedAt,
-        })
-      );
+      syncCommunitySpaceToConvex(spc);
     }
     savePlatformState(false);
     initializedFromConvex = true;
@@ -1168,8 +1267,9 @@ export function createCommunitySpace(
     name: string;
     category: CommunitySpace["category"];
     description: string;
+    avatarUrl?: string;
     accessTier?: "all" | "premium";
-    postPermission?: "all" | "staff";
+    postPermission?: CommunityPostPermission;
     pinnedNotice?: string;
   }
 ): CommunitySpace {
@@ -1184,38 +1284,104 @@ export function createCommunitySpace(
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
   const now = new Date().toISOString();
+  const perm: CommunityPostPermission =
+    input.postPermission === "staff" || input.postPermission === "premium" || input.postPermission === "free"
+      ? input.postPermission
+      : "all";
   const spc: CommunitySpace = {
     id: `spc_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     name,
     slug: `${slug}-${Math.floor(10 + Math.random() * 89)}`,
     category: input.category || "General",
     description: input.description.trim().slice(0, 240) || "DPX Community space",
+    avatarUrl: isSafeMediaUrl(input.avatarUrl),
     accessTier: input.accessTier === "premium" ? "premium" : "all",
-    postPermission: input.postPermission === "staff" ? "staff" : "all",
+    postPermission: perm,
     pinnedNotice: input.pinnedNotice?.trim() || undefined,
     createdAt: now,
     updatedAt: now,
   };
   state.spaces.push(spc);
   savePlatformState();
-  fireConvexTableWrite((c) =>
-    c.mutation(anyApi.platformTables.upsertCommunitySpace, {
-      spaceId: spc.id,
-      name: spc.name,
-      slug: spc.slug,
-      category: spc.category,
-      description: spc.description,
-      accessTier: spc.accessTier,
-      postPermission: spc.postPermission,
-      pinnedNotice: spc.pinnedNotice,
-      createdAt: spc.createdAt,
-      updatedAt: spc.updatedAt,
-    })
-  );
+  syncCommunitySpaceToConvex(spc);
   return spc;
 }
 
-export function listCommunityMessages(user: UserProfile, spaceId: string, limit = 120): CommunityMessage[] {
+export function updateCommunitySpace(
+  actingUser: UserProfile,
+  spaceId: string,
+  patch: {
+    name?: string;
+    description?: string;
+    avatarUrl?: string | null;
+    accessTier?: "all" | "premium";
+    postPermission?: CommunityPostPermission;
+    pinnedNotice?: string | null;
+    category?: CommunitySpace["category"];
+  }
+): CommunitySpace {
+  if (!isStaffRole(actingUser.role)) {
+    throw new Error("Only Admins or Staff can edit community channels.");
+  }
+  loadPlatformFromDisk();
+  const spc = state.spaces.find((s) => s.id === spaceId);
+  if (!spc) throw new Error("Community channel not found.");
+
+  if (typeof patch.name === "string" && patch.name.trim()) {
+    spc.name = patch.name.trim().slice(0, 60);
+  }
+  if (typeof patch.description === "string") {
+    spc.description = patch.description.trim().slice(0, 300);
+  }
+  if (patch.avatarUrl === null || patch.avatarUrl === "") {
+    spc.avatarUrl = undefined;
+  } else if (typeof patch.avatarUrl === "string") {
+    spc.avatarUrl = isSafeMediaUrl(patch.avatarUrl) || spc.avatarUrl;
+  }
+  if (patch.accessTier === "all" || patch.accessTier === "premium") {
+    spc.accessTier = patch.accessTier;
+  }
+  if (
+    patch.postPermission === "all" ||
+    patch.postPermission === "premium" ||
+    patch.postPermission === "free" ||
+    patch.postPermission === "staff"
+  ) {
+    spc.postPermission = patch.postPermission;
+  }
+  if (patch.pinnedNotice === null || patch.pinnedNotice === "") {
+    spc.pinnedNotice = undefined;
+  } else if (typeof patch.pinnedNotice === "string") {
+    spc.pinnedNotice = patch.pinnedNotice.trim().slice(0, 280);
+  }
+  if (patch.category) {
+    spc.category = patch.category;
+  }
+
+  spc.updatedAt = new Date().toISOString();
+  savePlatformState();
+  syncCommunitySpaceToConvex(spc);
+  return spc;
+}
+
+function hydrateCommunityMessageAuthor(m: CommunityMessage): CommunityMessage {
+  const author = getUserByIdUnsafe(m.userId);
+  const currentRole = author?.role || m.userRole;
+  const currentTier = author?.membershipTier || (canAccessPremiumContent({ role: currentRole }) ? "premium" : "free");
+  return {
+    ...m,
+    userName: author?.displayName || m.userName,
+    userHandle: author?.handle || m.userHandle,
+    userRole: currentRole,
+    userMembershipTier: currentTier,
+    isVerifiedAuthor:
+      isStaffRole(currentRole) || currentRole === "investor" || currentTier === "premium",
+    avatarColor: author?.avatarColor || m.avatarColor,
+    avatarUrl: author?.avatarUrl || m.avatarUrl,
+  };
+}
+
+export function listCommunityMessages(user: UserProfile, spaceId: string, limit = 150): CommunityMessage[] {
   loadPlatformFromDisk();
   const spc = state.spaces.find((s) => s.id === spaceId);
   if (!spc) throw new Error("Community space not found.");
@@ -1228,7 +1394,7 @@ export function listCommunityMessages(user: UserProfile, spaceId: string, limit 
     throw new Error("Upgrade to DPX Premium to access the Premium Community channel.");
   }
   const all = state.spaceMessages.filter((m) => m.spaceId === spaceId);
-  return all.slice(-Math.max(10, Math.min(250, limit)));
+  return all.slice(-Math.max(10, Math.min(300, limit))).map(hydrateCommunityMessageAuthor);
 }
 
 export function markCommunitySpaceRead(userId: string, spaceId: string): void {
@@ -1241,7 +1407,18 @@ export function markCommunitySpaceRead(userId: string, spaceId: string): void {
 export function postCommunityMessage(
   user: UserProfile,
   spaceId: string,
-  input: { text: string; imageUrl?: string; videoUrl?: string; replyToId?: string }
+  input: {
+    text: string;
+    imageUrl?: string;
+    videoUrl?: string;
+    voiceUrl?: string;
+    voiceDurationSec?: number;
+    fileName?: string;
+    fileSizeBytes?: number;
+    replyToId?: string;
+    forwardedFrom?: { userName: string; spaceName?: string };
+    poll?: { question: string; options: string[] };
+  }
 ): CommunityMessage {
   loadPlatformFromDisk();
   if (!user.emailVerified && !isStaffRole(user.role)) {
@@ -1258,16 +1435,47 @@ export function postCommunityMessage(
   if (spc.accessTier === "premium" && !hasPremium) {
     throw new Error("Upgrade to DPX Premium to post in this channel.");
   }
-  if (spc.postPermission === "staff" && !isStaffRole(user.role)) {
-    throw new Error("Only the DPX Team can post in Admin Announcements.");
+  const isStaff = isStaffRole(user.role);
+  if (spc.postPermission === "staff" && !isStaff) {
+    throw new Error(`Only the DPX Team can send messages in ${spc.name}.`);
+  }
+  if (spc.postPermission === "premium" && !isStaff && !hasPremium) {
+    throw new Error(`Only VIP/Premium members and DPX Team can send messages in ${spc.name}.`);
+  }
+  if (spc.postPermission === "free" && !isStaff && hasPremium) {
+    throw new Error(`Sending messages in ${spc.name} is configured for free members and DPX Team.`);
   }
 
-  const text = (input.text || "").trim().slice(0, 1200);
+  const text = (input.text || "").trim().slice(0, 1500);
   const imageUrl = isSafeMediaUrl(input.imageUrl);
   const videoUrl = isSafeMediaUrl(input.videoUrl);
+  const voiceUrl = isSafeMediaUrl(input.voiceUrl);
+  const fileName = input.fileName?.trim().slice(0, 120) || undefined;
+  const fileSizeBytes =
+    typeof input.fileSizeBytes === "number" && Number.isFinite(input.fileSizeBytes)
+      ? Math.max(0, Math.round(input.fileSizeBytes))
+      : undefined;
 
-  if (!text && !imageUrl && !videoUrl) {
-    throw new Error("Enter a message or attach an image or video.");
+  let poll: CommunityPoll | undefined;
+  if (input.poll && typeof input.poll.question === "string" && input.poll.question.trim()) {
+    const cleanOpts = (input.poll.options || [])
+      .map((o) => String(o || "").trim().slice(0, 80))
+      .filter(Boolean)
+      .slice(0, 6);
+    if (cleanOpts.length >= 2) {
+      poll = {
+        question: input.poll.question.trim().slice(0, 160),
+        options: cleanOpts.map((opt, idx) => ({
+          id: `opt_${idx}_${crypto.randomBytes(2).toString("hex")}`,
+          text: opt,
+          voterIds: [],
+        })),
+      };
+    }
+  }
+
+  if (!text && !imageUrl && !videoUrl && !voiceUrl && !poll && !fileName) {
+    throw new Error("Enter a message or attach media, a voice note, file, or poll.");
   }
 
   const replyTarget = input.replyToId
@@ -1282,16 +1490,46 @@ export function postCommunityMessage(
     userName: user.displayName,
     userHandle: user.handle,
     userRole: user.role,
+    userMembershipTier: user.membershipTier,
+    isVerifiedAuthor: isStaff || user.role === "investor" || hasPremium,
     avatarColor: user.avatarColor,
     avatarUrl: user.avatarUrl,
-    text: text || (videoUrl ? "Shared a video" : "Shared an image"),
+    text:
+      text ||
+      (poll
+        ? poll.question
+        : voiceUrl
+          ? "Voice message"
+          : videoUrl
+            ? "Shared a video"
+            : imageUrl
+              ? "Shared a photo"
+              : fileName
+                ? `Shared file: ${fileName}`
+                : "Message"),
     imageUrl,
     videoUrl,
+    voiceUrl,
+    voiceDurationSec:
+      typeof input.voiceDurationSec === "number" && Number.isFinite(input.voiceDurationSec)
+        ? Math.max(1, Math.min(600, Math.round(input.voiceDurationSec)))
+        : undefined,
+    fileName,
+    fileSizeBytes,
     replyToId: replyTarget?.id,
     replyPreview: replyTarget
       ? { userName: replyTarget.userName, text: replyTarget.text.slice(0, 90) }
       : undefined,
     reactions: {},
+    repostedBy: [],
+    bookmarkedBy: [],
+    forwardedFrom: input.forwardedFrom?.userName
+      ? {
+          userName: input.forwardedFrom.userName.slice(0, 60),
+          spaceName: input.forwardedFrom.spaceName?.slice(0, 60),
+        }
+      : undefined,
+    poll,
     isPinned: false,
     createdAt: now,
   };
@@ -1307,8 +1545,32 @@ export function postCommunityMessage(
   savePlatformState();
   syncCommunityMessageToConvex(msg);
   awardUserXp(user.id, 3);
-  emitPlatformEvent({ type: "community:message", spaceId, message: msg });
-  return msg;
+  const hydrated = hydrateCommunityMessageAuthor(msg);
+  emitPlatformEvent({ type: "community:message", spaceId, message: hydrated });
+  return hydrated;
+}
+
+export function editCommunityMessage(
+  actingUser: UserProfile,
+  spaceId: string,
+  messageId: string,
+  newText: string
+): CommunityMessage {
+  loadPlatformFromDisk();
+  const msg = state.spaceMessages.find((m) => m.id === messageId && m.spaceId === spaceId);
+  if (!msg) throw new Error("Message not found.");
+  if (msg.userId !== actingUser.id && !isStaffRole(actingUser.role)) {
+    throw new Error("You can only edit your own messages.");
+  }
+  const clean = newText.trim().slice(0, 1500);
+  if (!clean) throw new Error("Message text cannot be empty.");
+  msg.text = clean;
+  msg.editedAt = new Date().toISOString();
+  savePlatformState();
+  syncCommunityMessageToConvex(msg);
+  const hydrated = hydrateCommunityMessageAuthor(msg);
+  emitPlatformEvent({ type: "community:edit", spaceId, message: hydrated });
+  return hydrated;
 }
 
 export function toggleCommunityReaction(
@@ -1334,7 +1596,67 @@ export function toggleCommunityReaction(
   savePlatformState();
   syncCommunityMessageToConvex(msg);
   emitPlatformEvent({ type: "community:reaction", spaceId, messageId, reactions: msg.reactions });
-  return msg;
+  return hydrateCommunityMessageAuthor(msg);
+}
+
+export function toggleCommunityRepost(
+  user: UserProfile,
+  spaceId: string,
+  messageId: string
+): CommunityMessage {
+  loadPlatformFromDisk();
+  const msg = state.spaceMessages.find((m) => m.id === messageId && m.spaceId === spaceId);
+  if (!msg) throw new Error("Post not found.");
+  const list = msg.repostedBy || [];
+  msg.repostedBy = list.includes(user.id)
+    ? list.filter((id) => id !== user.id)
+    : [...list, user.id];
+  savePlatformState();
+  syncCommunityMessageToConvex(msg);
+  const hydrated = hydrateCommunityMessageAuthor(msg);
+  emitPlatformEvent({ type: "community:edit", spaceId, message: hydrated });
+  return hydrated;
+}
+
+export function toggleCommunityBookmark(
+  user: UserProfile,
+  spaceId: string,
+  messageId: string
+): CommunityMessage {
+  loadPlatformFromDisk();
+  const msg = state.spaceMessages.find((m) => m.id === messageId && m.spaceId === spaceId);
+  if (!msg) throw new Error("Post not found.");
+  const list = msg.bookmarkedBy || [];
+  msg.bookmarkedBy = list.includes(user.id)
+    ? list.filter((id) => id !== user.id)
+    : [...list, user.id];
+  savePlatformState();
+  syncCommunityMessageToConvex(msg);
+  const hydrated = hydrateCommunityMessageAuthor(msg);
+  emitPlatformEvent({ type: "community:edit", spaceId, message: hydrated });
+  return hydrated;
+}
+
+export function voteCommunityPoll(
+  user: UserProfile,
+  spaceId: string,
+  messageId: string,
+  optionId: string
+): CommunityMessage {
+  loadPlatformFromDisk();
+  const msg = state.spaceMessages.find((m) => m.id === messageId && m.spaceId === spaceId);
+  if (!msg || !msg.poll) throw new Error("Poll not found.");
+  for (const opt of msg.poll.options) {
+    opt.voterIds = opt.voterIds.filter((uid) => uid !== user.id);
+    if (opt.id === optionId) {
+      opt.voterIds.push(user.id);
+    }
+  }
+  savePlatformState();
+  syncCommunityMessageToConvex(msg);
+  const hydrated = hydrateCommunityMessageAuthor(msg);
+  emitPlatformEvent({ type: "community:edit", spaceId, message: hydrated });
+  return hydrated;
 }
 
 export function toggleCommunityMessagePin(
@@ -1352,7 +1674,7 @@ export function toggleCommunityMessagePin(
   savePlatformState();
   syncCommunityMessageToConvex(msg);
   emitPlatformEvent({ type: "community:pin", spaceId, messageId, isPinned: msg.isPinned });
-  return msg;
+  return hydrateCommunityMessageAuthor(msg);
 }
 
 export function deleteCommunityMessage(
@@ -1372,6 +1694,18 @@ export function deleteCommunityMessage(
   fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteCommunityMessage, { messageId }));
   emitPlatformEvent({ type: "community:delete", spaceId, messageId });
   return true;
+}
+
+export function listAllCommunityMessagesForAdmin(actingUser: UserProfile): CommunityMessage[] {
+  if (!isStaffRole(actingUser.role)) {
+    throw new Error("Staff privileges required.");
+  }
+  loadPlatformFromDisk();
+  return state.spaceMessages
+    .slice()
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 200)
+    .map(hydrateCommunityMessageAuthor);
 }
 
 export function createContentReport(
@@ -1502,43 +1836,42 @@ export function getOrCreateDirectThread(
   }
 
   let recipient: UserProfile | null = null;
+  const senderIsExec = isDirectMessageExec(user.role);
+
   if (input.recipientId) {
     recipient = getUserByIdUnsafe(input.recipientId);
     if (!recipient) throw new Error("Recipient account was not found.");
     if (recipient.id === user.id) throw new Error("You cannot open a DM thread with yourself.");
-    const recipientIsStaff = isStaffRole(recipient.role);
-    if (!recipientIsStaff && !isStaffRole(user.role) && !recipient.privacySettings.allowDirectMessages) {
-      throw new Error("This student has disabled peer direct messages in their privacy settings.");
+    if (!senderIsExec && !isDirectMessageExec(recipient.role)) {
+      throw new Error("Direct messages are only enabled with the DPX CEO and Super Admin.");
     }
   } else if (input.department && input.department !== "Peer") {
     const allUsers = listAllUsersSanitized();
     recipient =
       allUsers.find((u) => {
+        if (u.id === user.id) return false;
         if (input.department === "CEO") return u.role === "ceo";
-        if (input.department === "Instructor") return u.role === "instructor";
-        if (input.department === "Support") return isStaffRole(u.role) && u.teamTitle?.toLowerCase().includes("support");
-        return u.role === "super_admin" || u.role === "admin";
+        return u.role === "super_admin";
       }) ||
-      allUsers.find((u) => isStaffRole(u.role)) ||
+      allUsers.find((u) => u.id !== user.id && isDirectMessageExec(u.role)) ||
       null;
     if (!recipient) {
-      throw new Error("No DPX Team member is assigned to that department yet.");
+      throw new Error("No DPX CEO or Super Admin account is available yet.");
     }
   } else {
-    throw new Error("Specify a recipient or DPX Team department.");
+    throw new Error("Specify a DPX CEO or Super Admin recipient.");
   }
 
   const department: DirectMessageThread["department"] =
-    input.department ||
-    (recipient.role === "ceo"
+    recipient.role === "ceo"
       ? "CEO"
-      : recipient.role === "instructor"
-        ? "Instructor"
-        : isStaffRole(recipient.role)
-          ? recipient.teamTitle?.toLowerCase().includes("support")
-            ? "Support"
+      : isDirectMessageExec(recipient.role)
+        ? "Admin"
+        : senderIsExec
+          ? user.role === "ceo"
+            ? "CEO"
             : "Admin"
-          : "Peer");
+          : "Peer";
 
   const sortedPair = [user.id, recipient.id].sort();
   const existing = state.directThreads.find(
@@ -1571,7 +1904,6 @@ export function listDirectMessages(user: UserProfile, threadId: string): DirectM
   if (!thread || !canUserAccessThread(user, thread)) {
     throw new Error("Direct message conversation not found or access denied.");
   }
-  // Mark read
   thread.unreadByUser[user.id] = 0;
   const msgs = state.directMessages.filter((m) => m.threadId === threadId);
   for (const m of msgs) {
@@ -1585,7 +1917,17 @@ export function listDirectMessages(user: UserProfile, threadId: string): DirectM
 export function sendDirectMessage(
   user: UserProfile,
   threadId: string,
-  input: { text: string; attachmentUrl?: string; attachmentType?: "image" | "video" | "file" }
+  input: {
+    text: string;
+    attachmentUrl?: string;
+    attachmentType?: "image" | "video" | "audio" | "file";
+    voiceUrl?: string;
+    voiceDurationSec?: number;
+    fileName?: string;
+    fileSizeBytes?: number;
+    replyToId?: string;
+    forwardedFrom?: { userName: string; spaceName?: string };
+  }
 ): DirectMessageRecord {
   loadPlatformFromDisk();
   if (!user.emailVerified && !isStaffRole(user.role)) {
@@ -1596,14 +1938,40 @@ export function sendDirectMessage(
     throw new Error("Direct message conversation not found or access denied.");
   }
 
+  const participants = thread.participantIds
+    .map((pid) => getUserByIdUnsafe(pid))
+    .filter((u): u is UserProfile => Boolean(u));
+  if (!participants.some((p) => isDirectMessageExec(p.role)) && !isDirectMessageExec(user.role)) {
+    throw new Error("Direct messaging is only available with DPX CEO and Super Admin.");
+  }
+
   const text = (input.text || "").trim().slice(0, 1500);
   const attachmentUrl = isSafeMediaUrl(input.attachmentUrl);
+  const voiceUrl = isSafeMediaUrl(input.voiceUrl);
+  const fileName = input.fileName?.trim().slice(0, 120) || undefined;
+  const fileSizeBytes =
+    typeof input.fileSizeBytes === "number" && Number.isFinite(input.fileSizeBytes)
+      ? Math.max(0, Math.round(input.fileSizeBytes))
+      : undefined;
+
   const attachmentType = attachmentUrl
-    ? input.attachmentType || (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(attachmentUrl) || attachmentUrl.startsWith("data:video/") ? "video" : "image")
+    ? input.attachmentType ||
+      (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(attachmentUrl) || attachmentUrl.startsWith("data:video/")
+        ? "video"
+        : /\.(mp3|wav|ogg|m4a|weba|aac)(\?|$)/i.test(attachmentUrl) || attachmentUrl.startsWith("data:audio/")
+          ? "audio"
+          : /\.(pdf|txt|csv|doc|docx|zip|json)(\?|$)/i.test(attachmentUrl)
+            ? "file"
+            : "image")
     : undefined;
-  if (!text && !attachmentUrl) {
-    throw new Error("Enter a message or attach an image or video.");
+
+  if (!text && !attachmentUrl && !voiceUrl) {
+    throw new Error("Enter a message or attach media, a voice note, or file.");
   }
+
+  const replyTarget = input.replyToId
+    ? state.directMessages.find((m) => m.id === input.replyToId && m.threadId === threadId)
+    : undefined;
 
   const now = new Date().toISOString();
   const msg: DirectMessageRecord = {
@@ -1612,9 +1980,36 @@ export function sendDirectMessage(
     senderId: user.id,
     senderName: user.displayName,
     senderRole: user.role,
-    text: text || (attachmentType === "video" ? "Sent a video" : "Sent an attachment"),
+    text:
+      text ||
+      (voiceUrl
+        ? "Voice message"
+        : attachmentType === "video"
+          ? "Sent a video"
+          : attachmentType === "file"
+            ? fileName || "Sent a document"
+            : "Sent a photo"),
     attachmentUrl,
     attachmentType,
+    voiceUrl,
+    voiceDurationSec:
+      typeof input.voiceDurationSec === "number" && Number.isFinite(input.voiceDurationSec)
+        ? Math.max(1, Math.min(600, Math.round(input.voiceDurationSec)))
+        : undefined,
+    fileName,
+    fileSizeBytes,
+    replyToId: replyTarget?.id,
+    replyPreview: replyTarget
+      ? { userName: replyTarget.senderName, text: replyTarget.text.slice(0, 90) }
+      : undefined,
+    reactions: {},
+    forwardedFrom: input.forwardedFrom?.userName
+      ? {
+          userName: input.forwardedFrom.userName.slice(0, 60),
+          spaceName: input.forwardedFrom.spaceName?.slice(0, 60),
+        }
+      : undefined,
+    isPinned: false,
     readBy: [user.id],
     createdAt: now,
   };
@@ -1639,6 +2034,104 @@ export function sendDirectMessage(
   syncDirectMessageToConvex(msg);
   emitPlatformEvent({ type: "dm:message", thread, message: msg });
   return msg;
+}
+
+export function editDirectMessage(
+  user: UserProfile,
+  threadId: string,
+  messageId: string,
+  newText: string
+): DirectMessageRecord {
+  loadPlatformFromDisk();
+  const thread = state.directThreads.find((t) => t.id === threadId);
+  if (!thread || !canUserAccessThread(user, thread)) {
+    throw new Error("Conversation not found or access denied.");
+  }
+  const msg = state.directMessages.find((m) => m.id === messageId && m.threadId === threadId);
+  if (!msg) throw new Error("Message not found.");
+  if (msg.senderId !== user.id && !isDirectMessageExec(user.role)) {
+    throw new Error("You can only edit your own messages.");
+  }
+  const clean = newText.trim().slice(0, 1500);
+  if (!clean) throw new Error("Message text cannot be empty.");
+  msg.text = clean;
+  msg.editedAt = new Date().toISOString();
+  savePlatformState();
+  syncDirectMessageToConvex(msg);
+  emitPlatformEvent({ type: "dm:edit", threadId, message: msg });
+  return msg;
+}
+
+export function reactToDirectMessage(
+  user: UserProfile,
+  threadId: string,
+  messageId: string,
+  emoji: string
+): DirectMessageRecord {
+  loadPlatformFromDisk();
+  const thread = state.directThreads.find((t) => t.id === threadId);
+  if (!thread || !canUserAccessThread(user, thread)) {
+    throw new Error("Conversation not found or access denied.");
+  }
+  const msg = state.directMessages.find((m) => m.id === messageId && m.threadId === threadId);
+  if (!msg) throw new Error("Message not found.");
+  const clean = emoji.trim().slice(0, 8);
+  if (!clean) throw new Error("Reaction emoji required.");
+  const reactions = msg.reactions || {};
+  const list = reactions[clean] || [];
+  if (list.includes(user.id)) {
+    reactions[clean] = list.filter((id) => id !== user.id);
+    if (reactions[clean].length === 0) delete reactions[clean];
+  } else {
+    reactions[clean] = [...list, user.id];
+  }
+  msg.reactions = reactions;
+  savePlatformState();
+  syncDirectMessageToConvex(msg);
+  emitPlatformEvent({ type: "dm:reaction", threadId, messageId, reactions });
+  return msg;
+}
+
+export function pinDirectMessage(
+  user: UserProfile,
+  threadId: string,
+  messageId: string
+): DirectMessageRecord {
+  loadPlatformFromDisk();
+  const thread = state.directThreads.find((t) => t.id === threadId);
+  if (!thread || !canUserAccessThread(user, thread)) {
+    throw new Error("Conversation not found or access denied.");
+  }
+  const msg = state.directMessages.find((m) => m.id === messageId && m.threadId === threadId);
+  if (!msg) throw new Error("Message not found.");
+  msg.isPinned = !msg.isPinned;
+  savePlatformState();
+  syncDirectMessageToConvex(msg);
+  emitPlatformEvent({ type: "dm:pin", threadId, messageId, isPinned: Boolean(msg.isPinned) });
+  return msg;
+}
+
+export function deleteDirectMessage(
+  user: UserProfile,
+  threadId: string,
+  messageId: string
+): boolean {
+  loadPlatformFromDisk();
+  const thread = state.directThreads.find((t) => t.id === threadId);
+  if (!thread || !canUserAccessThread(user, thread)) {
+    throw new Error("Conversation not found or access denied.");
+  }
+  const idx = state.directMessages.findIndex((m) => m.id === messageId && m.threadId === threadId);
+  if (idx < 0) return false;
+  const msg = state.directMessages[idx];
+  if (msg.senderId !== user.id && !isDirectMessageExec(user.role)) {
+    throw new Error("You can only delete your own messages.");
+  }
+  state.directMessages.splice(idx, 1);
+  savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteDirectMessage, { messageId }));
+  emitPlatformEvent({ type: "dm:delete", threadId, messageId });
+  return true;
 }
 
 // ============================================================================
@@ -1825,7 +2318,22 @@ export function deleteAcademyCourse(actingUser: UserProfile, courseId: string): 
   state.courses.splice(idx, 1);
   state.modules = state.modules.filter((m) => m.courseId !== courseId);
   state.lessons = state.lessons.filter((l) => l.courseId !== courseId);
+  state.enrollments = state.enrollments.filter((e) => e.courseId !== courseId);
+  state.lessonQuestions = state.lessonQuestions.filter((q) => q.courseId !== courseId);
   savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteAcademyCourse, { courseId }));
+  return true;
+}
+
+export function deleteAcademyLesson(actingUser: UserProfile, lessonId: string): boolean {
+  if (!isStaffRole(actingUser.role)) throw new Error("Staff privileges required.");
+  loadPlatformFromDisk();
+  const idx = state.lessons.findIndex((l) => l.id === lessonId);
+  if (idx < 0) return false;
+  state.lessons.splice(idx, 1);
+  state.lessonQuestions = state.lessonQuestions.filter((q) => q.lessonId !== lessonId);
+  savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteAcademyLesson, { lessonId }));
   return true;
 }
 
@@ -2206,6 +2714,7 @@ export function deleteStreamVideo(actingUser: UserProfile, videoId: string): boo
   if (idx < 0) return false;
   state.streamVideos.splice(idx, 1);
   savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStreamVideo, { videoId }));
   return true;
 }
 
@@ -2899,6 +3408,17 @@ export function deleteStory(actingUser: UserProfile, storyId: string): boolean {
   return true;
 }
 
+export function listAllStoriesForAdmin(actingUser: UserProfile): StoryItem[] {
+  if (!isStaffRole(actingUser.role)) {
+    throw new Error("Staff privileges required.");
+  }
+  loadPlatformFromDisk();
+  if (purgeExpiredStories()) {
+    savePlatformState();
+  }
+  return state.stories.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 export function getMemberActivitySummary(targetUserId: string) {
   loadPlatformFromDisk();
   const posts = state.spaceMessages.filter((m) => m.userId === targetUserId);
@@ -2911,7 +3431,7 @@ export function getMemberActivitySummary(targetUserId: string) {
     enrolledCoursesCount,
     activeStoriesCount,
     recentPosts: posts
-      .slice(-4)
+      .slice(-12)
       .reverse()
       .map((m) => ({
         id: m.id,

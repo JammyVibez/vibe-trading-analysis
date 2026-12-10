@@ -184,7 +184,7 @@ export function isClientPremium(user?: {
   premiumExpiresAt?: string;
 } | null): boolean {
   if (!user) return false;
-  if (isClientStaffRole(user.role)) return true;
+  if (isClientStaffRole(user.role) || user.role === "investor") return true;
   if (user.role === "premium_student" || user.membershipTier === "premium") {
     if (!user.premiumExpiresAt) return user.role === "premium_student";
     const exp = Date.parse(user.premiumExpiresAt);
@@ -203,22 +203,47 @@ export function formatRoleLabel(role?: string): string {
       return "CEO";
     case "instructor":
       return "Instructor";
+    case "investor":
+      return "Investor";
     case "premium_student":
-      return "Premium";
+      return "VIP";
     default:
-      return "Free Student";
+      return "DPX";
   }
+}
+
+export type RoleBadgeKind = "DPX" | "VIP" | "INVESTOR" | "CEO" | "ADMIN";
+
+export function resolveUserBadgeKind(input?: {
+  role?: string;
+  membershipTier?: "free" | "premium" | string;
+  premiumExpiresAt?: string;
+} | null): RoleBadgeKind {
+  const role = input?.role;
+  if (role === "ceo") return "CEO";
+  if (role === "super_admin" || role === "admin" || role === "instructor") return "ADMIN";
+  if (role === "investor") return "INVESTOR";
+  if (isClientPremium(input)) return "VIP";
+  return "DPX";
 }
 
 export function isClientSuperAdmin(role?: string): boolean {
   return role === "super_admin";
 }
 
+export function isClientDirectMessageExec(role?: string): boolean {
+  return role === "ceo" || role === "super_admin";
+}
+
+export function canClientMessageMember(myRole?: string, targetRole?: string): boolean {
+  return isClientDirectMessageExec(myRole) || isClientDirectMessageExec(targetRole);
+}
+
 export interface UploadedDeviceMedia {
   assetId: string;
   url: string;
   mimeType: string;
-  mediaType: "image" | "video";
+  mediaType: "image" | "video" | "audio" | "file";
   sizeBytes: number;
   fileName: string;
 }
@@ -227,7 +252,7 @@ const MAX_DEVICE_MEDIA_BYTES = 24 * 1024 * 1024;
 
 export async function uploadMediaFromDevice(
   file: File,
-  allowedKind: "image" | "video" | "any" = "any"
+  allowedKind: "image" | "video" | "audio" | "file" | "any" = "any"
 ): Promise<UploadedDeviceMedia> {
   if (!file) {
     throw new Error("Please select a file from your device.");
@@ -235,11 +260,18 @@ export async function uploadMediaFromDevice(
   const mime = (file.type || "").toLowerCase();
   const isImage = mime.startsWith("image/");
   const isVideo = mime.startsWith("video/");
+  const isAudio = mime.startsWith("audio/");
+  const ext = file.name.split(".").pop()?.toLowerCase() || "";
+  const audioExt = ["webm", "weba", "ogg", "mp3", "wav", "m4a", "aac"].includes(ext);
+
   if (allowedKind === "image" && !isImage) {
     throw new Error("Please choose an image file (PNG, JPG, WEBP, or GIF) from your device.");
   }
   if (allowedKind === "video" && !isVideo) {
     throw new Error("Please choose a video file (MP4, WEBM, or MOV) from your device.");
+  }
+  if (allowedKind === "audio" && !isAudio && !audioExt) {
+    throw new Error("Please choose an audio file (WEBM, MP3, WAV, or OGG) from your device.");
   }
   if (allowedKind === "any" && !isImage && !isVideo) {
     throw new Error("Unsupported file type. Select an image or video from your device.");
@@ -261,9 +293,17 @@ export async function uploadMediaFromDevice(
     reader.readAsDataURL(file);
   });
 
+  const fallbackMime = isVideo && allowedKind !== "audio"
+    ? "video/mp4"
+    : isAudio || allowedKind === "audio"
+      ? "audio/webm"
+      : allowedKind === "file"
+        ? mime || "application/octet-stream"
+        : "image/png";
+
   const data = await apiRequest<{ asset: UploadedDeviceMedia }>("/api/media/upload", "POST", {
     dataBase64,
-    mimeType: mime || (isVideo ? "video/mp4" : "image/png"),
+    mimeType: allowedKind === "audio" && mime.startsWith("video/webm") ? "audio/webm" : mime || fallbackMime,
     fileName: file.name,
   });
 

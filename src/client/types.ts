@@ -224,6 +224,7 @@ export type UserRole =
   | "admin"
   | "ceo"
   | "instructor"
+  | "investor"
   | "premium_student"
   | "free_student";
 
@@ -322,6 +323,7 @@ export interface AdminOverviewData {
     adminCount: number;
     ceoCount: number;
     instructorCount: number;
+    investorCount?: number;
     premiumStudentCount: number;
     freeStudentCount: number;
     verifiedCount: number;
@@ -1329,14 +1331,17 @@ export interface AdminSignalRecord {
   comments: PublicSignalView["comments"];
 }
 
+export type CommunityPostPermission = "all" | "premium" | "free" | "staff";
+
 export interface CommunitySpaceView {
   id: string;
   name: string;
   slug: string;
   category: "General" | "Learning" | "Market Analysis" | "Announcements" | "Success Stories" | "Premium";
   description: string;
+  avatarUrl?: string;
   accessTier: "all" | "premium";
-  postPermission: "all" | "staff";
+  postPermission: CommunityPostPermission;
   pinnedNotice?: string;
   locked: boolean;
   messageCount: number;
@@ -1346,6 +1351,16 @@ export interface CommunitySpaceView {
   lastActivityAt: string;
 }
 
+export interface CommunityPollData {
+  question: string;
+  allowMultiple?: boolean;
+  options: Array<{
+    id: string;
+    text: string;
+    voterIds: string[];
+  }>;
+}
+
 export interface CommunityMessageView {
   id: string;
   spaceId: string;
@@ -1353,15 +1368,30 @@ export interface CommunityMessageView {
   userName: string;
   userHandle: string;
   userRole: UserRole;
+  userMembershipTier?: "free" | "premium";
   avatarColor: string;
   avatarUrl?: string;
   text: string;
   imageUrl?: string;
   videoUrl?: string;
+  voiceUrl?: string;
+  voiceDurationSec?: number;
+  fileUrl?: string;
+  fileName?: string;
+  fileSizeBytes?: number;
   replyToId?: string;
   replyPreview?: { userName: string; text: string };
+  forwardedFrom?: {
+    userName: string;
+    spaceName?: string;
+  };
+  poll?: CommunityPollData;
   reactions: Record<string, string[]>;
   isPinned: boolean;
+  isVerifiedAuthor?: boolean;
+  repostedBy?: string[];
+  bookmarkedBy?: string[];
+  editedAt?: string;
   createdAt: string;
 }
 
@@ -1407,9 +1437,29 @@ export interface DirectMessageView {
   senderRole: UserRole;
   text: string;
   attachmentUrl?: string;
-  attachmentType?: "image" | "video" | "file";
+  attachmentType?: "image" | "video" | "file" | "audio";
+  voiceUrl?: string;
+  voiceDurationSec?: number;
+  fileName?: string;
+  fileSizeBytes?: number;
+  replyToId?: string;
+  replyPreview?: { senderName?: string; userName?: string; text: string };
+  reactions?: Record<string, string[]>;
+  isPinned?: boolean;
+  editedAt?: string;
   readBy: string[];
   createdAt: string;
+}
+
+export interface AdminMediaAssetView {
+  assetId: string;
+  url: string;
+  mimeType: string;
+  mediaType: "image" | "video" | "audio" | "file";
+  sizeBytes: number;
+  fileName: string;
+  uploaderId?: string;
+  createdAt?: string;
 }
 
 export interface AcademyCourseSummary {

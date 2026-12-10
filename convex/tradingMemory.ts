@@ -76,6 +76,7 @@ const roleValidator = v.union(
   v.literal("admin"),
   v.literal("ceo"),
   v.literal("instructor"),
+  v.literal("investor"),
   v.literal("premium_student"),
   v.literal("free_student"),
   v.literal("member")

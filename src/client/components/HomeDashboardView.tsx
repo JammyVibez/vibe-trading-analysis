@@ -12,7 +12,6 @@ import {
   GraduationCap,
   Heart,
   MessageCircle,
-  Play,
   Settings,
   Sparkles,
   Trophy,
@@ -22,11 +21,11 @@ import {
 import { apiRequest, fetchJsonWithWarmup, isClientPremium } from "../apiClient";
 import {
   AcademyCourseSummary,
+  CommunityMessageView,
   CommunitySpaceView,
   PlatformAnnouncementView,
   PlatformViewTab,
   PublicSignalView,
-  StreamVideoView,
   TeamContactMember,
   UpcomingClassItem,
   UserProfile,
@@ -34,6 +33,7 @@ import {
 } from "../types";
 import { DpxLogo } from "./DpxLogo";
 import { MemberProfileModal } from "./MemberProfileModal";
+import { RoleBadge } from "./RoleBadge";
 import { StoriesBarAndViewer } from "./StoriesBarAndViewer";
 
 interface HomeDashboardViewProps {
@@ -63,7 +63,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
   const [courses, setCourses] = useState<AcademyCourseSummary[]>([]);
   const [spaces, setSpaces] = useState<CommunitySpaceView[]>([]);
   const [signals, setSignals] = useState<PublicSignalView[]>([]);
-  const [videos, setVideos] = useState<StreamVideoView[]>([]);
+  const [recentStories, setRecentStories] = useState<CommunityMessageView[]>([]);
   const [team, setTeam] = useState<TeamContactMember[]>([]);
   const [announcements, setAnnouncements] = useState<PlatformAnnouncementView[]>([]);
   const [selectedClass, setSelectedClass] = useState<UpcomingClassItem | null>(null);
@@ -75,7 +75,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
   const loadDashboard = async () => {
     setLoading(true);
     try {
-      const [clsRes, mktRes, crsRes, spcRes, sigRes, vidRes, annRes, teamRes] =
+      const [clsRes, mktRes, crsRes, spcRes, sigRes, annRes, teamRes] =
         await Promise.allSettled([
           apiRequest<{ classes: UpcomingClassItem[] }>("/api/academy/classes"),
           fetchJsonWithWarmup<{ items?: WatchlistScanItem[] }>(
@@ -84,7 +84,6 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           apiRequest<{ courses: AcademyCourseSummary[] }>("/api/academy/courses"),
           apiRequest<{ spaces: CommunitySpaceView[] }>("/api/community/spaces"),
           apiRequest<{ signals: PublicSignalView[] }>("/api/signals"),
-          apiRequest<{ videos: StreamVideoView[] }>("/api/stream/videos?tab=for_you"),
           apiRequest<{ announcements: PlatformAnnouncementView[] }>("/api/announcements"),
           apiRequest<{ team: TeamContactMember[] }>("/api/team"),
         ]);
@@ -94,9 +93,24 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         setMarketItems((mktRes.value.data.items || []).slice(0, 4));
       }
       if (crsRes.status === "fulfilled") setCourses(crsRes.value.courses || []);
-      if (spcRes.status === "fulfilled") setSpaces(spcRes.value.spaces || []);
+      if (spcRes.status === "fulfilled") {
+        const spList = spcRes.value.spaces || [];
+        setSpaces(spList);
+        const storiesSpace = spList.find(
+          (s) => s.id === "spc_success_stories" || s.category === "Success Stories"
+        );
+        if (storiesSpace && !storiesSpace.locked) {
+          apiRequest<{ messages: CommunityMessageView[] }>(
+            `/api/community/spaces/${storiesSpace.id}/messages`
+          )
+            .then((mRes) => {
+              const tops = [...(mRes.messages || [])].reverse().filter((m) => !m.replyToId);
+              setRecentStories(tops.slice(0, 3));
+            })
+            .catch(() => {});
+        }
+      }
       if (sigRes.status === "fulfilled") setSignals((sigRes.value.signals || []).slice(0, 3));
-      if (vidRes.status === "fulfilled") setVideos((vidRes.value.videos || []).slice(0, 4));
       if (annRes.status === "fulfilled") {
         setAnnouncements((annRes.value.announcements || []).slice(0, 1));
       }
@@ -232,9 +246,16 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
               </div>
             )}
             <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-display font-bold text-[#0D1016] dark:text-white truncate group-hover:text-[#17C6B8] transition">
-                Hi, {firstName}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-lg sm:text-xl font-display font-bold text-[#0D1016] dark:text-white truncate group-hover:text-[#17C6B8] transition">
+                  Hi, {firstName}
+                </h1>
+                <RoleBadge
+                  role={user.role}
+                  membershipTier={user.membershipTier}
+                  premiumExpiresAt={user.premiumExpiresAt}
+                />
+              </div>
               <p className="text-[11px] font-mono tabular-nums text-[#5C6472] dark:text-[#8B93A1]">
                 {(user.xpPoints || 0).toLocaleString()} XP · {user.streakDays || 1}d streak
               </p>
@@ -422,81 +443,72 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Trending on Stream Horizontal Vertical-Card Strip */}
+      {/* Recent Success Stories Preview */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base sm:text-lg font-display font-bold text-[#0D1016] dark:text-white">
-            Trending on Stream
+            Success Stories
           </h2>
           <button
             type="button"
             onClick={() => onNavigate("stream")}
             className="text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8] hover:underline inline-flex items-center gap-1 cursor-pointer"
           >
-            See all
+            Open feed
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {loading && videos.length === 0 ? (
-          <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+        {loading && recentStories.length === 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[0, 1, 2].map((n) => (
               <div
                 key={n}
-                className="aspect-[3/4] rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
+                className="h-28 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
               />
             ))}
           </div>
-        ) : videos.length === 0 ? (
+        ) : recentStories.length === 0 ? (
           <button
             type="button"
             onClick={() => onNavigate("stream")}
             className="w-full rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-5 flex items-center justify-between gap-3 text-left cursor-pointer hover:border-[#17C6B8] transition"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#17C6B8]/15 text-[#17C6B8] flex items-center justify-center">
-                <Play className="w-4 h-4" />
+              <div className="w-10 h-10 rounded-full bg-[#1D9BF0]/15 text-[#1D9BF0] flex items-center justify-center">
+                <Trophy className="w-4 h-4" />
               </div>
               <div>
                 <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
-                  Explore DPX Stream &amp; Success Stories
+                  Explore DPX Success Stories
                 </div>
                 <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
-                  Short educational clips and verified member wins
+                  Verified member wins, payout milestones &amp; trade lessons
                 </div>
               </div>
             </div>
             <ArrowRight className="w-4 h-4 text-[#17C6B8]" />
           </button>
         ) : (
-          <div className="flex sm:grid sm:grid-cols-4 gap-3 overflow-x-auto pb-1">
-            {videos.map((vid) => (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {recentStories.map((st) => (
               <button
-                key={vid.id}
+                key={st.id}
                 type="button"
                 onClick={() => onNavigate("stream")}
-                className="min-w-[140px] w-[42vw] sm:w-auto aspect-[3/4] rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#0E1014] overflow-hidden relative text-left shrink-0 cursor-pointer group"
+                className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#1D9BF0] p-4 flex flex-col justify-between gap-2.5 text-left transition cursor-pointer"
               >
-                {vid.thumbnailUrl ? (
-                  <img
-                    src={vid.thumbnailUrl}
-                    alt={vid.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-[#0F2422] via-[#0B0E14] to-[#081515] flex items-center justify-center">
-                    <Play className="w-8 h-8 text-[#17C6B8]" />
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
-                <div className="absolute bottom-2.5 inset-x-2.5 space-y-0.5">
-                  <div className="text-[10px] font-semibold text-[#17C6B8] uppercase">
-                    {vid.category}
-                  </div>
-                  <div className="text-xs font-bold text-white line-clamp-2 leading-tight">
-                    {vid.title}
-                  </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-bold text-[#0D1016] dark:text-white truncate">
+                    {st.userRole === "ceo" ? "CEO" : st.userName}
+                  </span>
+                  <RoleBadge role={st.userRole} membershipTier={st.userMembershipTier} />
+                </div>
+                <p className="text-xs text-[#5C6472] dark:text-[#9CA3AF] line-clamp-2 leading-relaxed">
+                  {st.text || "Shared a verified trade win screenshot"}
+                </p>
+                <div className="text-[11px] text-[#1D9BF0] font-semibold">
+                  @{st.userHandle} · View story →
                 </div>
               </button>
             ))}
@@ -755,6 +767,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
       <MemberProfileModal
         memberId={profileModalMemberId}
         currentUserId={user.id}
+        currentUserRole={user.role}
         onClose={() => setProfileModalMemberId(null)}
         onSelectMember={(id) => setProfileModalMemberId(id)}
         onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}

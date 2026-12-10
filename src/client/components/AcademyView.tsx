@@ -14,7 +14,7 @@ import {
   Save,
   Send,
 } from "lucide-react";
-import { apiRequest, formatRoleLabel, isClientPremium } from "../apiClient";
+import { apiRequest, isClientPremium } from "../apiClient";
 import {
   AcademyCourseSummary,
   AcademyLessonItem,
@@ -24,6 +24,7 @@ import {
   UserProfile,
 } from "../types";
 import analystPortraitImg from "../../assets/images/dpx_analyst_portrait_1796772166079.jpg";
+import { RoleBadge } from "./RoleBadge";
 
 interface AcademyViewProps {
   user: UserProfile;
@@ -534,18 +535,24 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                       key={q.id}
                       className="rounded-xl bg-[#F8F9FB] dark:bg-[#0E1014] p-3 space-y-2 text-xs"
                     >
-                      <div>
-                        <span className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
-                          {q.userName} ({formatRoleLabel(q.userRole)}):
-                        </span>{" "}
-                        <span className="text-[#5C6472] dark:text-[#8B93A1]">{q.question}</span>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
+                            {q.userRole === "ceo" ? "CEO" : q.userName}
+                          </span>
+                          <RoleBadge role={q.userRole} />
+                        </div>
+                        <p className="text-[#5C6472] dark:text-[#8B93A1]">{q.question}</p>
                       </div>
                       {q.answer && (
-                        <div className="rounded-lg bg-[#17C6B8]/10 p-2.5 text-[#0D1016] dark:text-[#F5F5F5]">
-                          <strong className="text-[#0B847A] dark:text-[#17C6B8]">
-                            {q.answeredByName || "DPX Instructor"}:
-                          </strong>{" "}
-                          {q.answer}
+                        <div className="rounded-lg bg-[#17C6B8]/10 p-2.5 text-[#0D1016] dark:text-[#F5F5F5] space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <strong className="text-[#0B847A] dark:text-[#17C6B8]">
+                              {q.answeredByName || "DPX Instructor"}
+                            </strong>
+                            <RoleBadge role="admin" />
+                          </div>
+                          <div>{q.answer}</div>
                         </div>
                       )}
                     </div>

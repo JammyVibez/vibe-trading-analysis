@@ -16,6 +16,10 @@ const HOST = "0.0.0.0";
 async function startServer() {
   const app = await createApiApp({ attachErrorHandler: false });
 
+  app.use("/api", (_req: Request, res: Response) => {
+    res.status(404).json({ detail: "API endpoint not found" });
+  });
+
   // --- Vite Middleware (Dev) or Built SPA Static (Prod) ---
   if (process.env.NODE_ENV !== "production") {
     let viteMiddleware: ((req: Request, res: Response, next: NextFunction) => void) | null = null;

@@ -5,6 +5,7 @@ import {
   Eye,
   ImagePlus,
   Loader2,
+  Lock,
   Pause,
   Play,
   Plus,
@@ -15,8 +16,15 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { apiRequest, formatRoleLabel, isClientStaffRole, uploadMediaFromDevice } from "../apiClient";
+import {
+  apiRequest,
+  canClientMessageMember,
+  isClientStaffRole,
+  uploadMediaFromDevice,
+} from "../apiClient";
 import { StoryAuthorGroupView, UserProfile } from "../types";
+import { RoleBadge } from "./RoleBadge";
+import { TelegramEmoji } from "./TelegramEmoji";
 
 interface StoriesBarAndViewerProps {
   currentUser: UserProfile;
@@ -26,7 +34,7 @@ interface StoriesBarAndViewerProps {
 }
 
 const IMAGE_STORY_DURATION_MS = 6000;
-const STORY_EMOJIS = ["🔥", "🎯", "💎", "👏", "🚀"];
+const STORY_EMOJIS = ["👍", "❤️", "🔥", "🎯", "🚀", "👏"];
 
 export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
   currentUser,
@@ -48,7 +56,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
   const [createError, setCreateError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Full-screen Story Viewer
+  // Full-screen Facebook-style Story Viewer
   const [viewerAuthorIdx, setViewerAuthorIdx] = useState<number | null>(null);
   const [viewerStoryIdx, setViewerStoryIdx] = useState(0);
   const [progressPct, setProgressPct] = useState(0);
@@ -58,6 +66,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
   const [showViewersDrawer, setShowViewersDrawer] = useState(false);
   const [viewerToast, setViewerToast] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const railRef = useRef<HTMLDivElement | null>(null);
 
   const loadStories = useCallback(async () => {
     try {
@@ -231,7 +240,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
     try {
       const asset = await uploadMediaFromDevice(file, "any");
       setMediaUrl(asset.url);
-      setMediaType(asset.mediaType);
+      setMediaType(asset.mediaType === "video" ? "video" : "image");
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -291,11 +300,11 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
     try {
       const threadRes = await apiRequest<{ thread: { id: string } }>("/api/dm/threads", "POST", {
         recipientId: activeStory.userId,
-        subject: `Story reply`,
+        subject: "Story reply",
       });
       const threadId = threadRes.thread.id;
       await apiRequest(`/api/dm/threads/${encodeURIComponent(threadId)}/messages`, "POST", {
-        text: `Replied to your story${activeStory.symbolTag ? ` (${activeStory.symbolTag})` : ""}: ${replyText.trim()}`,
+        text: `Replied to your story${activeStory.symbolTag ? ` ($${activeStory.symbolTag})` : ""}: ${replyText.trim()}`,
       });
       setReplyText("");
       setViewerToast("Reply sent via Direct Messages");
@@ -321,131 +330,227 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
     }
   };
 
-  const ringClass = (hasUnviewed: boolean) =>
-    hasUnviewed
-      ? "bg-gradient-to-tr from-[#17C6B8] via-[#20B879] to-[#D6A63D] p-[2.5px]"
-      : "bg-black/15 dark:bg-white/20 p-[2px]";
+  const scrollRail = (dir: -1 | 1) => {
+    if (!railRef.current) return;
+    railRef.current.scrollBy({ left: dir * 320, behavior: "smooth" });
+  };
+
+  const cardWidth = compact ? "w-[104px] h-[176px]" : "w-[116px] sm:w-[124px] h-[196px] sm:h-[208px]";
+  const canReplyActiveStory =
+    activeAuthor && activeStory
+      ? activeStory.userId !== currentUser.id &&
+        canClientMessageMember(currentUser.role, activeAuthor.userRole)
+      : false;
 
   return (
     <>
-      <div className="flex items-center gap-3.5 overflow-x-auto pb-1.5 no-scrollbar">
-        {/* Your Story / Add Story */}
-        <div className="shrink-0 flex flex-col items-center gap-1.5 w-[70px]">
-          <div className="relative">
+      {/* Facebook-style vertical Story Cards Shelf */}
+      <div className="relative group/rail">
+        <div
+          ref={railRef}
+          className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar scroll-smooth"
+        >
+          {/* Card 1: Facebook "Create story" Card */}
+          <div
+            className={`shrink-0 ${cardWidth} rounded-2xl overflow-hidden bg-white dark:bg-[#1C1F26] border border-black/10 dark:border-white/10 shadow-sm hover:shadow-md transition flex flex-col relative group`}
+          >
             <button
               type="button"
-              onClick={() => {
-                if (myGroup && myGroup.stories.length > 0) {
-                  openAuthorStories(currentUser.id);
-                } else {
-                  setCreateOpen(true);
-                }
-              }}
-              className={`w-[62px] h-[62px] rounded-full transition hover:scale-105 cursor-pointer ${
-                myGroup && myGroup.stories.length > 0
-                  ? ringClass(myGroup.hasUnviewed)
-                  : "border-2 border-dashed border-[#17C6B8]/55 p-[2px]"
-              }`}
+              onClick={() => setCreateOpen(true)}
+              className="flex-1 relative overflow-hidden bg-[#E9EDF2] dark:bg-[#141821] cursor-pointer text-left"
             >
-              <div
-                className="w-full h-full rounded-full flex items-center justify-center text-white font-display font-bold text-lg overflow-hidden border-2 border-white dark:border-[#08090B]"
-                style={{ backgroundColor: currentUser.avatarColor || "#17C6B8" }}
-              >
-                {currentUser.avatarUrl ? (
-                  <img
-                    src={currentUser.avatarUrl}
-                    alt={currentUser.displayName}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  currentUser.displayName.slice(0, 1).toUpperCase()
-                )}
-              </div>
+              {currentUser.avatarUrl ? (
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                />
+              ) : (
+                <div
+                  className="w-full h-full flex items-center justify-center text-white font-display font-bold text-3xl group-hover:scale-105 transition duration-300"
+                  style={{ backgroundColor: currentUser.avatarColor || "#1877F2" }}
+                >
+                  {currentUser.displayName.slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition" />
             </button>
 
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              title="Add to your story"
-              aria-label="Add to your story"
-              className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#17C6B8] text-[#08090B] border-2 border-white dark:border-[#08090B] flex items-center justify-center shadow-md hover:scale-110 transition cursor-pointer"
+              className="relative h-[50px] bg-white dark:bg-[#1E222A] flex flex-col items-center justify-end pb-2 px-2 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[2.75]" />
+              <span className="absolute -top-4 left-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-[#1877F2] text-white border-[3px] border-white dark:border-[#1E222A] flex items-center justify-center shadow-sm group-hover:scale-105 transition">
+                <Plus className="w-4 h-4 stroke-[3]" />
+              </span>
+              <span className="text-[11px] font-bold text-[#0D1016] dark:text-[#F5F5F5] leading-tight text-center">
+                Create story
+              </span>
             </button>
           </div>
-          <span className="text-[11px] font-semibold text-[#0D1016] dark:text-[#E5E8EE] truncate w-full text-center">
-            Your Story
-          </span>
-        </div>
 
-        {/* Active author rings */}
-        {loading && otherAuthors.length === 0 ? (
-          <div className="flex items-center gap-3 px-2 text-xs text-[#5C6472] dark:text-[#8B93A1]">
-            <Loader2 className="w-4 h-4 animate-spin text-[#17C6B8]" />
-            <span>Loading desk stories...</span>
-          </div>
-        ) : (
-          otherAuthors.map((group) => {
-            const isStaff = isClientStaffRole(group.userRole);
-            const displayLabel =
-              group.userRole === "ceo"
-                ? "CEO"
-                : group.userName.split(" ")[0] || group.userHandle;
-            return (
+          {/* Card 2 (optional): Your Own Active Story Card */}
+          {myGroup && myGroup.stories.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openAuthorStories(currentUser.id)}
+              className={`shrink-0 ${cardWidth} rounded-2xl overflow-hidden bg-[#0D1016] border border-black/10 dark:border-white/10 shadow-sm hover:shadow-md transition relative group cursor-pointer text-left`}
+            >
+              {myGroup.stories[myGroup.stories.length - 1].mediaType === "video" ? (
+                <video
+                  src={myGroup.stories[myGroup.stories.length - 1].mediaUrl}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                />
+              ) : (
+                <img
+                  src={myGroup.stories[myGroup.stories.length - 1].mediaUrl}
+                  alt="Your Story"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/80" />
               <div
-                key={group.authorId}
-                className="shrink-0 flex flex-col items-center gap-1.5 w-[70px]"
+                className={`absolute top-2.5 left-2.5 w-9 h-9 rounded-full p-[2.5px] ${
+                  myGroup.hasUnviewed ? "bg-[#1877F2]" : "bg-white/45"
+                }`}
               >
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => openAuthorStories(group.authorId)}
-                    className={`w-[62px] h-[62px] rounded-full transition hover:scale-105 cursor-pointer ${ringClass(
+                <div
+                  className="w-full h-full rounded-full overflow-hidden flex items-center justify-center text-white text-xs font-bold border-2 border-[#0D1016]"
+                  style={{ backgroundColor: currentUser.avatarColor || "#17C6B8" }}
+                >
+                  {currentUser.avatarUrl ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    currentUser.displayName.slice(0, 1).toUpperCase()
+                  )}
+                </div>
+              </div>
+              {myGroup.stories.length > 1 && (
+                <span className="absolute top-2.5 right-2 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[9px] font-bold">
+                  {myGroup.stories.length}
+                </span>
+              )}
+              <div className="absolute bottom-2 inset-x-2">
+                <div className="text-[11px] font-bold text-white leading-tight truncate">
+                  Your Story
+                </div>
+              </div>
+            </button>
+          )}
+
+          {/* Other Members' Facebook Story Cards */}
+          {loading && otherAuthors.length === 0 ? (
+            <div className="flex items-center gap-2.5 px-3 text-xs text-[#5C6472] dark:text-[#8B93A1]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#1877F2]" />
+              <span>Loading stories...</span>
+            </div>
+          ) : (
+            otherAuthors.map((group) => {
+              const coverStory = group.stories[group.stories.length - 1];
+              return (
+                <button
+                  key={group.authorId}
+                  type="button"
+                  onClick={() => openAuthorStories(group.authorId)}
+                  className={`shrink-0 ${cardWidth} rounded-2xl overflow-hidden bg-[#0D1016] border border-black/10 dark:border-white/10 shadow-sm hover:shadow-md transition relative group cursor-pointer text-left`}
+                >
+                  {coverStory.mediaType === "video" ? (
+                    <video
+                      src={coverStory.mediaUrl}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                    />
+                  ) : (
+                    <img
+                      src={coverStory.mediaUrl}
+                      alt={group.userName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/85" />
+
+                  {/* Top-left FB Avatar Ring */}
+                  <div
+                    className={`absolute top-2.5 left-2.5 w-9 h-9 rounded-full p-[2.5px] ${
                       group.hasUnviewed
-                    )}`}
+                        ? "bg-[#1877F2] shadow-md"
+                        : "bg-white/40"
+                    }`}
                   >
                     <div
-                      className="w-full h-full rounded-full flex items-center justify-center text-white font-display font-bold text-lg overflow-hidden border-2 border-white dark:border-[#08090B]"
+                      className="w-full h-full rounded-full overflow-hidden flex items-center justify-center text-white text-xs font-bold border-2 border-[#0D1016]"
                       style={{ backgroundColor: group.avatarColor || "#17C6B8" }}
                     >
                       {group.avatarUrl ? (
                         <img
                           src={group.avatarUrl}
-                          alt={displayLabel}
+                          alt={group.userName}
+                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        displayLabel.slice(0, 1).toUpperCase()
+                        group.userName.slice(0, 1).toUpperCase()
                       )}
                     </div>
-                  </button>
-                  {isStaff && (
-                    <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.2 rounded-md text-[9px] font-extrabold uppercase tracking-wider bg-[#D6A63D] text-[#08090B] border border-white dark:border-[#08090B] shadow-xs">
-                      {group.userRole === "ceo" ? "CEO" : "PRO"}
+                  </div>
+
+                  {group.stories.length > 1 && (
+                    <span className="absolute top-2.5 right-2 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[9px] font-bold">
+                      {group.stories.length}
                     </span>
                   )}
-                </div>
-                <span className="text-[11px] font-medium text-[#5C6472] dark:text-[#C4CBD6] truncate w-full text-center">
-                  {displayLabel}
-                </span>
-              </div>
-            );
-          })
-        )}
 
-        {!compact && (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="shrink-0 ml-auto hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-[#F4F6F9] dark:bg-[#141821] border border-black/8 dark:border-white/10 text-xs font-semibold text-[#0D1016] dark:text-[#E5E8EE] hover:border-[#17C6B8]/50 transition cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4 text-[#17C6B8]" />
-            Share Trade Story
-          </button>
+                  {/* Bottom Name + RoleBadge */}
+                  <div className="absolute bottom-2 inset-x-2 space-y-1">
+                    <RoleBadge role={group.userRole} onMedia />
+                    <div className="text-[11px] font-bold text-white leading-tight truncate drop-shadow-xs">
+                      {group.userName}
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Rail Scroll Chevrons like Facebook */}
+        {authors.length > 3 && (
+          <>
+            <button
+              type="button"
+              onClick={() => scrollRail(-1)}
+              aria-label="Scroll stories left"
+              className="hidden sm:flex opacity-0 group-hover/rail:opacity-100 transition absolute left-2 top-1/2 -translate-y-1/2 z-10 w-9 h-9 rounded-full bg-white/95 dark:bg-[#242731]/95 border border-black/10 dark:border-white/15 shadow-lg items-center justify-center text-[#0D1016] dark:text-white cursor-pointer"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollRail(1)}
+              aria-label="Scroll stories right"
+              className="hidden sm:flex opacity-0 group-hover/rail:opacity-100 transition absolute right-2 top-1/2 -translate-y-1/2 z-10 w-9 h-9 rounded-full bg-white/95 dark:bg-[#242731]/95 border border-black/10 dark:border-white/15 shadow-lg items-center justify-center text-[#0D1016] dark:text-white cursor-pointer"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </>
         )}
       </div>
 
-      {/* Create Story Modal (Device Upload Only) */}
+      {/* Create Story Modal (Device Upload) */}
       {createOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
@@ -457,7 +562,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
           >
             <div className="px-5 py-4 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-[#17C6B8]/15 flex items-center justify-center text-[#17C6B8]">
+                <div className="w-8 h-8 rounded-xl bg-[#1877F2]/15 flex items-center justify-center text-[#1877F2]">
                   <Sparkles className="w-4.5 h-4.5" />
                 </div>
                 <div>
@@ -465,7 +570,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                     Create Story (24h)
                   </h3>
                   <p className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
-                    Upload a chart photo or trade clip from your device
+                    Share a photo or short video with the community
                   </p>
                 </div>
               </div>
@@ -508,11 +613,11 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                   type="button"
                   disabled={uploadingMedia}
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-full py-10 rounded-2xl border-2 border-dashed border-[#17C6B8]/40 hover:border-[#17C6B8] bg-[#F4F6F9] dark:bg-[#131720] flex flex-col items-center justify-center gap-2.5 transition cursor-pointer"
+                  className="w-full py-10 rounded-2xl border-2 border-dashed border-[#1877F2]/40 hover:border-[#1877F2] bg-[#F4F6F9] dark:bg-[#131720] flex flex-col items-center justify-center gap-2.5 transition cursor-pointer"
                 >
                   {uploadingMedia ? (
                     <>
-                      <Loader2 className="w-7 h-7 animate-spin text-[#17C6B8]" />
+                      <Loader2 className="w-7 h-7 animate-spin text-[#1877F2]" />
                       <span className="text-xs font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
                         Uploading from device...
                       </span>
@@ -520,7 +625,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                   ) : (
                     <>
                       <div className="flex items-center gap-2">
-                        <div className="w-10 h-10 rounded-2xl bg-[#17C6B8]/15 text-[#17C6B8] flex items-center justify-center">
+                        <div className="w-10 h-10 rounded-2xl bg-[#1877F2]/15 text-[#1877F2] flex items-center justify-center">
                           <ImagePlus className="w-5 h-5" />
                         </div>
                         <div className="w-10 h-10 rounded-2xl bg-[#D6A63D]/15 text-[#D6A63D] flex items-center justify-center">
@@ -528,7 +633,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                         </div>
                       </div>
                       <div className="text-xs font-bold text-[#0D1016] dark:text-[#F5F5F5]">
-                        Choose Image or Video from Device
+                        Choose Photo or Video from Device
                       </div>
                       <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
                         PNG, JPG, WEBP, GIF, MP4, WEBM · up to 24 MB
@@ -549,7 +654,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                     onChange={(e) => setCaption(e.target.value)}
                     placeholder="London KZ sweep into OTE..."
                     maxLength={280}
-                    className="w-full px-3 py-2 rounded-xl bg-[#F4F6F9] dark:bg-[#141821] border border-black/10 dark:border-white/10 text-xs text-[#0D1016] dark:text-white outline-none focus:border-[#17C6B8]"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4F6F9] dark:bg-[#141821] border border-black/10 dark:border-white/10 text-xs text-[#0D1016] dark:text-white outline-none focus:border-[#1877F2]"
                   />
                 </div>
                 <div>
@@ -562,7 +667,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                     onChange={(e) => setSymbolTag(e.target.value)}
                     placeholder="BTCUSDT"
                     maxLength={18}
-                    className="w-full px-3 py-2 rounded-xl bg-[#F4F6F9] dark:bg-[#141821] border border-black/10 dark:border-white/10 text-xs text-[#0D1016] dark:text-white uppercase outline-none focus:border-[#17C6B8]"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4F6F9] dark:bg-[#141821] border border-black/10 dark:border-white/10 text-xs text-[#0D1016] dark:text-white uppercase outline-none focus:border-[#1877F2]"
                   />
                 </div>
               </div>
@@ -580,7 +685,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                 <button
                   type="submit"
                   disabled={!mediaUrl || publishing}
-                  className="px-5 py-2 rounded-xl bg-[#17C6B8] hover:bg-[#14B5A8] disabled:opacity-50 text-[#08090B] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-5 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {publishing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   Share to Story
@@ -591,18 +696,31 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
         </div>
       )}
 
-      {/* Full-Screen Instagram-Style Story Viewer */}
+      {/* Full-Screen Facebook-Style Story Viewer */}
       {activeAuthor && activeStory && (
         <div
-          className="fixed inset-0 z-[70] bg-black/95 flex items-center justify-center sm:p-4 select-none"
+          className="fixed inset-0 z-[70] bg-[#18191A]/95 backdrop-blur-md flex items-center justify-center sm:p-4 select-none"
           onClick={closeViewer}
         >
+          {/* Previous Story Author Outside Button on Desktop */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              goPrevStory();
+            }}
+            aria-label="Previous story"
+            className="hidden md:flex mr-4 w-11 h-11 rounded-full bg-white/12 hover:bg-white/25 text-white items-center justify-center transition cursor-pointer"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+
           <div
-            className="relative w-full h-full sm:h-[88vh] sm:max-w-[430px] sm:rounded-3xl bg-[#090B0F] overflow-hidden shadow-2xl flex flex-col border border-white/10"
+            className="relative w-full h-full sm:h-[88vh] sm:max-w-[430px] sm:rounded-2xl bg-[#090B0F] overflow-hidden shadow-2xl flex flex-col border border-white/10"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Segmented progress bars */}
-            <div className="absolute top-0 inset-x-0 z-30 pt-3 px-3 bg-gradient-to-b from-black/80 via-black/40 to-transparent pb-5">
+            <div className="absolute top-0 inset-x-0 z-30 pt-3 px-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent pb-6">
               <div className="flex items-center gap-1 mb-3">
                 {activeAuthor.stories.map((story, idx) => {
                   const pct =
@@ -633,12 +751,13 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                 >
                   <div
                     className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white border border-white/30 overflow-hidden shrink-0"
-                    style={{ backgroundColor: activeAuthor.avatarColor || "#17C6B8" }}
+                    style={{ backgroundColor: activeAuthor.avatarColor || "#1877F2" }}
                   >
                     {activeAuthor.avatarUrl ? (
                       <img
                         src={activeAuthor.avatarUrl}
                         alt={activeAuthor.userName}
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -647,14 +766,12 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-white truncate group-hover:text-[#17C6B8] transition">
-                        {activeAuthor.userRole === "ceo" ? "CEO" : activeAuthor.userName}
+                      <span className="text-xs font-bold text-white truncate group-hover:text-[#1877F2] transition">
+                        {activeAuthor.userName}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-white/15 text-[#5EEAD4]">
-                        {formatRoleLabel(activeAuthor.userRole)}
-                      </span>
+                      <RoleBadge role={activeAuthor.userRole} onMedia />
                     </div>
-                    <div className="text-[10px] text-white/70">
+                    <div className="text-[10px] text-white/75">
                       @{activeAuthor.userHandle} ·{" "}
                       {new Date(activeStory.createdAt).toLocaleTimeString([], {
                         hour: "2-digit",
@@ -669,7 +786,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                     type="button"
                     onClick={() => setPaused((p) => !p)}
                     title={paused ? "Resume" : "Pause"}
-                    className="p-1.5 rounded-full bg-black/40 text-white/85 hover:text-white cursor-pointer"
+                    className="p-1.5 rounded-full bg-black/45 text-white/90 hover:text-white cursor-pointer"
                   >
                     {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
                   </button>
@@ -678,7 +795,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                       type="button"
                       onClick={() => void handleDeleteActiveStory()}
                       title="Delete story"
-                      className="p-1.5 rounded-full bg-black/40 text-white/85 hover:text-[#FF7B77] cursor-pointer"
+                      className="p-1.5 rounded-full bg-black/45 text-white/90 hover:text-[#FF7B77] cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -687,7 +804,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                     type="button"
                     onClick={closeViewer}
                     aria-label="Close story viewer"
-                    className="p-1.5 rounded-full bg-black/40 text-white hover:bg-black/70 cursor-pointer"
+                    className="p-1.5 rounded-full bg-black/45 text-white hover:bg-black/75 cursor-pointer"
                   >
                     <X className="w-4.5 h-4.5" />
                   </button>
@@ -722,11 +839,12 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                 <img
                   src={activeStory.mediaUrl}
                   alt={activeStory.caption || "Story"}
+                  referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
                 />
               )}
 
-              {/* Tap left/right overlays */}
+              {/* Mobile / inside tap zones */}
               <button
                 type="button"
                 aria-label="Previous story"
@@ -734,7 +852,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                   e.stopPropagation();
                   goPrevStory();
                 }}
-                className="absolute inset-y-16 left-0 w-[34%] z-20 cursor-pointer flex items-center justify-start pl-2 opacity-0 hover:opacity-100 transition"
+                className="absolute inset-y-16 left-0 w-[34%] z-20 cursor-pointer flex items-center justify-start pl-2 opacity-0 hover:opacity-100 transition md:hidden"
               >
                 <span className="p-1.5 rounded-full bg-black/50 text-white">
                   <ChevronLeft className="w-5 h-5" />
@@ -747,7 +865,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                   e.stopPropagation();
                   goNextStory();
                 }}
-                className="absolute inset-y-16 right-0 w-[66%] z-20 cursor-pointer flex items-center justify-end pr-2 opacity-0 hover:opacity-100 transition"
+                className="absolute inset-y-16 right-0 w-[66%] z-20 cursor-pointer flex items-center justify-end pr-2 opacity-0 hover:opacity-100 transition md:hidden"
               >
                 <span className="p-1.5 rounded-full bg-black/50 text-white">
                   <ChevronRight className="w-5 h-5" />
@@ -761,12 +879,12 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
               )}
             </div>
 
-            {/* Bottom caption, reactions & reply */}
+            {/* Bottom caption, reactions & FB reply bar */}
             <div className="relative z-30 bg-gradient-to-t from-black via-black/90 to-transparent px-4 pt-6 pb-4 space-y-3">
               {(activeStory.symbolTag || activeStory.caption) && (
                 <div className="space-y-1">
                   {activeStory.symbolTag && (
-                    <span className="inline-block px-2 py-0.5 rounded-md bg-[#17C6B8]/20 text-[#5EEAD4] text-[10px] font-bold tracking-wider">
+                    <span className="inline-block px-2 py-0.5 rounded-md bg-[#1877F2]/25 text-[#93C5FD] text-[10px] font-bold tracking-wider">
                       ${activeStory.symbolTag}
                     </span>
                   )}
@@ -778,9 +896,9 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                 </div>
               )}
 
-              {/* Reactions & Viewers */}
+              {/* Facebook-style animated emoji reactions + Viewers count */}
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {STORY_EMOJIS.map((emoji) => {
                     const count = activeStory.reactions?.[emoji]?.length || 0;
                     const reacted = activeStory.reactions?.[emoji]?.includes(currentUser.id);
@@ -789,13 +907,13 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                         key={emoji}
                         type="button"
                         onClick={() => void handleReactToStory(emoji)}
-                        className={`px-2 py-1 rounded-full text-xs transition cursor-pointer inline-flex items-center gap-1 ${
+                        className={`px-2 py-1 rounded-full text-xs transition cursor-pointer inline-flex items-center gap-1 hover:scale-110 ${
                           reacted
-                            ? "bg-[#17C6B8]/30 border border-[#17C6B8]"
-                            : "bg-white/10 hover:bg-white/20 border border-transparent"
+                            ? "bg-[#1877F2]/40 border border-[#1877F2]"
+                            : "bg-white/12 hover:bg-white/22 border border-transparent"
                         }`}
                       >
-                        <span>{emoji}</span>
+                        <TelegramEmoji emoji={emoji} size={18} />
                         {count > 0 && <span className="text-[10px] text-white font-bold">{count}</span>}
                       </button>
                     );
@@ -806,37 +924,43 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowViewersDrawer((s) => !s)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer shrink-0"
                   >
-                    <Eye className="w-3.5 h-3.5 text-[#5EEAD4]" />
+                    <Eye className="w-3.5 h-3.5 text-[#93C5FD]" />
                     {activeStory.viewCount}
                   </button>
                 )}
               </div>
 
-              {/* Direct Reply bar for non-own stories */}
-              {activeStory.userId !== currentUser.id && (
-                <form onSubmit={handleSendStoryReply} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    placeholder={`Reply to @${activeAuthor.userHandle}...`}
-                    className="flex-1 px-3.5 py-2 rounded-full bg-white/10 border border-white/15 text-xs text-white placeholder:text-white/50 outline-none focus:border-[#17C6B8]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!replyText.trim() || replySending}
-                    className="p-2 rounded-full bg-[#17C6B8] text-[#08090B] disabled:opacity-40 cursor-pointer"
-                  >
-                    {replySending ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                  </button>
-                </form>
-              )}
+              {/* Direct Reply bar — ONLY permitted when DM rule allows (CEO / Super Admin) */}
+              {activeStory.userId !== currentUser.id &&
+                (canReplyActiveStory ? (
+                  <form onSubmit={handleSendStoryReply} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      placeholder={`Reply to ${activeAuthor.userName}...`}
+                      className="flex-1 px-3.5 py-2 rounded-full bg-white/12 border border-white/15 text-xs text-white placeholder:text-white/55 outline-none focus:border-[#1877F2]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!replyText.trim() || replySending}
+                      className="p-2 rounded-full bg-[#1877F2] text-white disabled:opacity-40 cursor-pointer"
+                    >
+                      {replySending ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-center justify-center gap-1.5 text-[11px] text-white/60 py-1">
+                    <Lock className="w-3 h-3" />
+                    <span>Direct replies are open for CEO &amp; Super Admin stories only.</span>
+                  </div>
+                ))}
             </div>
 
             {/* Story Viewers Drawer */}
@@ -844,7 +968,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
               <div className="absolute inset-x-0 bottom-0 z-40 max-h-[55%] bg-[#11151E] border-t border-white/15 rounded-t-3xl p-4 overflow-y-auto">
                 <div className="flex items-center justify-between mb-3">
                   <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <Eye className="w-4 h-4 text-[#17C6B8]" />
+                    <Eye className="w-4 h-4 text-[#1877F2]" />
                     Seen by {activeStory.viewCount}
                   </div>
                   <button
@@ -871,10 +995,15 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
                       >
                         <div
                           className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white overflow-hidden shrink-0"
-                          style={{ backgroundColor: v.avatarColor || "#17C6B8" }}
+                          style={{ backgroundColor: v.avatarColor || "#1877F2" }}
                         >
                           {v.avatarUrl ? (
-                            <img src={v.avatarUrl} alt={v.userName} className="w-full h-full object-cover" />
+                            <img
+                              src={v.avatarUrl}
+                              alt={v.userName}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
                           ) : (
                             v.userName.slice(0, 1).toUpperCase()
                           )}
@@ -890,6 +1019,19 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
               </div>
             )}
           </div>
+
+          {/* Next Story Author Outside Button on Desktop */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              goNextStory();
+            }}
+            aria-label="Next story"
+            className="hidden md:flex ml-4 w-11 h-11 rounded-full bg-white/12 hover:bg-white/25 text-white items-center justify-center transition cursor-pointer"
+          >
+            <ChevronRight className="w-6 h-6" />
+          </button>
         </div>
       )}
     </>

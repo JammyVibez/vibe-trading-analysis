@@ -60,6 +60,33 @@ export const getMediaAsset = query({
   },
 });
 
+export const listMediaAssets = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("mediaAssets").collect();
+  },
+});
+
+export const deleteMediaAsset = mutation({
+  args: { assetId: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("mediaAssets")
+      .withIndex("by_asset_id", (q) => q.eq("assetId", args.assetId))
+      .first();
+    if (!existing) return false;
+    if (existing.storageId) {
+      try {
+        await ctx.storage.delete(existing.storageId);
+      } catch {
+        // ignore if already removed from storage
+      }
+    }
+    await ctx.db.delete(existing._id);
+    return true;
+  },
+});
+
 // --- Instagram-Style Stories ---
 export const listStories = query({
   args: {},
@@ -211,6 +238,7 @@ export const upsertCommunitySpace = mutation({
     slug: v.string(),
     category: v.string(),
     description: v.string(),
+    avatarUrl: v.optional(v.string()),
     accessTier: v.string(),
     postPermission: v.string(),
     pinnedNotice: v.optional(v.string()),
@@ -241,10 +269,19 @@ export const upsertCommunityMessage = mutation({
     text: v.string(),
     imageUrl: v.optional(v.string()),
     videoUrl: v.optional(v.string()),
+    voiceUrl: v.optional(v.string()),
+    voiceDurationSec: v.optional(v.number()),
+    fileName: v.optional(v.string()),
+    fileSizeBytes: v.optional(v.number()),
     replyToId: v.optional(v.string()),
     replyPreviewJson: v.optional(v.string()),
     reactionsJson: v.string(),
+    repostedBy: v.optional(v.array(v.string())),
+    bookmarkedBy: v.optional(v.array(v.string())),
+    forwardedFromJson: v.optional(v.string()),
+    pollJson: v.optional(v.string()),
     isPinned: v.boolean(),
+    editedAt: v.optional(v.string()),
     createdAt: v.string(),
   },
   handler: async (ctx, args) => {
@@ -328,6 +365,16 @@ export const upsertDirectMessage = mutation({
     text: v.string(),
     attachmentUrl: v.optional(v.string()),
     attachmentType: v.optional(v.string()),
+    voiceUrl: v.optional(v.string()),
+    voiceDurationSec: v.optional(v.number()),
+    fileName: v.optional(v.string()),
+    fileSizeBytes: v.optional(v.number()),
+    replyToId: v.optional(v.string()),
+    replyPreviewJson: v.optional(v.string()),
+    reactionsJson: v.optional(v.string()),
+    forwardedFromJson: v.optional(v.string()),
+    isPinned: v.optional(v.boolean()),
+    editedAt: v.optional(v.string()),
     readBy: v.array(v.string()),
     createdAt: v.string(),
   },
@@ -339,6 +386,18 @@ export const upsertDirectMessage = mutation({
     if (existing) await ctx.db.patch(existing._id, args);
     else await ctx.db.insert("directMessages", args);
     return args.messageId;
+  },
+});
+
+export const deleteDirectMessage = mutation({
+  args: { messageId: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("directMessages")
+      .withIndex("by_message_id", (q) => q.eq("messageId", args.messageId))
+      .first();
+    if (existing) await ctx.db.delete(existing._id);
+    return true;
   },
 });
 
@@ -378,6 +437,26 @@ export const deleteAcademyCourse = mutation({
       .withIndex("by_course_id", (q) => q.eq("courseId", args.courseId))
       .first();
     if (existing) await ctx.db.delete(existing._id);
+    const modules = await ctx.db
+      .query("academyModules")
+      .withIndex("by_course_id", (q) => q.eq("courseId", args.courseId))
+      .collect();
+    for (const m of modules) await ctx.db.delete(m._id);
+    const lessons = await ctx.db
+      .query("academyLessons")
+      .withIndex("by_course_id", (q) => q.eq("courseId", args.courseId))
+      .collect();
+    for (const l of lessons) await ctx.db.delete(l._id);
+    const enrollments = await ctx.db
+      .query("courseEnrollments")
+      .withIndex("by_course_id", (q) => q.eq("courseId", args.courseId))
+      .collect();
+    for (const e of enrollments) await ctx.db.delete(e._id);
+    const questions = await ctx.db
+      .query("lessonQuestions")
+      .withIndex("by_course_id", (q) => q.eq("courseId", args.courseId))
+      .collect();
+    for (const qn of questions) await ctx.db.delete(qn._id);
     return true;
   },
 });
@@ -422,6 +501,23 @@ export const upsertAcademyLesson = mutation({
     if (existing) await ctx.db.patch(existing._id, args);
     else await ctx.db.insert("academyLessons", args);
     return args.lessonId;
+  },
+});
+
+export const deleteAcademyLesson = mutation({
+  args: { lessonId: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("academyLessons")
+      .withIndex("by_lesson_id", (q) => q.eq("lessonId", args.lessonId))
+      .first();
+    if (existing) await ctx.db.delete(existing._id);
+    const questions = await ctx.db
+      .query("lessonQuestions")
+      .withIndex("by_lesson_id", (q) => q.eq("lessonId", args.lessonId))
+      .collect();
+    for (const qn of questions) await ctx.db.delete(qn._id);
+    return true;
   },
 });
 
@@ -757,6 +853,7 @@ export const listPlatformTablesState = query({
       announcements,
       paymentTransactions,
       studentAiSessions,
+      mediaAssets,
     ] = await Promise.all([
       ctx.db.query("stories").collect(),
       ctx.db.query("userFollows").collect(),
@@ -779,6 +876,7 @@ export const listPlatformTablesState = query({
       ctx.db.query("announcements").collect(),
       ctx.db.query("paymentTransactions").collect(),
       ctx.db.query("studentAiSessions").collect(),
+      ctx.db.query("mediaAssets").collect(),
     ]);
 
     return {
@@ -803,6 +901,7 @@ export const listPlatformTablesState = query({
       announcements,
       paymentTransactions,
       studentAiSessions,
+      mediaAssets,
     };
   },
 });
