@@ -410,7 +410,15 @@ const CONVEX_URL = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || "")
 let convexClient: ConvexHttpClient | null = CONVEX_URL ? new ConvexHttpClient(CONVEX_URL) : null;
 let convexSynced = false;
 let convexWalletReady = false;
+let convexSchemaPendingDeploy = false;
 let lastConvexError: string | null = null;
+
+function ensureConvexClient(): ConvexHttpClient | null {
+  if (convexClient) return convexClient;
+  const url = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || "").trim();
+  if (url) convexClient = new ConvexHttpClient(url);
+  return convexClient;
+}
 
 function defaultAlertPreferences(userId: string, markets?: string[]): AutoAlertPreferences {
   return {
@@ -1169,31 +1177,89 @@ function saveLocalState(): void {
 
 loadLocalState();
 
-const pendingConvexWrites = new Set<Promise<unknown>>();
+export interface ConvexWriteOptions {
+  optionalSchema?: boolean;
+  label?: string;
+}
 
-function fireConvexWrite(op: () => Promise<unknown>): void {
-  if (!convexClient) return;
-  const tracked = op()
+interface TrackedConvexWrite {
+  promise: Promise<void>;
+  error: Error | null;
+  optionalSchema: boolean;
+  label?: string;
+}
+
+const pendingConvexWrites = new Set<TrackedConvexWrite>();
+const convexWriteBatchStorage = new AsyncLocalStorage<Set<TrackedConvexWrite>>();
+
+export function runWithConvexWriteBatch<T>(fn: () => T): T {
+  const existing = convexWriteBatchStorage.getStore();
+  if (existing) return fn();
+  return convexWriteBatchStorage.run(new Set<TrackedConvexWrite>(), fn);
+}
+
+function isMissingConvexFunctionError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    /could not find public function|function .* does not exist/i.test(msg) ||
+    /\[Request ID: [a-f0-9]+\]\s*Server Error/i.test(msg)
+  );
+}
+
+function fireConvexWrite(op: () => Promise<unknown>, opts?: ConvexWriteOptions): void {
+  const client = ensureConvexClient();
+  if (!client) return;
+  const entry: TrackedConvexWrite = {
+    promise: Promise.resolve(),
+    error: null,
+    optionalSchema: Boolean(opts?.optionalSchema),
+    label: opts?.label,
+  };
+  const batch = convexWriteBatchStorage.getStore();
+  pendingConvexWrites.add(entry);
+  if (batch) batch.add(entry);
+
+  entry.promise = op()
     .then(() => {
       convexSynced = true;
       lastConvexError = null;
     })
     .catch((err) => {
-      lastConvexError = err instanceof Error ? err.message : String(err);
-      console.warn("[Convex] Background sync warning:", lastConvexError);
+      const errObj = err instanceof Error ? err : new Error(String(err));
+      const msg = errObj.message;
+      if (entry.optionalSchema && isMissingConvexFunctionError(errObj)) {
+        if (!convexSchemaPendingDeploy) {
+          console.warn(
+            `[Convex] Optional table function pending 'npx convex deploy' (${entry.label || "notes/spaceReads"}): ${msg}`
+          );
+        }
+        convexSchemaPendingDeploy = true;
+        return;
+      }
+      entry.error = errObj;
+      lastConvexError = msg;
+      console.error(`[Convex] Mutation error${entry.label ? ` (${entry.label})` : ""}:`, msg);
     })
     .finally(() => {
-      pendingConvexWrites.delete(tracked);
+      pendingConvexWrites.delete(entry);
     });
-  pendingConvexWrites.add(tracked);
 }
 
-export async function flushConvexWrites(timeoutMs = 1500): Promise<void> {
-  if (pendingConvexWrites.size === 0) return;
+export async function flushConvexWrites(timeoutMs = 4000): Promise<void> {
+  const batch = convexWriteBatchStorage.getStore();
+  const targets = batch && batch.size > 0 ? Array.from(batch) : Array.from(pendingConvexWrites);
+  if (targets.length === 0) return;
+
   await Promise.race([
-    Promise.allSettled(Array.from(pendingConvexWrites)),
+    Promise.allSettled(targets.map((t) => t.promise)),
     new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
+
+  if (batch) batch.clear();
+  const failed = targets.find((t) => t.error !== null);
+  if (failed?.error) {
+    throw new Error(`Convex persistence failed: ${failed.error.message}`);
+  }
 }
 
 function syncUserToConvex(user: StoredUserRecord): void {
@@ -2465,6 +2531,7 @@ export function getStorageStatus() {
     convexUrlConfigured: configured,
     convexSynced,
     convexWalletReady,
+    schemaPendingDeploy: convexSchemaPendingDeploy,
     dataFile: ".vibe-data/state.json",
     lastConvexError,
     sessionCount: ws.sessions.size,
@@ -3812,11 +3879,11 @@ function getRealUsers(): StoredUserRecord[] {
 export function getPlatformConvexSync(): {
   dataDir: string;
   convexClient: ConvexHttpClient | null;
-  fireConvexWrite: (op: () => Promise<unknown>) => void;
+  fireConvexWrite: (op: () => Promise<unknown>, opts?: ConvexWriteOptions) => void;
 } {
   return {
     dataDir: DATA_DIR,
-    convexClient,
+    convexClient: ensureConvexClient(),
     fireConvexWrite,
   };
 }

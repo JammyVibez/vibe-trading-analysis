@@ -32,15 +32,17 @@ import {
   WatchlistScanItem,
 } from "../types";
 import { DpxLogo } from "./DpxLogo";
-import { MemberProfileModal } from "./MemberProfileModal";
+import { NotesBarAndModal } from "./NotesBarAndModal";
 import { RoleBadge } from "./RoleBadge";
-import { StoriesBarAndViewer } from "./StoriesBarAndViewer";
 
 interface HomeDashboardViewProps {
   user: UserProfile;
   unreadNotifications: number;
   onOpenNotifications: () => void;
-  onNavigate: (tab: PlatformViewTab, context?: { spaceId?: string; courseId?: string; threadId?: string }) => void;
+  onNavigate: (
+    tab: PlatformViewTab,
+    context?: { spaceId?: string; courseId?: string; threadId?: string; memberId?: string }
+  ) => void;
 }
 
 function formatPrice(val: number): string {
@@ -69,7 +71,6 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
   const [selectedClass, setSelectedClass] = useState<UpcomingClassItem | null>(null);
   const [alertBannerDismissed, setAlertBannerDismissed] = useState(false);
   const [nextClassDismissed, setNextClassDismissed] = useState(false);
-  const [profileModalMemberId, setProfileModalMemberId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadDashboard = async () => {
@@ -276,11 +277,11 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Instagram-style Stories Strip */}
-      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0C0E13] px-4 py-3.5">
-        <StoriesBarAndViewer
+      {/* Instagram-style 24h Notes Strip */}
+      <div className="border-b border-[#E3E7EE] dark:border-[#20242C] pb-3.5">
+        <NotesBarAndModal
           currentUser={user}
-          onOpenMemberProfile={(id) => setProfileModalMemberId(id)}
+          onOpenMemberProfile={(id) => onNavigate("member_profile", { memberId: id })}
           onNavigateToDm={(threadId) => onNavigate("team_dm", { threadId })}
         />
       </div>
@@ -763,15 +764,6 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           </div>
         </div>
       )}
-
-      <MemberProfileModal
-        memberId={profileModalMemberId}
-        currentUserId={user.id}
-        currentUserRole={user.role}
-        onClose={() => setProfileModalMemberId(null)}
-        onSelectMember={(id) => setProfileModalMemberId(id)}
-        onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}
-      />
     </div>
   );
 };

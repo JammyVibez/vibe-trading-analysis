@@ -97,6 +97,7 @@ import {
   renameAgentSession,
   requestPasswordReset,
   resetPasswordWithToken,
+  runWithConvexWriteBatch,
   runWithUserContext,
   saveAnalysisReport,
   setUserRoleByAdmin,
@@ -246,9 +247,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   };
 
   const flushIfServerless = async () => {
-    if (IS_SERVERLESS) {
-      await flushConvexWrites(1800);
-    }
+    await flushConvexWrites(4000);
   };
 
   const app = express();
@@ -269,7 +268,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   // Ensure initial Convex load completes before /api/* or /auth/google/* handlers inspect users or sessions
   app.use(["/api", "/auth/google"], async (req: Request, _res: Response, next: NextFunction) => {
     if (req.baseUrl === "/api" && req.path === "/") {
-      next();
+      runWithConvexWriteBatch(() => next());
       return;
     }
     await waitForInit();
@@ -291,7 +290,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       const parsed = parseAiProviderRoutingHeader(rawRoutingHeader.trim());
       if (parsed) reconcileAiProviderRouting(parsed);
     }
-    next();
+    runWithConvexWriteBatch(() => next());
   });
 
   // Optional Bearer token guard only when VIBE_TRADING_API_KEY is configured
@@ -325,6 +324,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
   // --- Per-User DPX Session Context & Auth Guard ---
   const PUBLIC_API_PREFIXES = [
+    "/api/health",
     "/api/auth/register",
     "/api/auth/login",
     "/api/auth/logout",
@@ -384,7 +384,11 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     "/api/memories",
     "/api/notifications/scan-now",
   ];
-  app.use(PRIVATE_ADMIN_AI_PREFIXES, (_req: Request, res: Response, next: NextFunction) => {
+  app.use(PRIVATE_ADMIN_AI_PREFIXES, (req: Request, res: Response, next: NextFunction) => {
+    if (req.baseUrl === "/api/reports" && req.path === "/content") {
+      next();
+      return;
+    }
     const user = getCurrentUserProfile();
     if (!user || !canUsePrivateAdminAi(user.role)) {
       res.status(403).json({
@@ -480,10 +484,15 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.post("/api/auth/logout", async (req: Request, res: Response) => {
-    const token = getDpxSessionToken(req);
-    if (token) logoutAuthToken(token);
-    await flushIfServerless();
-    res.json({ ok: true });
+    try {
+      const token = getDpxSessionToken(req);
+      if (token) logoutAuthToken(token);
+      await flushIfServerless();
+      res.json({ ok: true });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
+    }
   });
 
   app.get("/api/auth/me", (_req: Request, res: Response) => {
@@ -940,10 +949,15 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.post("/api/agent-sessions", async (req: Request, res: Response) => {
-    const title = typeof req.body?.title === "string" ? req.body.title : undefined;
-    const session = createAgentSession(title);
-    await flushIfServerless();
-    res.status(201).json({ session });
+    try {
+      const title = typeof req.body?.title === "string" ? req.body.title : undefined;
+      const session = createAgentSession(title);
+      await flushIfServerless();
+      res.status(201).json({ session });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
+    }
   });
 
   app.get("/api/agent-sessions/:id", (req: Request, res: Response) => {
@@ -956,24 +970,34 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.patch("/api/agent-sessions/:id", async (req: Request, res: Response) => {
-    const title = typeof req.body?.title === "string" ? req.body.title : "";
-    const updated = renameAgentSession(String(req.params.id), title);
-    if (!updated) {
-      res.status(404).json({ detail: "Session not found" });
-      return;
+    try {
+      const title = typeof req.body?.title === "string" ? req.body.title : "";
+      const updated = renameAgentSession(String(req.params.id), title);
+      if (!updated) {
+        res.status(404).json({ detail: "Session not found" });
+        return;
+      }
+      await flushIfServerless();
+      res.json({ session: updated });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    await flushIfServerless();
-    res.json({ session: updated });
   });
 
   app.delete("/api/agent-sessions/:id", async (req: Request, res: Response) => {
-    const ok = deleteAgentSession(String(req.params.id));
-    if (!ok) {
-      res.status(404).json({ detail: "Session not found" });
-      return;
+    try {
+      const ok = deleteAgentSession(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ detail: "Session not found" });
+        return;
+      }
+      await flushIfServerless();
+      res.json({ deleted: true, sessions: listAgentSessions() });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    await flushIfServerless();
-    res.json({ deleted: true, sessions: listAgentSessions() });
   });
 
   // --- Hybrid Chart + Quant Analysis ---
@@ -1695,13 +1719,18 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.delete("/api/reports/:id", async (req: Request, res: Response) => {
-    const ok = deleteAnalysisReport(String(req.params.id));
-    if (!ok) {
-      res.status(404).json({ detail: "Report not found" });
-      return;
+    try {
+      const ok = deleteAnalysisReport(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ detail: "Report not found" });
+        return;
+      }
+      await flushIfServerless();
+      res.json({ deleted: true });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    await flushIfServerless();
-    res.json({ deleted: true });
   });
 
   // --- Paper Trade Journal & 2-4 Week Audit ---
@@ -1713,87 +1742,102 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.post("/api/journal", async (req: Request, res: Response) => {
-    const body = req.body ?? {};
-    const symbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
-    const timeframe = typeof body.timeframe === "string" ? body.timeframe.trim() : "4h";
-    const action = body.action === "Buy" || body.action === "Sell" || body.action === "Wait" ? body.action : "Wait";
-    const confidence =
-      body.confidence === "Low" || body.confidence === "Medium" || body.confidence === "High"
-        ? body.confidence
-        : "Low";
-    if (!symbol) {
-      res.status(400).json({ detail: "symbol is required" });
-      return;
+    try {
+      const body = req.body ?? {};
+      const symbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
+      const timeframe = typeof body.timeframe === "string" ? body.timeframe.trim() : "4h";
+      const action = body.action === "Buy" || body.action === "Sell" || body.action === "Wait" ? body.action : "Wait";
+      const confidence =
+        body.confidence === "Low" || body.confidence === "Medium" || body.confidence === "High"
+          ? body.confidence
+          : "Low";
+      if (!symbol) {
+        res.status(400).json({ detail: "symbol is required" });
+        return;
+      }
+
+      const entry = addJournalEntry({
+        symbol,
+        timeframe,
+        action,
+        confidence,
+        visualBias: typeof body.visualBias === "string" ? body.visualBias : "Neutral",
+        quantBias: typeof body.quantBias === "string" ? body.quantBias : "Neutral",
+        aligned: Boolean(body.aligned),
+        entryZone: typeof body.entryZone === "string" ? body.entryZone : "N/A",
+        stopLoss: typeof body.stopLoss === "string" ? body.stopLoss : "N/A",
+        takeProfit: typeof body.takeProfit === "string" ? body.takeProfit : "N/A",
+        holdingPeriod: typeof body.holdingPeriod === "string" ? body.holdingPeriod : "N/A",
+        riskUsd: Number.isFinite(Number(body.riskUsd)) ? Number(body.riskUsd) : 100,
+        outcome: VALID_OUTCOMES.has(body.outcome) ? body.outcome : "OPEN",
+        pnlPct: Number.isFinite(Number(body.pnlPct)) ? Number(body.pnlPct) : 0,
+        notes: typeof body.notes === "string" ? body.notes : "",
+      });
+
+      await flushIfServerless();
+      res.status(201).json({ entry, stats: computeJournalStats() });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-
-    const entry = addJournalEntry({
-      symbol,
-      timeframe,
-      action,
-      confidence,
-      visualBias: typeof body.visualBias === "string" ? body.visualBias : "Neutral",
-      quantBias: typeof body.quantBias === "string" ? body.quantBias : "Neutral",
-      aligned: Boolean(body.aligned),
-      entryZone: typeof body.entryZone === "string" ? body.entryZone : "N/A",
-      stopLoss: typeof body.stopLoss === "string" ? body.stopLoss : "N/A",
-      takeProfit: typeof body.takeProfit === "string" ? body.takeProfit : "N/A",
-      holdingPeriod: typeof body.holdingPeriod === "string" ? body.holdingPeriod : "N/A",
-      riskUsd: Number.isFinite(Number(body.riskUsd)) ? Number(body.riskUsd) : 100,
-      outcome: VALID_OUTCOMES.has(body.outcome) ? body.outcome : "OPEN",
-      pnlPct: Number.isFinite(Number(body.pnlPct)) ? Number(body.pnlPct) : 0,
-      notes: typeof body.notes === "string" ? body.notes : "",
-    });
-
-    await flushIfServerless();
-    res.status(201).json({ entry, stats: computeJournalStats() });
   });
 
   app.patch("/api/journal/:id", async (req: Request, res: Response) => {
-    const id = String(req.params.id);
-    const body = req.body ?? {};
-    const patch: { outcome?: JournalOutcome; pnlPct?: number; notes?: string } = {};
-    if (body.outcome !== undefined) {
-      if (!VALID_OUTCOMES.has(body.outcome)) {
-        res.status(400).json({ detail: "Invalid outcome status" });
+    try {
+      const id = String(req.params.id);
+      const body = req.body ?? {};
+      const patch: { outcome?: JournalOutcome; pnlPct?: number; notes?: string } = {};
+      if (body.outcome !== undefined) {
+        if (!VALID_OUTCOMES.has(body.outcome)) {
+          res.status(400).json({ detail: "Invalid outcome status" });
+          return;
+        }
+        patch.outcome = body.outcome;
+      }
+      if (body.pnlPct !== undefined) {
+        const n = Number(body.pnlPct);
+        if (!Number.isFinite(n)) {
+          res.status(400).json({ detail: "pnlPct must be a finite number" });
+          return;
+        }
+        patch.pnlPct = n;
+      }
+      if (typeof body.notes === "string") {
+        patch.notes = body.notes;
+      }
+
+      const updated = updateJournalEntry(id, patch);
+      if (!updated) {
+        res.status(404).json({ detail: "Journal entry not found" });
         return;
       }
-      patch.outcome = body.outcome;
-    }
-    if (body.pnlPct !== undefined) {
-      const n = Number(body.pnlPct);
-      if (!Number.isFinite(n)) {
-        res.status(400).json({ detail: "pnlPct must be a finite number" });
-        return;
+
+      let memoryCreated = null;
+      if (patch.outcome && patch.outcome !== "OPEN") {
+        memoryCreated = await recordTradeOutcomeMemory(updated);
       }
-      patch.pnlPct = n;
-    }
-    if (typeof body.notes === "string") {
-      patch.notes = body.notes;
-    }
 
-    const updated = updateJournalEntry(id, patch);
-    if (!updated) {
-      res.status(404).json({ detail: "Journal entry not found" });
-      return;
+      await flushIfServerless();
+      res.json({ entry: updated, stats: computeJournalStats(), memoryCreated });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-
-    let memoryCreated = null;
-    if (patch.outcome && patch.outcome !== "OPEN") {
-      memoryCreated = await recordTradeOutcomeMemory(updated);
-    }
-
-    await flushIfServerless();
-    res.json({ entry: updated, stats: computeJournalStats(), memoryCreated });
   });
 
   app.delete("/api/journal/:id", async (req: Request, res: Response) => {
-    const ok = deleteJournalEntry(String(req.params.id));
-    if (!ok) {
-      res.status(404).json({ detail: "Journal entry not found" });
-      return;
+    try {
+      const ok = deleteJournalEntry(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ detail: "Journal entry not found" });
+        return;
+      }
+      await flushIfServerless();
+      res.json({ deleted: true, stats: computeJournalStats() });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    await flushIfServerless();
-    res.json({ deleted: true, stats: computeJournalStats() });
   });
 
   app.post("/api/journal/check-outcomes", async (_req: Request, res: Response) => {
@@ -1983,30 +2027,35 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.post("/api/memories", async (req: Request, res: Response) => {
-    const body = req.body ?? {};
-    const title = typeof body.title === "string" ? body.title.trim() : "";
-    const lesson = typeof body.lesson === "string" ? body.lesson.trim() : "";
-    if (!title || !lesson) {
-      res.status(400).json({ detail: "Both title and lesson are required" });
-      return;
+    try {
+      const body = req.body ?? {};
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const lesson = typeof body.lesson === "string" ? body.lesson.trim() : "";
+      if (!title || !lesson) {
+        res.status(400).json({ detail: "Both title and lesson are required" });
+        return;
+      }
+      const category = ["mistake_lesson", "winning_pattern", "user_preference", "market_insight"].includes(
+        String(body.category)
+      )
+        ? (String(body.category) as MemoryCategory)
+        : "user_preference";
+      const created = addMemory({
+        category,
+        symbol: typeof body.symbol === "string" && body.symbol.trim() ? body.symbol.trim() : "GLOBAL",
+        timeframe: typeof body.timeframe === "string" && body.timeframe.trim() ? body.timeframe.trim() : "ALL",
+        title,
+        lesson,
+        mistakeTag: typeof body.mistakeTag === "string" ? body.mistakeTag.trim() : undefined,
+        sourceType: "manual",
+        importance: Number(body.importance) || 4,
+      });
+      await flushIfServerless();
+      res.status(201).json({ memory: created, status: getStorageStatus() });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    const category = ["mistake_lesson", "winning_pattern", "user_preference", "market_insight"].includes(
-      String(body.category)
-    )
-      ? (String(body.category) as MemoryCategory)
-      : "user_preference";
-    const created = addMemory({
-      category,
-      symbol: typeof body.symbol === "string" && body.symbol.trim() ? body.symbol.trim() : "GLOBAL",
-      timeframe: typeof body.timeframe === "string" && body.timeframe.trim() ? body.timeframe.trim() : "ALL",
-      title,
-      lesson,
-      mistakeTag: typeof body.mistakeTag === "string" ? body.mistakeTag.trim() : undefined,
-      sourceType: "manual",
-      importance: Number(body.importance) || 4,
-    });
-    await flushIfServerless();
-    res.status(201).json({ memory: created, status: getStorageStatus() });
   });
 
   app.post("/api/memories/distill", async (_req: Request, res: Response) => {
@@ -2025,13 +2074,18 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.delete("/api/memories/:id", async (req: Request, res: Response) => {
-    const ok = deleteMemory(String(req.params.id));
-    if (!ok) {
-      res.status(404).json({ detail: "Memory not found" });
-      return;
+    try {
+      const ok = deleteMemory(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ detail: "Memory not found" });
+        return;
+      }
+      await flushIfServerless();
+      res.json({ deleted: true, status: getStorageStatus() });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    await flushIfServerless();
-    res.json({ deleted: true, status: getStorageStatus() });
   });
 
   // --- Multi-Provider AI Priority & Auto-Failover Configuration (Admin-Only) ---
@@ -2134,62 +2188,82 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   });
 
   app.post("/api/notifications/read", async (req: Request, res: Response) => {
-    const body = req.body ?? {};
-    if (body.all === true || !body.id) {
-      markAllNotificationsRead();
-    } else {
-      markNotificationRead(String(body.id), body.isRead !== false);
+    try {
+      const body = req.body ?? {};
+      if (body.all === true || !body.id) {
+        markAllNotificationsRead();
+      } else {
+        markNotificationRead(String(body.id), body.isRead !== false);
+      }
+      await flushIfServerless();
+      res.json({
+        unreadCount: getUnreadNotificationCount(),
+        notifications: listNotifications(60),
+      });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    await flushIfServerless();
-    res.json({
-      unreadCount: getUnreadNotificationCount(),
-      notifications: listNotifications(60),
-    });
   });
 
   app.delete("/api/notifications/:id", async (req: Request, res: Response) => {
-    const ok = deleteNotification(String(req.params.id));
-    if (!ok) {
-      res.status(404).json({ detail: "Notification not found" });
-      return;
+    try {
+      const ok = deleteNotification(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ detail: "Notification not found" });
+        return;
+      }
+      await flushIfServerless();
+      res.json({
+        deleted: true,
+        unreadCount: getUnreadNotificationCount(),
+        notifications: listNotifications(60),
+      });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
     }
-    await flushIfServerless();
-    res.json({
-      deleted: true,
-      unreadCount: getUnreadNotificationCount(),
-      notifications: listNotifications(60),
-    });
   });
 
   app.delete("/api/notifications", async (_req: Request, res: Response) => {
-    clearNotifications();
-    await flushIfServerless();
-    res.json({ cleared: true, unreadCount: 0, notifications: [] });
+    try {
+      clearNotifications();
+      await flushIfServerless();
+      res.json({ cleared: true, unreadCount: 0, notifications: [] });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
+    }
   });
 
   app.put("/api/notifications/preferences", async (req: Request, res: Response) => {
-    const uid = getCurrentUserId();
-    const body = req.body ?? {};
-    const updated = updateAlertPreferences({
-      enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
-      intervalMinutes: Number.isFinite(Number(body.intervalMinutes))
-        ? Number(body.intervalMinutes)
-        : undefined,
-      minConfidence: Number.isFinite(Number(body.minConfidence))
-        ? Number(body.minConfidence)
-        : undefined,
-      markets: Array.isArray(body.markets) ? body.markets : undefined,
-      timeframes: Array.isArray(body.timeframes) ? body.timeframes : undefined,
-      browserPushEnabled:
-        typeof body.browserPushEnabled === "boolean" ? body.browserPushEnabled : undefined,
-      emailAlertsEnabled:
-        typeof body.emailAlertsEnabled === "boolean" ? body.emailAlertsEnabled : undefined,
-    });
-    await flushIfServerless();
-    res.json({
-      preferences: updated,
-      radarStatus: getRadarStatusForUser(uid),
-    });
+    try {
+      const uid = getCurrentUserId();
+      const body = req.body ?? {};
+      const updated = updateAlertPreferences({
+        enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+        intervalMinutes: Number.isFinite(Number(body.intervalMinutes))
+          ? Number(body.intervalMinutes)
+          : undefined,
+        minConfidence: Number.isFinite(Number(body.minConfidence))
+          ? Number(body.minConfidence)
+          : undefined,
+        markets: Array.isArray(body.markets) ? body.markets : undefined,
+        timeframes: Array.isArray(body.timeframes) ? body.timeframes : undefined,
+        browserPushEnabled:
+          typeof body.browserPushEnabled === "boolean" ? body.browserPushEnabled : undefined,
+        emailAlertsEnabled:
+          typeof body.emailAlertsEnabled === "boolean" ? body.emailAlertsEnabled : undefined,
+      });
+      await flushIfServerless();
+      res.json({
+        preferences: updated,
+        radarStatus: getRadarStatusForUser(uid),
+      });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
+    }
   });
 
   app.post("/api/notifications/scan-now", async (_req: Request, res: Response) => {

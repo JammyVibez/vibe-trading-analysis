@@ -668,6 +668,35 @@ export default defineSchema({
     .index("by_follower", ["followerId"])
     .index("by_following", ["followingId"]),
 
+  notes: defineTable({
+    noteId: v.string(),
+    userId: v.string(),
+    userName: v.string(),
+    userHandle: v.string(),
+    userRole: v.string(),
+    avatarColor: v.string(),
+    avatarUrl: v.optional(v.string()),
+    text: v.string(),
+    imageUrl: v.optional(v.string()),
+    symbolTag: v.optional(v.string()),
+    visibility: v.union(v.literal("everyone"), v.literal("followers"), v.literal("private")),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+    expiresAt: v.string(),
+  })
+    .index("by_note_id", ["noteId"])
+    .index("by_user_id", ["userId"])
+    .index("by_expires_at", ["expiresAt"]),
+
+  spaceReads: defineTable({
+    readKey: v.string(),
+    userId: v.string(),
+    spaceId: v.string(),
+    lastReadAt: v.string(),
+  })
+    .index("by_read_key", ["readKey"])
+    .index("by_user_id", ["userId"]),
+
   mediaAssets: defineTable({
     assetId: v.string(),
     uploaderId: v.string(),

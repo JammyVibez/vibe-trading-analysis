@@ -130,7 +130,9 @@ export interface DirectMessageRecord {
   createdAt: string;
 }
 
-export interface StoryItem {
+export type NoteVisibility = "everyone" | "followers" | "private";
+
+export interface UserNote {
   id: string;
   userId: string;
   userName: string;
@@ -138,13 +140,12 @@ export interface StoryItem {
   userRole: UserRole;
   avatarColor: string;
   avatarUrl?: string;
-  mediaUrl: string;
-  mediaType: "image" | "video";
-  caption?: string;
+  text: string;
+  imageUrl?: string;
   symbolTag?: string;
-  viewedByUserIds: string[];
-  reactions: Record<string, string[]>;
+  visibility: NoteVisibility;
   createdAt: string;
+  updatedAt: string;
   expiresAt: string;
 }
 
@@ -365,7 +366,7 @@ interface PlatformStateData {
   announcements: PlatformAnnouncement[];
   paymentTransactions: PaystackTransactionRecord[];
   studentAiSessions: StudentAiSession[];
-  stories: StoryItem[];
+  notes: UserNote[];
 }
 
 export type PlatformRealtimeEvent =
@@ -383,7 +384,7 @@ export type PlatformRealtimeEvent =
   | { type: "signal:updated"; signalId: string; action: "published" | "updated" | "deleted" }
   | { type: "announcement:created"; announcement: PlatformAnnouncement }
   | { type: "stream:updated"; videoId: string }
-  | { type: "story:updated"; storyId: string; action: "created" | "deleted" };
+  | { type: "note:updated"; noteId: string; userId: string; action: "created" | "updated" | "deleted" };
 
 const platformBus = new EventEmitter();
 platformBus.setMaxListeners(400);
@@ -477,8 +478,8 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
 
 function createEmptyPlatformState(): PlatformStateData {
   return {
-    version: 1,
-    updatedAt: new Date().toISOString(),
+    version: 2,
+    updatedAt: "",
     signals: [],
     spaces: defaultCoreCommunitySpaces(),
     spaceMessages: [],
@@ -499,7 +500,7 @@ function createEmptyPlatformState(): PlatformStateData {
     announcements: [],
     paymentTransactions: [],
     studentAiSessions: [],
-    stories: [],
+    notes: [],
   };
 }
 
@@ -530,7 +531,7 @@ function loadPlatformFromDisk(): void {
   try {
     const fp = getPlatformFilePath();
     if (!fs.existsSync(fp)) {
-      savePlatformState(false);
+      state = createEmptyPlatformState();
       return;
     }
     const raw = JSON.parse(fs.readFileSync(fp, "utf-8")) as Partial<PlatformStateData>;
@@ -538,6 +539,7 @@ function loadPlatformFromDisk(): void {
       ...createEmptyPlatformState(),
       ...raw,
       spaces: Array.isArray(raw.spaces) && raw.spaces.length > 0 ? raw.spaces : defaultCoreCommunitySpaces(),
+      notes: Array.isArray(raw.notes) ? raw.notes : [],
     };
     if (mergeMissingCoreSpaces(state)) {
       savePlatformState(false);
@@ -545,6 +547,41 @@ function loadPlatformFromDisk(): void {
   } catch {
     state = createEmptyPlatformState();
   }
+}
+
+function buildCompactSnapshotJson(): string {
+  const raw = JSON.stringify(state);
+  if (raw.length <= 750_000) return raw;
+  // Strip large inline data: URIs from snapshot copy only (normalized tables still store full records)
+  const trimDataUri = (val?: string) =>
+    val && val.startsWith("data:") && val.length > 16_000 ? undefined : val;
+  const compact: PlatformStateData = {
+    ...state,
+    signals: state.signals.map((s) => ({ ...s, chartImageUrl: trimDataUri(s.chartImageUrl) })),
+    spaceMessages: state.spaceMessages.slice(-600).map((m) => ({
+      ...m,
+      avatarUrl: trimDataUri(m.avatarUrl),
+      imageUrl: trimDataUri(m.imageUrl),
+      videoUrl: trimDataUri(m.videoUrl),
+      voiceUrl: trimDataUri(m.voiceUrl),
+    })),
+    directMessages: state.directMessages.slice(-400).map((m) => ({
+      ...m,
+      attachmentUrl: trimDataUri(m.attachmentUrl),
+      voiceUrl: trimDataUri(m.voiceUrl),
+    })),
+    streamVideos: state.streamVideos.map((v) => ({
+      ...v,
+      videoUrl: trimDataUri(v.videoUrl) || v.videoUrl.slice(0, 500),
+      thumbnailUrl: trimDataUri(v.thumbnailUrl),
+    })),
+    notes: state.notes.map((n) => ({
+      ...n,
+      avatarUrl: trimDataUri(n.avatarUrl),
+      imageUrl: trimDataUri(n.imageUrl),
+    })),
+  };
+  return JSON.stringify(compact);
 }
 
 function savePlatformState(syncRemote = true): void {
@@ -562,21 +599,28 @@ function savePlatformState(syncRemote = true): void {
   if (syncRemote) {
     const { convexClient, fireConvexWrite } = getPlatformConvexSync();
     if (convexClient) {
-      fireConvexWrite(() =>
-        convexClient.mutation(anyApi.tradingMemory.upsertPlatformSnapshot, {
-          snapshotKey: "main",
-          payloadJson: JSON.stringify(state),
-          updatedAt: state.updatedAt,
-        })
+      const payloadJson = buildCompactSnapshotJson();
+      const updatedAt = state.updatedAt;
+      fireConvexWrite(
+        () =>
+          convexClient.mutation(anyApi.tradingMemory.upsertPlatformSnapshot, {
+            snapshotKey: "main",
+            payloadJson,
+            updatedAt,
+          }),
+        { label: "upsertPlatformSnapshot" }
       );
     }
   }
 }
 
-function fireConvexTableWrite(fn: (client: NonNullable<ReturnType<typeof getPlatformConvexSync>["convexClient"]>) => Promise<unknown>): void {
+function fireConvexTableWrite(
+  fn: (client: NonNullable<ReturnType<typeof getPlatformConvexSync>["convexClient"]>) => Promise<unknown>,
+  opts?: { optionalSchema?: boolean; label?: string }
+): void {
   const { convexClient, fireConvexWrite } = getPlatformConvexSync();
   if (convexClient) {
-    fireConvexWrite(() => fn(convexClient));
+    fireConvexWrite(() => fn(convexClient), opts);
   }
 }
 
@@ -624,25 +668,309 @@ function syncSignalToConvex(sig: PublishedSignalRecord): void {
   );
 }
 
-function syncStoryToConvex(story: StoryItem): void {
-  fireConvexTableWrite((c) =>
-    c.mutation(anyApi.platformTables.upsertStory, {
-      storyId: story.id,
-      userId: story.userId,
-      userName: story.userName,
-      userHandle: story.userHandle,
-      userRole: story.userRole,
-      avatarColor: story.avatarColor,
-      avatarUrl: story.avatarUrl,
-      mediaUrl: story.mediaUrl,
-      mediaType: story.mediaType,
-      caption: story.caption,
-      symbolTag: story.symbolTag,
-      viewedByUserIds: story.viewedByUserIds,
-      reactionsJson: JSON.stringify(story.reactions || {}),
-      createdAt: story.createdAt,
-      expiresAt: story.expiresAt,
-    })
+function syncNoteToConvex(note: UserNote): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertNote, {
+        noteId: note.id,
+        userId: note.userId,
+        userName: note.userName,
+        userHandle: note.userHandle,
+        userRole: note.userRole,
+        avatarColor: note.avatarColor,
+        avatarUrl: note.avatarUrl || undefined,
+        text: note.text,
+        imageUrl: note.imageUrl || undefined,
+        symbolTag: note.symbolTag || undefined,
+        visibility: note.visibility,
+        createdAt: note.createdAt,
+        updatedAt: note.updatedAt,
+        expiresAt: note.expiresAt,
+      }),
+    { optionalSchema: true, label: "upsertNote" }
+  );
+}
+
+function syncSpaceReadToConvex(userId: string, spaceId: string, lastReadAt: string): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertSpaceRead, {
+        readKey: `${userId}:${spaceId}`,
+        userId,
+        spaceId,
+        lastReadAt,
+      }),
+    { optionalSchema: true, label: "upsertSpaceRead" }
+  );
+}
+
+function syncReportToConvex(rep: ContentReport): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertContentReport, {
+        reportId: rep.id,
+        targetType: rep.targetType,
+        targetId: rep.targetId,
+        spaceId: rep.spaceId || undefined,
+        reporterId: rep.reporterId,
+        reporterName: rep.reporterName,
+        reason: rep.reason,
+        snippet: rep.snippet || undefined,
+        status: rep.status,
+        resolutionNote: rep.resolutionNote || undefined,
+        createdAt: rep.createdAt,
+        resolvedAt: rep.resolvedAt || undefined,
+      }),
+    { label: "upsertContentReport" }
+  );
+}
+
+function syncCourseToConvex(course: AcademyCourse): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertAcademyCourse, {
+        courseId: course.id,
+        title: course.title,
+        slug: course.slug,
+        category: course.category,
+        level: course.level,
+        accessTier: course.accessTier,
+        description: course.description,
+        coverImageUrl: course.coverImageUrl || undefined,
+        instructorId: course.instructorId,
+        instructorName: course.instructorName,
+        published: course.published,
+        xpReward: course.xpReward,
+        createdAt: course.createdAt,
+        updatedAt: course.updatedAt,
+      }),
+    { label: "upsertAcademyCourse" }
+  );
+}
+
+function syncModuleToConvex(mod: AcademyModule): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertAcademyModule, {
+        moduleId: mod.id,
+        courseId: mod.courseId,
+        title: mod.title,
+        description: mod.description,
+        orderIndex: mod.orderIndex,
+      }),
+    { label: "upsertAcademyModule" }
+  );
+}
+
+function syncLessonToConvex(lesson: AcademyLesson): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertAcademyLesson, {
+        lessonId: lesson.id,
+        moduleId: lesson.moduleId,
+        courseId: lesson.courseId,
+        title: lesson.title,
+        summary: lesson.summary,
+        contentMarkdown: lesson.contentMarkdown,
+        videoUrl: lesson.videoUrl || undefined,
+        durationMinutes: lesson.durationMinutes,
+        orderIndex: lesson.orderIndex,
+        isFreePreview: lesson.isFreePreview,
+      }),
+    { label: "upsertAcademyLesson" }
+  );
+}
+
+function syncEnrollmentToConvex(enr: CourseEnrollment): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertCourseEnrollment, {
+        enrollmentId: enr.id,
+        userId: enr.userId,
+        courseId: enr.courseId,
+        enrolledAt: enr.enrolledAt,
+        completedLessonIds: enr.completedLessonIds,
+        lastLessonId: enr.lastLessonId || undefined,
+        completedAt: enr.completedAt || undefined,
+      }),
+    { label: "upsertCourseEnrollment" }
+  );
+}
+
+function syncLessonNoteToConvex(note: LessonNote): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertLessonNote, {
+        userId: note.userId,
+        lessonId: note.lessonId,
+        note: note.note,
+        updatedAt: note.updatedAt,
+      }),
+    { label: "upsertLessonNote" }
+  );
+}
+
+function syncLessonQuestionToConvex(q: LessonQuestion): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertLessonQuestion, {
+        questionId: q.id,
+        lessonId: q.lessonId,
+        courseId: q.courseId,
+        userId: q.userId,
+        userName: q.userName,
+        userRole: q.userRole,
+        question: q.question,
+        answer: q.answer || undefined,
+        answeredByName: q.answeredByName || undefined,
+        createdAt: q.createdAt,
+        answeredAt: q.answeredAt || undefined,
+      }),
+    { label: "upsertLessonQuestion" }
+  );
+}
+
+function syncUpcomingClassToConvex(cls: UpcomingLiveClass): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertUpcomingClass, {
+        classId: cls.id,
+        title: cls.title,
+        topic: cls.topic,
+        category: cls.category,
+        instructorId: cls.instructorId,
+        instructorName: cls.instructorName,
+        scheduledAt: cls.scheduledAt,
+        durationMinutes: cls.durationMinutes,
+        accessTier: cls.accessTier,
+        joinUrl: cls.joinUrl || undefined,
+        description: cls.description,
+        createdAt: cls.createdAt,
+      }),
+    { label: "upsertUpcomingClass" }
+  );
+}
+
+function syncStreamVideoToConvex(v: StreamVideoItem): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertStreamVideo, {
+        videoId: v.id,
+        title: v.title,
+        caption: v.caption,
+        category: v.category,
+        videoUrl: v.videoUrl,
+        thumbnailUrl: v.thumbnailUrl || undefined,
+        creatorId: v.creatorId,
+        creatorName: v.creatorName,
+        creatorHandle: v.creatorHandle,
+        creatorRole: v.creatorRole,
+        accessTier: v.accessTier,
+        likesUserIds: v.likesUserIds,
+        viewsCount: v.viewsCount,
+        sharesCount: v.sharesCount,
+        commentsJson: JSON.stringify(v.comments || []),
+        createdAt: v.createdAt,
+      }),
+    { label: "upsertStreamVideo" }
+  );
+}
+
+function syncChallengeToConvex(ch: LearningChallenge): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertChallenge, {
+        challengeId: ch.id,
+        title: ch.title,
+        description: ch.description,
+        type: ch.type,
+        status: ch.status,
+        accessTier: ch.accessTier,
+        xpReward: ch.xpReward,
+        badgeTitle: ch.badgeTitle,
+        startsAt: ch.startsAt,
+        endsAt: ch.endsAt,
+        questionsJson: JSON.stringify(ch.questions || []),
+        taskChecklist: ch.taskChecklist || [],
+        createdById: ch.createdById,
+        createdAt: ch.createdAt,
+      }),
+    { label: "upsertChallenge" }
+  );
+}
+
+function syncChallengeSubmissionToConvex(sub: ChallengeSubmission): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertChallengeSubmission, {
+        submissionId: sub.id,
+        challengeId: sub.challengeId,
+        userId: sub.userId,
+        userName: sub.userName,
+        scorePct: sub.scorePct,
+        correctCount: sub.correctCount,
+        totalQuestions: sub.totalQuestions,
+        xpAwarded: sub.xpAwarded,
+        reflectionNote: sub.reflectionNote || undefined,
+        submittedAt: sub.submittedAt,
+      }),
+    { label: "upsertChallengeSubmission" }
+  );
+}
+
+function syncAnnouncementToConvex(ann: PlatformAnnouncement): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertAnnouncement, {
+        announcementId: ann.id,
+        title: ann.title,
+        body: ann.body,
+        tag: ann.tag,
+        ctaLabel: ann.ctaLabel || undefined,
+        ctaTab: ann.ctaTab || undefined,
+        pinned: ann.pinned,
+        createdByName: ann.createdByName,
+        createdAt: ann.createdAt,
+      }),
+    { label: "upsertAnnouncement" }
+  );
+}
+
+function syncPaymentTransactionToConvex(tx: PaystackTransactionRecord): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertPaymentTransaction, {
+        txId: tx.id,
+        reference: tx.reference,
+        userId: tx.userId,
+        userEmail: tx.userEmail,
+        userName: tx.userName,
+        planCode: tx.planCode,
+        amountNgn: tx.amountNgn,
+        amountKobo: tx.amountKobo,
+        currency: tx.currency,
+        status: tx.status,
+        channel: tx.channel || undefined,
+        authorizationUrl: tx.authorizationUrl || undefined,
+        verifiedAt: tx.verifiedAt || undefined,
+        createdAt: tx.createdAt,
+      }),
+    { label: "upsertPaymentTransaction" }
+  );
+}
+
+function syncStudentAiSessionToConvex(sess: StudentAiSession): void {
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertStudentAiSession, {
+        sessionId: sess.id,
+        userId: sess.userId,
+        title: sess.title,
+        turnsJson: JSON.stringify(sess.turns || []),
+        createdAt: sess.createdAt,
+        updatedAt: sess.updatedAt,
+      }),
+    { label: "upsertStudentAiSession" }
   );
 }
 
@@ -738,6 +1066,15 @@ function syncDirectMessageToConvex(msg: DirectMessageRecord): void {
   );
 }
 
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function initPlatformStore(): Promise<void> {
   loadPlatformFromDisk();
   if (initializedFromConvex) return;
@@ -748,10 +1085,16 @@ export async function initPlatformStore(): Promise<void> {
     const [snap, tables] = await Promise.all([
       convexClient
         .query(anyApi.tradingMemory.getPlatformSnapshot, { snapshotKey: "main" })
-        .catch(() => null) as Promise<{ payloadJson?: string; updatedAt?: string } | null>,
+        .catch((err) => {
+          console.warn("[Convex] getPlatformSnapshot warning:", err instanceof Error ? err.message : String(err));
+          return null;
+        }) as Promise<{ payloadJson?: string; updatedAt?: string } | null>,
       convexClient
         .query(anyApi.platformTables.listPlatformTablesState, {})
-        .catch(() => null) as Promise<Record<string, any[]> | null>,
+        .catch((err) => {
+          console.warn("[Convex] listPlatformTablesState warning:", err instanceof Error ? err.message : String(err));
+          return null;
+        }) as Promise<Record<string, any[]> | null>,
     ]);
 
     if (snap?.payloadJson) {
@@ -759,12 +1102,15 @@ export async function initPlatformStore(): Promise<void> {
       const remoteTs = Date.parse(parsed.updatedAt || snap.updatedAt || "0");
       const localTs = Date.parse(state.updatedAt || "0");
       const localIsFresh =
-        state.signals.length === 0 &&
-        state.courses.length === 0 &&
-        state.spaceMessages.length === 0 &&
-        state.directMessages.length === 0 &&
-        state.stories.length === 0;
-      if (localIsFresh || (Number.isFinite(remoteTs) && remoteTs > localTs)) {
+        !state.updatedAt ||
+        (state.signals.length === 0 &&
+          state.courses.length === 0 &&
+          state.spaceMessages.length === 0 &&
+          state.directMessages.length === 0 &&
+          state.announcements.length === 0 &&
+          state.challenges.length === 0 &&
+          state.notes.length === 0);
+      if (localIsFresh || (Number.isFinite(remoteTs) && (!Number.isFinite(localTs) || remoteTs >= localTs))) {
         state = {
           ...createEmptyPlatformState(),
           ...parsed,
@@ -772,43 +1118,55 @@ export async function initPlatformStore(): Promise<void> {
             Array.isArray(parsed.spaces) && parsed.spaces.length > 0
               ? parsed.spaces
               : defaultCoreCommunitySpaces(),
-          stories: Array.isArray(parsed.stories) ? parsed.stories : [],
+          notes: Array.isArray(parsed.notes) ? parsed.notes : [],
         };
         mergeMissingCoreSpaces(state);
       }
     }
 
     if (tables) {
-      const mergeById = <T extends { id: string }>(arr: T[], incoming: T[]) => {
+      const preferRemoteById = <T extends { id: string }>(arr: T[], incoming: T[]) => {
         const map = new Map(arr.map((item) => [item.id, item]));
         for (const row of incoming) {
-          if (row?.id && !map.has(row.id)) map.set(row.id, row);
+          if (row?.id) map.set(row.id, row);
         }
         return Array.from(map.values());
       };
 
-      if (Array.isArray(tables.stories) && tables.stories.length > 0) {
-        const mappedStories: StoryItem[] = tables.stories.map((r) => ({
-          id: r.storyId,
+      if (Array.isArray(tables.notes) && tables.notes.length > 0) {
+        const mappedNotes: UserNote[] = tables.notes.map((r) => ({
+          id: r.noteId,
           userId: r.userId,
           userName: r.userName,
           userHandle: r.userHandle,
           userRole: r.userRole,
           avatarColor: r.avatarColor,
-          avatarUrl: r.avatarUrl,
-          mediaUrl: r.mediaUrl,
-          mediaType: r.mediaType === "video" ? "video" : "image",
-          caption: r.caption,
-          symbolTag: r.symbolTag,
-          viewedByUserIds: Array.isArray(r.viewedByUserIds) ? r.viewedByUserIds : [],
-          reactions: r.reactionsJson ? JSON.parse(r.reactionsJson) : {},
+          avatarUrl: r.avatarUrl || undefined,
+          text: r.text,
+          imageUrl: r.imageUrl || undefined,
+          symbolTag: r.symbolTag || undefined,
+          visibility:
+            r.visibility === "private" || r.visibility === "followers" ? r.visibility : "everyone",
           createdAt: r.createdAt,
+          updatedAt: r.updatedAt || r.createdAt,
           expiresAt: r.expiresAt,
         }));
-        state.stories = mergeById(state.stories, mappedStories);
+        state.notes = preferRemoteById(state.notes, mappedNotes);
       }
-      if (Array.isArray(tables.signals) && tables.signals.length > 0 && state.signals.length === 0) {
-        state.signals = tables.signals.map((r) => ({
+
+      if (Array.isArray(tables.spaceReads) && tables.spaceReads.length > 0) {
+        for (const r of tables.spaceReads) {
+          if (!r?.userId || !r?.spaceId || !r?.lastReadAt) continue;
+          if (!state.spaceReadMap[r.userId]) state.spaceReadMap[r.userId] = {};
+          const existing = state.spaceReadMap[r.userId][r.spaceId];
+          if (!existing || r.lastReadAt > existing) {
+            state.spaceReadMap[r.userId][r.spaceId] = r.lastReadAt;
+          }
+        }
+      }
+
+      if (Array.isArray(tables.signals) && tables.signals.length > 0) {
+        const mappedSignals: PublishedSignalRecord[] = tables.signals.map((r) => ({
           id: r.signalId,
           symbol: r.symbol,
           category: r.category,
@@ -822,22 +1180,24 @@ export async function initPlatformStore(): Promise<void> {
           entryZone: r.entryZone,
           stopLoss: r.stopLoss,
           takeProfit1: r.takeProfit1,
-          takeProfit2: r.takeProfit2,
+          takeProfit2: r.takeProfit2 || undefined,
           riskRewardRatio: r.riskRewardRatio,
           invalidationLevel: r.invalidationLevel,
           marketContext: r.marketContext,
           educationalExplanation: r.educationalExplanation,
-          ictSmcEvidence: r.ictSmcEvidence || [],
-          chartImageUrl: r.chartImageUrl,
+          ictSmcEvidence: Array.isArray(r.ictSmcEvidence) ? r.ictSmcEvidence : [],
+          chartImageUrl: r.chartImageUrl || undefined,
           createdById: r.createdById,
           createdByName: r.createdByName,
-          approvedById: r.approvedById,
-          publishedAt: r.publishedAt,
-          comments: r.commentsJson ? JSON.parse(r.commentsJson) : [],
+          approvedById: r.approvedById || undefined,
+          publishedAt: r.publishedAt || undefined,
+          comments: safeJsonParse(r.commentsJson, []),
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
         }));
+        state.signals = preferRemoteById(state.signals, mappedSignals);
       }
+
       if (Array.isArray(tables.communitySpaces) && tables.communitySpaces.length > 0) {
         const mappedSpaces: CommunitySpace[] = tables.communitySpaces.map((r) => ({
           id: r.spaceId,
@@ -845,18 +1205,19 @@ export async function initPlatformStore(): Promise<void> {
           slug: r.slug,
           category: r.category,
           description: r.description,
-          avatarUrl: r.avatarUrl,
+          avatarUrl: r.avatarUrl || undefined,
           accessTier: r.accessTier,
           postPermission: r.postPermission,
-          pinnedNotice: r.pinnedNotice,
+          pinnedNotice: r.pinnedNotice || undefined,
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
         }));
-        state.spaces = mergeById(state.spaces, mappedSpaces);
+        state.spaces = preferRemoteById(state.spaces, mappedSpaces);
         mergeMissingCoreSpaces(state);
       }
-      if (Array.isArray(tables.communityMessages) && tables.communityMessages.length > 0 && state.spaceMessages.length === 0) {
-        state.spaceMessages = tables.communityMessages.map((r) => ({
+
+      if (Array.isArray(tables.communityMessages) && tables.communityMessages.length > 0) {
+        const mappedMsgs: CommunityMessage[] = tables.communityMessages.map((r) => ({
           id: r.messageId,
           spaceId: r.spaceId,
           userId: r.userId,
@@ -864,93 +1225,310 @@ export async function initPlatformStore(): Promise<void> {
           userHandle: r.userHandle,
           userRole: r.userRole,
           avatarColor: r.avatarColor,
-          avatarUrl: r.avatarUrl,
+          avatarUrl: r.avatarUrl || undefined,
           text: r.text,
-          imageUrl: r.imageUrl,
-          videoUrl: r.videoUrl,
-          voiceUrl: r.voiceUrl,
+          imageUrl: r.imageUrl || undefined,
+          videoUrl: r.videoUrl || undefined,
+          voiceUrl: r.voiceUrl || undefined,
           voiceDurationSec: r.voiceDurationSec,
-          fileName: r.fileName,
+          fileName: r.fileName || undefined,
           fileSizeBytes: r.fileSizeBytes,
-          replyToId: r.replyToId,
-          replyPreview: r.replyPreviewJson ? JSON.parse(r.replyPreviewJson) : undefined,
-          reactions: r.reactionsJson ? JSON.parse(r.reactionsJson) : {},
+          replyToId: r.replyToId || undefined,
+          replyPreview: safeJsonParse(r.replyPreviewJson, undefined),
+          reactions: safeJsonParse(r.reactionsJson, {}),
           repostedBy: Array.isArray(r.repostedBy) ? r.repostedBy : undefined,
           bookmarkedBy: Array.isArray(r.bookmarkedBy) ? r.bookmarkedBy : undefined,
-          forwardedFrom: r.forwardedFromJson ? JSON.parse(r.forwardedFromJson) : undefined,
-          poll: r.pollJson ? JSON.parse(r.pollJson) : undefined,
+          forwardedFrom: safeJsonParse(r.forwardedFromJson, undefined),
+          poll: safeJsonParse(r.pollJson, undefined),
           isPinned: Boolean(r.isPinned),
-          editedAt: r.editedAt,
+          editedAt: r.editedAt || undefined,
           createdAt: r.createdAt,
         }));
+        state.spaceMessages = preferRemoteById(state.spaceMessages, mappedMsgs);
       }
-      if (Array.isArray(tables.directMessages) && tables.directMessages.length > 0 && state.directMessages.length === 0) {
-        state.directMessages = tables.directMessages.map((r) => ({
+
+      if (Array.isArray(tables.contentReports) && tables.contentReports.length > 0) {
+        const mappedReports: ContentReport[] = tables.contentReports.map((r) => ({
+          id: r.reportId,
+          targetType: r.targetType,
+          targetId: r.targetId,
+          spaceId: r.spaceId || undefined,
+          reporterId: r.reporterId,
+          reporterName: r.reporterName,
+          reason: r.reason,
+          snippet: r.snippet || undefined,
+          status: r.status,
+          resolutionNote: r.resolutionNote || undefined,
+          createdAt: r.createdAt,
+          resolvedAt: r.resolvedAt || undefined,
+        }));
+        state.reports = preferRemoteById(state.reports, mappedReports);
+      }
+
+      if (Array.isArray(tables.directThreads) && tables.directThreads.length > 0) {
+        const mappedThreads: DirectMessageThread[] = tables.directThreads.map((r) => ({
+          id: r.threadId,
+          participantIds: Array.isArray(r.participantIds) ? r.participantIds : [],
+          subject: r.subject || undefined,
+          department: r.department || undefined,
+          lastMessageText: r.lastMessageText,
+          lastMessageAt: r.lastMessageAt,
+          unreadByUser: safeJsonParse(r.unreadByUserJson, {}),
+          createdAt: r.createdAt,
+        }));
+        state.directThreads = preferRemoteById(state.directThreads, mappedThreads);
+      }
+
+      if (Array.isArray(tables.directMessages) && tables.directMessages.length > 0) {
+        const mappedDms: DirectMessageRecord[] = tables.directMessages.map((r) => ({
           id: r.messageId,
           threadId: r.threadId,
           senderId: r.senderId,
           senderName: r.senderName,
           senderRole: r.senderRole,
           text: r.text,
-          attachmentUrl: r.attachmentUrl,
-          attachmentType: r.attachmentType,
-          voiceUrl: r.voiceUrl,
+          attachmentUrl: r.attachmentUrl || undefined,
+          attachmentType: r.attachmentType || undefined,
+          voiceUrl: r.voiceUrl || undefined,
           voiceDurationSec: r.voiceDurationSec,
-          fileName: r.fileName,
+          fileName: r.fileName || undefined,
           fileSizeBytes: r.fileSizeBytes,
-          replyToId: r.replyToId,
-          replyPreview: r.replyPreviewJson ? JSON.parse(r.replyPreviewJson) : undefined,
-          reactions: r.reactionsJson ? JSON.parse(r.reactionsJson) : undefined,
-          forwardedFrom: r.forwardedFromJson ? JSON.parse(r.forwardedFromJson) : undefined,
+          replyToId: r.replyToId || undefined,
+          replyPreview: safeJsonParse(r.replyPreviewJson, undefined),
+          reactions: safeJsonParse(r.reactionsJson, undefined),
+          forwardedFrom: safeJsonParse(r.forwardedFromJson, undefined),
           isPinned: Boolean(r.isPinned),
-          editedAt: r.editedAt,
+          editedAt: r.editedAt || undefined,
           readBy: Array.isArray(r.readBy) ? r.readBy : [],
           createdAt: r.createdAt,
         }));
+        state.directMessages = preferRemoteById(state.directMessages, mappedDms);
       }
-      if (Array.isArray(tables.streamVideos) && tables.streamVideos.length > 0 && state.streamVideos.length === 0) {
-        state.streamVideos = tables.streamVideos.map((r) => ({
+
+      if (Array.isArray(tables.academyCourses) && tables.academyCourses.length > 0) {
+        const mappedCourses: AcademyCourse[] = tables.academyCourses.map((r) => ({
+          id: r.courseId,
+          title: r.title,
+          slug: r.slug,
+          category: r.category,
+          level: r.level,
+          accessTier: r.accessTier,
+          description: r.description,
+          coverImageUrl: r.coverImageUrl || undefined,
+          instructorId: r.instructorId,
+          instructorName: r.instructorName,
+          published: Boolean(r.published),
+          xpReward: r.xpReward,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        }));
+        state.courses = preferRemoteById(state.courses, mappedCourses);
+      }
+
+      if (Array.isArray(tables.academyModules) && tables.academyModules.length > 0) {
+        const mappedMods: AcademyModule[] = tables.academyModules.map((r) => ({
+          id: r.moduleId,
+          courseId: r.courseId,
+          title: r.title,
+          description: r.description,
+          orderIndex: r.orderIndex,
+        }));
+        state.modules = preferRemoteById(state.modules, mappedMods);
+      }
+
+      if (Array.isArray(tables.academyLessons) && tables.academyLessons.length > 0) {
+        const mappedLessons: AcademyLesson[] = tables.academyLessons.map((r) => ({
+          id: r.lessonId,
+          moduleId: r.moduleId,
+          courseId: r.courseId,
+          title: r.title,
+          summary: r.summary,
+          contentMarkdown: r.contentMarkdown,
+          videoUrl: r.videoUrl || undefined,
+          durationMinutes: r.durationMinutes,
+          orderIndex: r.orderIndex,
+          isFreePreview: Boolean(r.isFreePreview),
+        }));
+        state.lessons = preferRemoteById(state.lessons, mappedLessons);
+      }
+
+      if (Array.isArray(tables.courseEnrollments) && tables.courseEnrollments.length > 0) {
+        const mappedEnrollments: CourseEnrollment[] = tables.courseEnrollments.map((r) => ({
+          id: r.enrollmentId,
+          userId: r.userId,
+          courseId: r.courseId,
+          enrolledAt: r.enrolledAt,
+          completedLessonIds: Array.isArray(r.completedLessonIds) ? r.completedLessonIds : [],
+          lastLessonId: r.lastLessonId || undefined,
+          completedAt: r.completedAt || undefined,
+        }));
+        state.enrollments = preferRemoteById(state.enrollments, mappedEnrollments);
+      }
+
+      if (Array.isArray(tables.lessonNotes) && tables.lessonNotes.length > 0) {
+        const noteMap = new Map(state.lessonNotes.map((n) => [`${n.userId}:${n.lessonId}`, n]));
+        for (const r of tables.lessonNotes) {
+          if (r?.userId && r?.lessonId) {
+            noteMap.set(`${r.userId}:${r.lessonId}`, {
+              userId: r.userId,
+              lessonId: r.lessonId,
+              note: r.note,
+              updatedAt: r.updatedAt,
+            });
+          }
+        }
+        state.lessonNotes = Array.from(noteMap.values());
+      }
+
+      if (Array.isArray(tables.lessonQuestions) && tables.lessonQuestions.length > 0) {
+        const mappedQs: LessonQuestion[] = tables.lessonQuestions.map((r) => ({
+          id: r.questionId,
+          lessonId: r.lessonId,
+          courseId: r.courseId,
+          userId: r.userId,
+          userName: r.userName,
+          userRole: r.userRole,
+          question: r.question,
+          answer: r.answer || undefined,
+          answeredByName: r.answeredByName || undefined,
+          createdAt: r.createdAt,
+          answeredAt: r.answeredAt || undefined,
+        }));
+        state.lessonQuestions = preferRemoteById(state.lessonQuestions, mappedQs);
+      }
+
+      if (Array.isArray(tables.upcomingClasses) && tables.upcomingClasses.length > 0) {
+        const mappedClasses: UpcomingLiveClass[] = tables.upcomingClasses.map((r) => ({
+          id: r.classId,
+          title: r.title,
+          topic: r.topic,
+          category: r.category,
+          instructorId: r.instructorId,
+          instructorName: r.instructorName,
+          scheduledAt: r.scheduledAt,
+          durationMinutes: r.durationMinutes,
+          accessTier: r.accessTier,
+          joinUrl: r.joinUrl || undefined,
+          description: r.description,
+          createdAt: r.createdAt,
+        }));
+        state.upcomingClasses = preferRemoteById(state.upcomingClasses, mappedClasses);
+      }
+
+      if (Array.isArray(tables.streamVideos) && tables.streamVideos.length > 0) {
+        const mappedVideos: StreamVideoItem[] = tables.streamVideos.map((r) => ({
           id: r.videoId,
           title: r.title,
           caption: r.caption,
           category: r.category,
           videoUrl: r.videoUrl,
-          thumbnailUrl: r.thumbnailUrl,
+          thumbnailUrl: r.thumbnailUrl || undefined,
           creatorId: r.creatorId,
           creatorName: r.creatorName,
           creatorHandle: r.creatorHandle,
           creatorRole: r.creatorRole,
           accessTier: r.accessTier,
-          likesUserIds: r.likesUserIds || [],
+          likesUserIds: Array.isArray(r.likesUserIds) ? r.likesUserIds : [],
           viewsCount: r.viewsCount || 0,
           sharesCount: r.sharesCount || 0,
-          comments: r.commentsJson ? JSON.parse(r.commentsJson) : [],
+          comments: safeJsonParse(r.commentsJson, []),
           createdAt: r.createdAt,
         }));
+        state.streamVideos = preferRemoteById(state.streamVideos, mappedVideos);
       }
-      if (Array.isArray(tables.announcements) && tables.announcements.length > 0 && state.announcements.length === 0) {
-        state.announcements = tables.announcements.map((r) => ({
+
+      if (Array.isArray(tables.challenges) && tables.challenges.length > 0) {
+        const mappedChallenges: LearningChallenge[] = tables.challenges.map((r) => ({
+          id: r.challengeId,
+          title: r.title,
+          description: r.description,
+          type: r.type,
+          status: r.status,
+          accessTier: r.accessTier,
+          xpReward: r.xpReward,
+          badgeTitle: r.badgeTitle,
+          startsAt: r.startsAt,
+          endsAt: r.endsAt,
+          questions: safeJsonParse(r.questionsJson, []),
+          taskChecklist: Array.isArray(r.taskChecklist) ? r.taskChecklist : [],
+          createdById: r.createdById,
+          createdAt: r.createdAt,
+        }));
+        state.challenges = preferRemoteById(state.challenges, mappedChallenges);
+      }
+
+      if (Array.isArray(tables.challengeSubmissions) && tables.challengeSubmissions.length > 0) {
+        const mappedSubs: ChallengeSubmission[] = tables.challengeSubmissions.map((r) => ({
+          id: r.submissionId,
+          challengeId: r.challengeId,
+          userId: r.userId,
+          userName: r.userName,
+          scorePct: r.scorePct,
+          correctCount: r.correctCount,
+          totalQuestions: r.totalQuestions,
+          xpAwarded: r.xpAwarded,
+          reflectionNote: r.reflectionNote || undefined,
+          submittedAt: r.submittedAt,
+        }));
+        state.challengeSubmissions = preferRemoteById(state.challengeSubmissions, mappedSubs);
+      }
+
+      if (Array.isArray(tables.announcements) && tables.announcements.length > 0) {
+        const mappedAnns: PlatformAnnouncement[] = tables.announcements.map((r) => ({
           id: r.announcementId,
           title: r.title,
           body: r.body,
           tag: r.tag,
-          ctaLabel: r.ctaLabel,
-          ctaTab: r.ctaTab,
+          ctaLabel: r.ctaLabel || undefined,
+          ctaTab: r.ctaTab || undefined,
           pinned: Boolean(r.pinned),
           createdByName: r.createdByName,
           createdAt: r.createdAt,
         }));
+        state.announcements = preferRemoteById(state.announcements, mappedAnns);
+      }
+
+      if (Array.isArray(tables.paymentTransactions) && tables.paymentTransactions.length > 0) {
+        const mappedTxs: PaystackTransactionRecord[] = tables.paymentTransactions.map((r) => ({
+          id: r.txId,
+          reference: r.reference,
+          userId: r.userId,
+          userEmail: r.userEmail,
+          userName: r.userName,
+          planCode: r.planCode,
+          amountNgn: r.amountNgn,
+          amountKobo: r.amountKobo,
+          currency: r.currency,
+          status: r.status,
+          channel: r.channel || undefined,
+          authorizationUrl: r.authorizationUrl || undefined,
+          verifiedAt: r.verifiedAt || undefined,
+          createdAt: r.createdAt,
+        }));
+        state.paymentTransactions = preferRemoteById(state.paymentTransactions, mappedTxs);
+      }
+
+      if (Array.isArray(tables.studentAiSessions) && tables.studentAiSessions.length > 0) {
+        const mappedSai: StudentAiSession[] = tables.studentAiSessions.map((r) => ({
+          id: r.sessionId,
+          userId: r.userId,
+          title: r.title,
+          turns: safeJsonParse(r.turnsJson, []),
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        }));
+        state.studentAiSessions = preferRemoteById(state.studentAiSessions, mappedSai);
       }
     }
 
-    // Backfill default core community spaces to Convex table
+    // Ensure default core community spaces exist in Convex without clobbering user data
     for (const spc of state.spaces) {
       syncCommunitySpaceToConvex(spc);
     }
     savePlatformState(false);
     initializedFromConvex = true;
-  } catch {
-    // non-fatal remote read fallback
+  } catch (err) {
+    console.warn("[Convex] initPlatformStore fallback:", err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -1400,8 +1978,10 @@ export function listCommunityMessages(user: UserProfile, spaceId: string, limit 
 export function markCommunitySpaceRead(userId: string, spaceId: string): void {
   loadPlatformFromDisk();
   if (!state.spaceReadMap[userId]) state.spaceReadMap[userId] = {};
-  state.spaceReadMap[userId][spaceId] = new Date().toISOString();
+  const now = new Date().toISOString();
+  state.spaceReadMap[userId][spaceId] = now;
   savePlatformState();
+  syncSpaceReadToConvex(userId, spaceId, now);
 }
 
 export function postCommunityMessage(
@@ -1544,6 +2124,7 @@ export function postCommunityMessage(
 
   savePlatformState();
   syncCommunityMessageToConvex(msg);
+  syncSpaceReadToConvex(user.id, spaceId, now);
   awardUserXp(user.id, 3);
   const hydrated = hydrateCommunityMessageAuthor(msg);
   emitPlatformEvent({ type: "community:message", spaceId, message: hydrated });
@@ -1733,6 +2314,7 @@ export function createContentReport(
   };
   state.reports.unshift(rep);
   savePlatformState();
+  syncReportToConvex(rep);
   return rep;
 }
 
@@ -1760,6 +2342,7 @@ export function resolveContentReport(
   rep.resolutionNote = note?.trim() || undefined;
   rep.resolvedAt = new Date().toISOString();
   savePlatformState();
+  syncReportToConvex(rep);
   return rep;
 }
 
@@ -2285,6 +2868,7 @@ export function upsertAcademyCourse(
     if (typeof input.xpReward === "number") existing.xpReward = Math.max(10, Math.round(input.xpReward));
     existing.updatedAt = now;
     savePlatformState();
+    syncCourseToConvex(existing);
     return existing;
   }
 
@@ -2307,6 +2891,7 @@ export function upsertAcademyCourse(
   };
   state.courses.unshift(created);
   savePlatformState();
+  syncCourseToConvex(created);
   return created;
 }
 
@@ -2356,6 +2941,8 @@ export function upsertAcademyModule(
     if (typeof input.orderIndex === "number") mod.orderIndex = input.orderIndex;
     course.updatedAt = new Date().toISOString();
     savePlatformState();
+    syncModuleToConvex(mod);
+    syncCourseToConvex(course);
     return mod;
   }
 
@@ -2373,6 +2960,8 @@ export function upsertAcademyModule(
   state.modules.push(created);
   course.updatedAt = new Date().toISOString();
   savePlatformState();
+  syncModuleToConvex(created);
+  syncCourseToConvex(course);
   return created;
 }
 
@@ -2412,6 +3001,8 @@ export function upsertAcademyLesson(
     if (typeof input.isFreePreview === "boolean") lesson.isFreePreview = input.isFreePreview;
     course.updatedAt = new Date().toISOString();
     savePlatformState();
+    syncLessonToConvex(lesson);
+    syncCourseToConvex(course);
     return lesson;
   }
 
@@ -2434,6 +3025,8 @@ export function upsertAcademyLesson(
   state.lessons.push(created);
   course.updatedAt = new Date().toISOString();
   savePlatformState();
+  syncLessonToConvex(created);
+  syncCourseToConvex(course);
   return created;
 }
 
@@ -2462,6 +3055,7 @@ export function enrollInCourse(user: UserProfile, courseId: string): CourseEnrol
   };
   state.enrollments.push(enrollment);
   savePlatformState();
+  syncEnrollmentToConvex(enrollment);
   return enrollment;
 }
 
@@ -2491,6 +3085,7 @@ export function toggleLessonCompletion(user: UserProfile, courseId: string, less
   }
 
   savePlatformState();
+  syncEnrollmentToConvex(enrollment);
   return getCourseDetailForUser(user, courseId);
 }
 
@@ -2503,11 +3098,13 @@ export function saveLessonNote(user: UserProfile, lessonId: string, note: string
     existing.note = clean;
     existing.updatedAt = now;
     savePlatformState();
+    syncLessonNoteToConvex(existing);
     return existing;
   }
   const created: LessonNote = { userId: user.id, lessonId, note: clean, updatedAt: now };
   state.lessonNotes.push(created);
   savePlatformState();
+  syncLessonNoteToConvex(created);
   return created;
 }
 
@@ -2530,6 +3127,7 @@ export function addLessonQuestion(user: UserProfile, courseId: string, lessonId:
   };
   state.lessonQuestions.unshift(item);
   savePlatformState();
+  syncLessonQuestionToConvex(item);
   return item;
 }
 
@@ -2542,6 +3140,7 @@ export function answerLessonQuestion(actingUser: UserProfile, questionId: string
   q.answeredByName = actingUser.displayName;
   q.answeredAt = new Date().toISOString();
   savePlatformState();
+  syncLessonQuestionToConvex(q);
   return q;
 }
 
@@ -2587,6 +3186,7 @@ export function upsertUpcomingClass(
     existing.joinUrl = input.joinUrl?.trim() || undefined;
     existing.description = input.description?.trim() || existing.description;
     savePlatformState();
+    syncUpcomingClassToConvex(existing);
     return existing;
   }
   const created: UpcomingLiveClass = {
@@ -2605,6 +3205,7 @@ export function upsertUpcomingClass(
   };
   state.upcomingClasses.push(created);
   savePlatformState();
+  syncUpcomingClassToConvex(created);
   return created;
 }
 
@@ -2615,6 +3216,9 @@ export function deleteUpcomingClass(actingUser: UserProfile, classId: string): b
   if (idx < 0) return false;
   state.upcomingClasses.splice(idx, 1);
   savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteUpcomingClass, { classId }), {
+    label: "deleteUpcomingClass",
+  });
   return true;
 }
 
@@ -2703,6 +3307,7 @@ export function publishStreamVideo(
   };
   state.streamVideos.unshift(item);
   savePlatformState();
+  syncStreamVideoToConvex(item);
   emitPlatformEvent({ type: "stream:updated", videoId: item.id });
   return item;
 }
@@ -2714,7 +3319,9 @@ export function deleteStreamVideo(actingUser: UserProfile, videoId: string): boo
   if (idx < 0) return false;
   state.streamVideos.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStreamVideo, { videoId }));
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStreamVideo, { videoId }), {
+    label: "deleteStreamVideo",
+  });
   return true;
 }
 
@@ -2728,6 +3335,7 @@ export function toggleStreamLike(user: UserProfile, videoId: string) {
     v.likesUserIds.push(user.id);
   }
   savePlatformState();
+  syncStreamVideoToConvex(v);
   return { likesCount: v.likesUserIds.length, likedByMe: v.likesUserIds.includes(user.id) };
 }
 
@@ -2748,6 +3356,7 @@ export function addStreamComment(user: UserProfile, videoId: string, text: strin
     createdAt: new Date().toISOString(),
   });
   savePlatformState();
+  syncStreamVideoToConvex(v);
   return v.comments;
 }
 
@@ -2758,6 +3367,7 @@ export function trackStreamEngagement(videoId: string, action: "view" | "share")
   if (action === "view") v.viewsCount += 1;
   else v.sharesCount += 1;
   savePlatformState();
+  syncStreamVideoToConvex(v);
   return { viewsCount: v.viewsCount, sharesCount: v.sharesCount };
 }
 
@@ -2847,6 +3457,7 @@ export function upsertChallenge(
     state.challenges.unshift(ch);
   }
   savePlatformState();
+  syncChallengeToConvex(ch);
   return ch;
 }
 
@@ -2857,6 +3468,9 @@ export function deleteChallenge(actingUser: UserProfile, challengeId: string): b
   if (idx < 0) return false;
   state.challenges.splice(idx, 1);
   savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteChallenge, { challengeId }), {
+    label: "deleteChallenge",
+  });
   return true;
 }
 
@@ -2907,6 +3521,7 @@ export function submitChallengeAttempt(
 
   state.challengeSubmissions.push(sub);
   savePlatformState();
+  syncChallengeSubmissionToConvex(sub);
   awardUserXp(user.id, xpAwarded);
   return {
     submission: sub,
@@ -2995,6 +3610,7 @@ export function createAnnouncement(
   };
   state.announcements.unshift(item);
   savePlatformState();
+  syncAnnouncementToConvex(item);
   emitPlatformEvent({ type: "announcement:created", announcement: item });
   return item;
 }
@@ -3006,6 +3622,9 @@ export function deleteAnnouncement(actingUser: UserProfile, announcementId: stri
   if (idx < 0) return false;
   state.announcements.splice(idx, 1);
   savePlatformState();
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteAnnouncement, { announcementId }), {
+    label: "deleteAnnouncement",
+  });
   return true;
 }
 
@@ -3038,6 +3657,7 @@ export function createPendingPaystackTransaction(
   };
   state.paymentTransactions.unshift(tx);
   savePlatformState();
+  syncPaymentTransactionToConvex(tx);
   return tx;
 }
 
@@ -3092,6 +3712,7 @@ export function completePaystackTransaction(params: {
 
   const updatedUser = activatePremiumForUser(existingUser.id, 1, params.customerCode);
   savePlatformState();
+  syncPaymentTransactionToConvex(tx);
   return { transaction: tx, user: updatedUser };
 }
 
@@ -3136,6 +3757,7 @@ export function createStudentAiSession(userId: string, title = "DPX Tutor Sessio
   };
   state.studentAiSessions.unshift(sess);
   savePlatformState();
+  syncStudentAiSessionToConvex(sess);
   return sess;
 }
 
@@ -3165,6 +3787,7 @@ export function appendStudentAiTurn(
   }
   sess.updatedAt = new Date().toISOString();
   savePlatformState();
+  syncStudentAiSessionToConvex(sess);
   return sess;
 }
 
@@ -3174,6 +3797,10 @@ export function deleteStudentAiSession(userId: string, sessionId: string): boole
   if (idx < 0) return false;
   state.studentAiSessions.splice(idx, 1);
   savePlatformState();
+  fireConvexTableWrite(
+    (c) => c.mutation(anyApi.platformTables.deleteStudentAiSession, { sessionId }),
+    { label: "deleteStudentAiSession" }
+  );
   return true;
 }
 
@@ -3217,219 +3844,186 @@ export function getPlatformAnalyticsForAdmin(actingUser: UserProfile) {
 }
 
 // ============================================================================
-// 10. INSTAGRAM-STYLE 24H STORIES & MEMBER ACTIVITY SUMMARY
+// 10. INSTAGRAM-STYLE 24H NOTES & MEMBER ACTIVITY SUMMARY
 // ============================================================================
 
-function purgeExpiredStories(): boolean {
+function purgeExpiredNotes(): boolean {
   const nowIso = new Date().toISOString();
-  const active = state.stories.filter((s) => s.expiresAt > nowIso);
-  if (active.length !== state.stories.length) {
-    state.stories = active;
+  const active = state.notes.filter((n) => n.expiresAt > nowIso);
+  if (active.length !== state.notes.length) {
+    state.notes = active;
     return true;
   }
   return false;
 }
 
-export function listActiveStoriesForUser(viewer: UserProfile) {
+function canViewerSeeNote(note: UserNote, viewer: UserProfile | null): boolean {
+  if (!viewer) return false;
+  if (note.userId === viewer.id || isStaffRole(viewer.role)) return true;
+  if (note.visibility === "private") return false;
+  const author = getUserByIdUnsafe(note.userId);
+  if (author && !author.privacySettings.showProfilePublicly) {
+    // When author restricts public profile, only people they follow (mutual/inner circle) can view non-private notes
+    return author.followedUserIds.includes(viewer.id);
+  }
+  if (note.visibility === "followers") {
+    return (
+      viewer.followedUserIds.includes(note.userId) ||
+      Boolean(author && author.followedUserIds.includes(viewer.id))
+    );
+  }
+  return true;
+}
+
+function hydrateNoteAuthor(note: UserNote): UserNote {
+  const author = getUserByIdUnsafe(note.userId);
+  if (!author) return note;
+  return {
+    ...note,
+    userName: author.displayName,
+    userHandle: author.handle,
+    userRole: author.role,
+    avatarColor: author.avatarColor,
+    avatarUrl: author.avatarUrl || note.avatarUrl,
+  };
+}
+
+export function listActiveNotesForUser(viewer: UserProfile) {
   loadPlatformFromDisk();
-  if (purgeExpiredStories()) {
+  if (purgeExpiredNotes()) {
     savePlatformState();
   }
 
-  const byAuthor = new Map<
-    string,
-    {
-      authorId: string;
-      userName: string;
-      userHandle: string;
-      userRole: UserRole;
-      avatarColor: string;
-      avatarUrl?: string;
-      hasUnviewed: boolean;
-      latestCreatedAt: string;
-      stories: Array<
-        StoryItem & {
-          viewedByMe: boolean;
-          viewCount: number;
-          viewers: Array<{ id: string; displayName: string; handle: string; avatarColor: string; avatarUrl?: string }>;
-        }
-      >;
-    }
-  >();
+  const visible = state.notes
+    .filter((n) => canViewerSeeNote(n, viewer))
+    .map(hydrateNoteAuthor)
+    .sort((a, b) => {
+      if (a.userId === viewer.id) return -1;
+      if (b.userId === viewer.id) return 1;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
 
-  const sorted = state.stories.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-
-  for (const s of sorted) {
-    const author = getUserByIdUnsafe(s.userId);
-    const viewedByMe = s.viewedByUserIds.includes(viewer.id);
-    const isAuthorOrStaff = s.userId === viewer.id || isStaffRole(viewer.role);
-    const viewers = isAuthorOrStaff
-      ? s.viewedByUserIds
-          .filter((uid) => uid !== s.userId)
-          .map((uid) => getUserByIdUnsafe(uid))
-          .filter((u): u is UserProfile => Boolean(u))
-          .map((u) => ({
-            id: u.id,
-            displayName: u.displayName,
-            handle: u.handle,
-            avatarColor: u.avatarColor,
-            avatarUrl: u.avatarUrl,
-          }))
-      : [];
-
-    const existing = byAuthor.get(s.userId);
-    const enriched = {
-      ...s,
-      userName: author?.displayName || s.userName,
-      userHandle: author?.handle || s.userHandle,
-      avatarColor: author?.avatarColor || s.avatarColor,
-      avatarUrl: author?.avatarUrl || s.avatarUrl,
-      viewedByMe,
-      viewCount: s.viewedByUserIds.filter((uid) => uid !== s.userId).length,
-      viewers,
-    };
-
-    if (!existing) {
-      byAuthor.set(s.userId, {
-        authorId: s.userId,
-        userName: enriched.userName,
-        userHandle: enriched.userHandle,
-        userRole: s.userRole,
-        avatarColor: enriched.avatarColor,
-        avatarUrl: enriched.avatarUrl,
-        hasUnviewed: !viewedByMe && s.userId !== viewer.id,
-        latestCreatedAt: s.createdAt,
-        stories: [enriched],
-      });
-    } else {
-      existing.stories.push(enriched);
-      if (!viewedByMe && s.userId !== viewer.id) existing.hasUnviewed = true;
-      if (s.createdAt > existing.latestCreatedAt) existing.latestCreatedAt = s.createdAt;
-    }
-  }
-
-  return Array.from(byAuthor.values()).sort((a, b) => {
-    if (a.authorId === viewer.id) return -1;
-    if (b.authorId === viewer.id) return 1;
-    if (a.hasUnviewed !== b.hasUnviewed) return a.hasUnviewed ? -1 : 1;
-    return b.latestCreatedAt.localeCompare(a.latestCreatedAt);
-  });
+  return visible;
 }
 
-export function createStory(
+export function upsertUserNote(
   user: UserProfile,
-  input: { mediaUrl: string; mediaType?: "image" | "video"; caption?: string; symbolTag?: string }
-): StoryItem {
+  input: { text?: string; imageUrl?: string; symbolTag?: string; visibility?: NoteVisibility }
+): UserNote {
   loadPlatformFromDisk();
-  purgeExpiredStories();
-  const mediaUrl = isSafeMediaUrl(input.mediaUrl);
-  if (!mediaUrl) {
-    throw new Error("Please select an image or video from your device.");
+  purgeExpiredNotes();
+  const cleanText = String(input.text || "").trim().slice(0, 140);
+  const rawImage = isSafeMediaUrl(input.imageUrl);
+  const cleanImageUrl =
+    rawImage && /^(https:\/\/|http:\/\/|\/api\/media\/|data:image\/)/i.test(rawImage)
+      ? rawImage
+      : undefined;
+  if (!cleanText && !cleanImageUrl) {
+    throw new Error("Enter a short note (up to 140 characters) or attach an image.");
   }
-  const mediaType: "image" | "video" =
-    input.mediaType === "video" ||
-    mediaUrl.startsWith("data:video/") ||
-    /\.(mp4|webm|mov|m4v)(\?|$)/i.test(mediaUrl)
-      ? "video"
-      : "image";
 
+  const rawVisibility = input.visibility;
+  let visibility: NoteVisibility =
+    rawVisibility === "private" || rawVisibility === "followers" || rawVisibility === "everyone"
+      ? rawVisibility
+      : user.privacySettings.showProfilePublicly
+        ? "everyone"
+        : "followers";
+  if (!user.privacySettings.showProfilePublicly && visibility === "everyone") {
+    visibility = "followers";
+  }
+
+  const cleanSymbol = input.symbolTag?.trim().toUpperCase().replace(/[^A-Z0-9/_-]/g, "").slice(0, 16) || undefined;
   const now = new Date();
-  const story: StoryItem = {
-    id: `sty_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
+  const nowIso = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+
+  const existingIdx = state.notes.findIndex((n) => n.userId === user.id);
+  const existing = existingIdx >= 0 ? state.notes[existingIdx] : null;
+  const action: "created" | "updated" = existing ? "updated" : "created";
+
+  const note: UserNote = {
+    id: existing?.id || `nte_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
     userId: user.id,
     userName: user.displayName,
     userHandle: user.handle,
     userRole: user.role,
     avatarColor: user.avatarColor,
     avatarUrl: user.avatarUrl,
-    mediaUrl,
-    mediaType,
-    caption: input.caption?.trim().slice(0, 220) || undefined,
-    symbolTag: input.symbolTag?.trim().toUpperCase().slice(0, 16) || undefined,
-    viewedByUserIds: [user.id],
-    reactions: {},
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+    text: cleanText,
+    imageUrl: cleanImageUrl,
+    symbolTag: cleanSymbol,
+    visibility,
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+    expiresAt,
   };
 
-  state.stories.push(story);
-  if (state.stories.length > 400) {
-    state.stories.splice(0, state.stories.length - 400);
+  // Enforce a single active 24h note per user (Instagram Notes style)
+  state.notes = state.notes.filter((n) => n.userId !== user.id);
+  state.notes.unshift(note);
+  if (state.notes.length > 500) {
+    state.notes.splice(500);
   }
+
   savePlatformState();
-  syncStoryToConvex(story);
-  awardUserXp(user.id, 5);
-  emitPlatformEvent({ type: "story:updated", storyId: story.id, action: "created" });
-  return story;
-}
-
-export function markStoryViewed(viewer: UserProfile, storyId: string): StoryItem | null {
-  loadPlatformFromDisk();
-  const story = state.stories.find((s) => s.id === storyId);
-  if (!story) return null;
-  if (!story.viewedByUserIds.includes(viewer.id)) {
-    story.viewedByUserIds.push(viewer.id);
-    savePlatformState();
-    syncStoryToConvex(story);
+  syncNoteToConvex(note);
+  if (action === "created") {
+    awardUserXp(user.id, 5);
   }
-  return story;
+  emitPlatformEvent({ type: "note:updated", noteId: note.id, userId: user.id, action });
+  return hydrateNoteAuthor(note);
 }
 
-export function reactToStory(viewer: UserProfile, storyId: string, emoji: string): StoryItem {
+export function deleteUserNote(actingUser: UserProfile, noteId: string): boolean {
   loadPlatformFromDisk();
-  const story = state.stories.find((s) => s.id === storyId);
-  if (!story) throw new Error("Story expired or not found.");
-  const clean = emoji.trim().slice(0, 8);
-  if (!clean) throw new Error("Reaction emoji is required.");
-  const cur = story.reactions[clean] || [];
-  if (cur.includes(viewer.id)) {
-    story.reactions[clean] = cur.filter((id) => id !== viewer.id);
-    if (story.reactions[clean].length === 0) delete story.reactions[clean];
-  } else {
-    story.reactions[clean] = [...cur, viewer.id];
-  }
-  savePlatformState();
-  syncStoryToConvex(story);
-  return story;
-}
-
-export function deleteStory(actingUser: UserProfile, storyId: string): boolean {
-  loadPlatformFromDisk();
-  const idx = state.stories.findIndex((s) => s.id === storyId);
+  const idx = state.notes.findIndex((n) => n.id === noteId);
   if (idx < 0) return false;
-  const target = state.stories[idx];
+  const target = state.notes[idx];
   if (target.userId !== actingUser.id && !isStaffRole(actingUser.role)) {
-    throw new Error("You can only delete your own stories.");
+    throw new Error("You can only delete your own note.");
   }
-  state.stories.splice(idx, 1);
+  state.notes.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStory, { storyId }));
-  emitPlatformEvent({ type: "story:updated", storyId, action: "deleted" });
+  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteNote, { noteId }), {
+    optionalSchema: true,
+    label: "deleteNote",
+  });
+  emitPlatformEvent({ type: "note:updated", noteId, userId: target.userId, action: "deleted" });
   return true;
 }
 
-export function listAllStoriesForAdmin(actingUser: UserProfile): StoryItem[] {
+export function listAllNotesForAdmin(actingUser: UserProfile): UserNote[] {
   if (!isStaffRole(actingUser.role)) {
     throw new Error("Staff privileges required.");
   }
   loadPlatformFromDisk();
-  if (purgeExpiredStories()) {
+  if (purgeExpiredNotes()) {
     savePlatformState();
   }
-  return state.stories.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return state.notes
+    .slice()
+    .map(hydrateNoteAuthor)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function getMemberActivitySummary(targetUserId: string) {
+export function getMemberActivitySummary(targetUserId: string, viewer: UserProfile | null = null) {
   loadPlatformFromDisk();
+  if (purgeExpiredNotes()) {
+    savePlatformState();
+  }
   const posts = state.spaceMessages.filter((m) => m.userId === targetUserId);
   const enrolledCoursesCount = state.enrollments.filter((e) => e.userId === targetUserId).length;
-  const activeStoriesCount = state.stories.filter(
-    (s) => s.userId === targetUserId && s.expiresAt > new Date().toISOString()
-  ).length;
+  const activeNoteRaw = state.notes.find((n) => n.userId === targetUserId && n.expiresAt > new Date().toISOString());
+  const activeNote =
+    activeNoteRaw && (!viewer || canViewerSeeNote(activeNoteRaw, viewer))
+      ? hydrateNoteAuthor(activeNoteRaw)
+      : null;
   return {
     postsCount: posts.length,
     enrolledCoursesCount,
-    activeStoriesCount,
+    activeNotesCount: activeNote ? 1 : 0,
+    activeNote,
     recentPosts: posts
       .slice(-12)
       .reverse()

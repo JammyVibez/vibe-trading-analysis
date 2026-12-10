@@ -34,7 +34,6 @@ import {
   createContentReport,
   createOrDraftAdminSignal,
   createPendingPaystackTransaction,
-  createStory,
   createStudentAiSession,
   deleteAcademyCourse,
   deleteAcademyLesson,
@@ -43,10 +42,10 @@ import {
   deleteChallenge,
   deleteCommunityMessage,
   deleteDirectMessage,
-  deleteStory,
   deleteStreamVideo,
   deleteStudentAiSession,
   deleteUpcomingClass,
+  deleteUserNote,
   editCommunityMessage,
   editDirectMessage,
   enrollInCourse,
@@ -57,11 +56,11 @@ import {
   getPlatformAnalyticsForAdmin,
   getPublishedSignalDetailForUser,
   getStudentAiSession,
-  listActiveStoriesForUser,
+  listActiveNotesForUser,
   listAdminSignals,
   listAllCommunityMessagesForAdmin,
+  listAllNotesForAdmin,
   listAllPaystackTransactionsForAdmin,
-  listAllStoriesForAdmin,
   listAnnouncements,
   listChallengesForUser,
   listCommunityMessages,
@@ -76,14 +75,13 @@ import {
   listStudentAiSessions,
   listUpcomingClasses,
   markCommunitySpaceRead,
-  markStoryViewed,
+  type NoteVisibility,
   pinDirectMessage,
   postCommunityMessage,
   PREMIUM_MONTHLY_KOBO,
   PREMIUM_MONTHLY_NGN,
   publishStreamVideo,
   reactToDirectMessage,
-  reactToStory,
   resolveContentReport,
   saveLessonNote,
   sendDirectMessage,
@@ -103,19 +101,14 @@ import {
   upsertAcademyModule,
   upsertChallenge,
   upsertUpcomingClass,
+  upsertUserNote,
   voteCommunityPoll,
 } from "../server/platformStore.js";
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "../server/rbac.js";
 import { runStudentAiAssistant } from "../server/studentAi.js";
 
-const IS_SERVERLESS = Boolean(
-  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
-);
-
 async function flushIfServerless() {
-  if (IS_SERVERLESS) {
-    await flushConvexWrites(1800);
-  }
+  await flushConvexWrites(4000);
 }
 
 function requireAuth(req: Request, res: Response): UserProfile | null {
@@ -290,11 +283,15 @@ platformRouter.get("/api/community/spaces/:id/messages", (req: Request, res: Res
 });
 
 platformRouter.post("/api/community/spaces/:id/read", async (req: Request, res: Response) => {
-  const user = requireAuth(req, res);
-  if (!user) return;
-  markCommunitySpaceRead(user.id, String(req.params.id));
-  await flushIfServerless();
-  res.json({ ok: true });
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    markCommunitySpaceRead(user.id, String(req.params.id));
+    await flushIfServerless();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 platformRouter.post("/api/community/spaces/:id/messages", async (req: Request, res: Response) => {
@@ -472,67 +469,47 @@ platformRouter.get("/api/media/:fileName", (req: Request, res: Response) => {
   res.sendFile(found.filePath);
 });
 
-// --- Instagram-Style 24h Stories ---
-platformRouter.get("/api/stories", (req: Request, res: Response) => {
+// --- Instagram-Style 24h Notes ---
+platformRouter.get("/api/notes", (req: Request, res: Response) => {
   const user = requireAuth(req, res);
   if (!user) return;
-  res.json({ authors: listActiveStoriesForUser(user) });
+  res.json({ notes: listActiveNotesForUser(user) });
 });
 
-platformRouter.post("/api/stories", async (req: Request, res: Response) => {
+platformRouter.post("/api/notes", async (req: Request, res: Response) => {
   try {
     const user = requireAuth(req, res);
     if (!user) return;
-    const story = createStory(user, {
-      mediaUrl: String(req.body?.mediaUrl || ""),
-      mediaType: req.body?.mediaType === "video" ? "video" : "image",
-      caption: typeof req.body?.caption === "string" ? req.body.caption : undefined,
+    const rawVis = req.body?.visibility;
+    const visibility: NoteVisibility | undefined =
+      rawVis === "private" || rawVis === "followers" || rawVis === "everyone" ? rawVis : undefined;
+    const note = upsertUserNote(user, {
+      text: typeof req.body?.text === "string" ? req.body.text : "",
+      imageUrl: typeof req.body?.imageUrl === "string" ? req.body.imageUrl : undefined,
       symbolTag: typeof req.body?.symbolTag === "string" ? req.body.symbolTag : undefined,
+      visibility,
     });
     await flushIfServerless();
-    res.status(201).json({ story, authors: listActiveStoriesForUser(user) });
+    res.status(201).json({ note, notes: listActiveNotesForUser(user) });
   } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
   }
 });
 
-platformRouter.post("/api/stories/:id/view", async (req: Request, res: Response) => {
-  const user = requireAuth(req, res);
-  if (!user) return;
-  const story = markStoryViewed(user, String(req.params.id));
-  if (!story) {
-    res.status(404).json({ detail: "Story not found or expired." });
-    return;
-  }
-  await flushIfServerless();
-  res.json({ ok: true, storyId: story.id });
-});
-
-platformRouter.post("/api/stories/:id/react", async (req: Request, res: Response) => {
+platformRouter.delete("/api/notes/:id", async (req: Request, res: Response) => {
   try {
     const user = requireAuth(req, res);
     if (!user) return;
-    const story = reactToStory(user, String(req.params.id), String(req.body?.emoji || ""));
-    await flushIfServerless();
-    res.json({ story, authors: listActiveStoriesForUser(user) });
-  } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-platformRouter.delete("/api/stories/:id", async (req: Request, res: Response) => {
-  try {
-    const user = requireAuth(req, res);
-    if (!user) return;
-    const deleted = deleteStory(user, String(req.params.id));
+    const deleted = deleteUserNote(user, String(req.params.id));
     if (!deleted) {
-      res.status(404).json({ detail: "Story not found." });
+      res.status(404).json({ detail: "Note not found." });
       return;
     }
     await flushIfServerless();
-    res.json({ deleted: true, authors: listActiveStoriesForUser(user) });
+    res.json({ deleted: true, notes: listActiveNotesForUser(user) });
   } catch (err) {
-    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("own note") ? 403 : 500).json({ detail: msg });
   }
 });
 
@@ -560,8 +537,8 @@ platformRouter.get("/api/members/:id", (req: Request, res: Response) => {
     return;
   }
   const activity = profile.isPrivate
-    ? { postsCount: 0, enrolledCoursesCount: 0, activeStoriesCount: 0, recentPosts: [] }
-    : getMemberActivitySummary(targetId);
+    ? { postsCount: 0, enrolledCoursesCount: 0, activeNotesCount: 0, activeNote: null, recentPosts: [] }
+    : getMemberActivitySummary(targetId, user);
   res.json({ member: { ...profile, activity } });
 });
 
@@ -820,15 +797,19 @@ platformRouter.post("/api/stream/videos", async (req: Request, res: Response) =>
 });
 
 platformRouter.delete("/api/stream/videos/:id", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const ok = deleteStreamVideo(staff, String(req.params.id));
-  if (!ok) {
-    res.status(404).json({ detail: "Video not found." });
-    return;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const ok = deleteStreamVideo(staff, String(req.params.id));
+    if (!ok) {
+      res.status(404).json({ detail: "Video not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deleted: true });
 });
 
 platformRouter.post("/api/stream/videos/:id/like", async (req: Request, res: Response) => {
@@ -856,10 +837,14 @@ platformRouter.post("/api/stream/videos/:id/comments", async (req: Request, res:
 });
 
 platformRouter.post("/api/stream/videos/:id/track", async (req: Request, res: Response) => {
-  const action = req.body?.action === "share" ? "share" : "view";
-  const out = trackStreamEngagement(String(req.params.id), action);
-  await flushIfServerless();
-  res.json(out ?? { ok: false });
+  try {
+    const action = req.body?.action === "share" ? "share" : "view";
+    const out = trackStreamEngagement(String(req.params.id), action);
+    await flushIfServerless();
+    res.json(out ?? { ok: false });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 // --- Challenges & Educational Leaderboard ---
@@ -928,34 +913,42 @@ platformRouter.get("/api/student-ai/sessions", (req: Request, res: Response) => 
 });
 
 platformRouter.post("/api/student-ai/sessions", async (req: Request, res: Response) => {
-  const user = requireAuth(req, res);
-  if (!user) return;
-  const session = createStudentAiSession(
-    user.id,
-    typeof req.body?.title === "string" ? req.body.title : undefined
-  );
-  await flushIfServerless();
-  res.status(201).json({
-    session: sanitizeStudentAiSessionForViewer(session, isExecutiveAdminRole(user.role)),
-  });
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const session = createStudentAiSession(
+      user.id,
+      typeof req.body?.title === "string" ? req.body.title : undefined
+    );
+    await flushIfServerless();
+    res.status(201).json({
+      session: sanitizeStudentAiSessionForViewer(session, isExecutiveAdminRole(user.role)),
+    });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 platformRouter.delete("/api/student-ai/sessions/:id", async (req: Request, res: Response) => {
-  const user = requireAuth(req, res);
-  if (!user) return;
-  const deleted = deleteStudentAiSession(user.id, String(req.params.id));
-  if (!deleted) {
-    res.status(404).json({ detail: "Session not found." });
-    return;
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const deleted = deleteStudentAiSession(user.id, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Session not found." });
+      return;
+    }
+    await flushIfServerless();
+    const showProviderMeta = isExecutiveAdminRole(user.role);
+    res.json({
+      deleted: true,
+      sessions: listStudentAiSessions(user.id).map((s) =>
+        sanitizeStudentAiSessionForViewer(s, showProviderMeta)
+      ),
+    });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  const showProviderMeta = isExecutiveAdminRole(user.role);
-  res.json({
-    deleted: true,
-    sessions: listStudentAiSessions(user.id).map((s) =>
-      sanitizeStudentAiSessionForViewer(s, showProviderMeta)
-    ),
-  });
 });
 
 platformRouter.post("/api/student-ai/chat", async (req: Request, res: Response) => {
@@ -1300,15 +1293,19 @@ platformRouter.patch("/api/admin/signals/:id", async (req: Request, res: Respons
 });
 
 platformRouter.delete("/api/admin/signals/:id", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const deleted = deleteAdminSignal(staff, String(req.params.id));
-  if (!deleted) {
-    res.status(404).json({ detail: "Signal not found." });
-    return;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const deleted = deleteAdminSignal(staff, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Signal not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deleted: true });
 });
 
 platformRouter.get("/api/admin/academy/courses", (_req: Request, res: Response) => {
@@ -1330,27 +1327,35 @@ platformRouter.post("/api/admin/academy/courses", async (req: Request, res: Resp
 });
 
 platformRouter.delete("/api/admin/academy/courses/:id", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const deleted = deleteAcademyCourse(staff, String(req.params.id));
-  if (!deleted) {
-    res.status(404).json({ detail: "Course not found." });
-    return;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const deleted = deleteAcademyCourse(staff, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Course not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deleted: true });
 });
 
 platformRouter.post("/api/admin/academy/courses/bulk-delete", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const ids = Array.isArray(req.body?.courseIds) ? req.body.courseIds.map((x: unknown) => String(x)) : [];
-  let deletedCount = 0;
-  for (const id of ids) {
-    if (deleteAcademyCourse(staff, id)) deletedCount++;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const ids = Array.isArray(req.body?.courseIds) ? req.body.courseIds.map((x: unknown) => String(x)) : [];
+    let deletedCount = 0;
+    for (const id of ids) {
+      if (deleteAcademyCourse(staff, id)) deletedCount++;
+    }
+    await flushIfServerless();
+    res.json({ deletedCount });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deletedCount });
 });
 
 platformRouter.post("/api/admin/academy/modules", async (req: Request, res: Response) => {
@@ -1378,15 +1383,19 @@ platformRouter.post("/api/admin/academy/lessons", async (req: Request, res: Resp
 });
 
 platformRouter.delete("/api/admin/academy/lessons/:id", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const deleted = deleteAcademyLesson(staff, String(req.params.id));
-  if (!deleted) {
-    res.status(404).json({ detail: "Lesson not found." });
-    return;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const deleted = deleteAcademyLesson(staff, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Lesson not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deleted: true });
 });
 
 platformRouter.post("/api/admin/academy/questions/:id/answer", async (req: Request, res: Response) => {
@@ -1414,15 +1423,19 @@ platformRouter.post("/api/admin/academy/classes", async (req: Request, res: Resp
 });
 
 platformRouter.delete("/api/admin/academy/classes/:id", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const deleted = deleteUpcomingClass(staff, String(req.params.id));
-  if (!deleted) {
-    res.status(404).json({ detail: "Class not found." });
-    return;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const deleted = deleteUpcomingClass(staff, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Class not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deleted: true });
 });
 
 platformRouter.get("/api/admin/reports", (_req: Request, res: Response) => {
@@ -1462,15 +1475,19 @@ platformRouter.post("/api/admin/announcements", async (req: Request, res: Respon
 });
 
 platformRouter.delete("/api/admin/announcements/:id", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const deleted = deleteAnnouncement(staff, String(req.params.id));
-  if (!deleted) {
-    res.status(404).json({ detail: "Announcement not found." });
-    return;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const deleted = deleteAnnouncement(staff, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Announcement not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deleted: true });
 });
 
 platformRouter.post("/api/admin/challenges", async (req: Request, res: Response) => {
@@ -1486,15 +1503,19 @@ platformRouter.post("/api/admin/challenges", async (req: Request, res: Response)
 });
 
 platformRouter.delete("/api/admin/challenges/:id", async (req: Request, res: Response) => {
-  const staff = requireStaff(res);
-  if (!staff) return;
-  const deleted = deleteChallenge(staff, String(req.params.id));
-  if (!deleted) {
-    res.status(404).json({ detail: "Challenge not found." });
-    return;
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const deleted = deleteChallenge(staff, String(req.params.id));
+    if (!deleted) {
+      res.status(404).json({ detail: "Challenge not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  await flushIfServerless();
-  res.json({ deleted: true });
 });
 
 platformRouter.post("/api/admin/users/:id/verify-email", async (req: Request, res: Response) => {
@@ -1569,11 +1590,11 @@ platformRouter.delete("/api/admin/media/:assetId", async (req: Request, res: Res
   }
 });
 
-platformRouter.get("/api/admin/stories", (_req: Request, res: Response) => {
+platformRouter.get("/api/admin/notes", (_req: Request, res: Response) => {
   try {
     const staff = requireStaff(res);
     if (!staff) return;
-    res.json({ stories: listAllStoriesForAdmin(staff) });
+    res.json({ notes: listAllNotesForAdmin(staff) });
   } catch (err) {
     res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
   }

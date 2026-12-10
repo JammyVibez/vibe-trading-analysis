@@ -45,7 +45,6 @@ import {
   TeamContactMember,
   UserProfile,
 } from "../types";
-import { MemberProfileModal } from "./MemberProfileModal";
 import { RoleBadge } from "./RoleBadge";
 import {
   extractStandaloneEmojis,
@@ -59,7 +58,7 @@ import {
 interface TeamAndMessagesViewProps {
   user: UserProfile;
   initialThreadId?: string;
-  onNavigate?: (tab: PlatformViewTab) => void;
+  onNavigate?: (tab: PlatformViewTab, context?: { memberId?: string }) => void;
 }
 
 const MUTED_DM_THREADS_KEY = "dpx_tg_muted_dm_threads";
@@ -168,7 +167,6 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
   // Directory search & feedback
   const [memberSearch, setMemberSearch] = useState("");
   const [directoryMembers, setDirectoryMembers] = useState<PublicMemberSummary[]>([]);
-  const [profileModalMemberId, setProfileModalMemberId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -399,7 +397,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
     teamCategory?: string;
   }) => {
     if (!canClientMessageMember(user.role, member.role)) {
-      setProfileModalMemberId(member.id);
+      onNavigate?.("member_profile", { memberId: member.id });
       return;
     }
     setError(null);
@@ -794,9 +792,9 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                   onClick={() =>
                     canMsg && memberSearch.trim()
                       ? void openMemberDm(m)
-                      : setProfileModalMemberId(m.id)
+                      : onNavigate?.("member_profile", { memberId: m.id })
                   }
-                  title={canMsg ? "Click to open profile or DM" : "View Instagram Profile (DMs: Super Admin & CEO only)"}
+                  title={canMsg ? "Click to open profile or DM" : "View Profile (DMs: Super Admin & CEO only)"}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#E3E7EE] dark:border-[#242F3D] bg-[#F8F9FB] dark:bg-[#0E1621] hover:border-[#2AABEE] text-xs cursor-pointer"
                 >
                   <span className="font-semibold text-[#0D1016] dark:text-white">
@@ -985,7 +983,9 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (activeThread.peer?.id) setProfileModalMemberId(activeThread.peer.id);
+                      if (activeThread.peer?.id) {
+                        onNavigate?.("member_profile", { memberId: activeThread.peer.id });
+                      }
                     }}
                     className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
                   >
@@ -1715,10 +1715,12 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
                   {activeThread.peer?.id && (
                     <button
                       type="button"
-                      onClick={() => setProfileModalMemberId(activeThread.peer!.id)}
+                      onClick={() =>
+                        onNavigate?.("member_profile", { memberId: activeThread.peer!.id })
+                      }
                       className="w-full py-2 rounded-xl bg-[#2AABEE]/12 text-[#2AABEE] text-xs font-bold cursor-pointer"
                     >
-                      Open Instagram Profile
+                      View Profile
                     </button>
                   )}
                 </div>
@@ -1779,19 +1781,6 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
           </aside>
         )}
       </div>
-
-      <MemberProfileModal
-        memberId={profileModalMemberId}
-        currentUserId={user.id}
-        currentUserRole={user.role}
-        onClose={() => setProfileModalMemberId(null)}
-        onSelectMember={(id) => setProfileModalMemberId(id)}
-        onMessageMember={(threadId) => {
-          setActiveThreadId(threadId);
-          setMobileChatOpen(true);
-          void loadDirectoryAndThreads();
-        }}
-      />
     </div>
   );
 };

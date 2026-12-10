@@ -828,11 +828,96 @@ export const deleteStudentAiSession = mutation({
   },
 });
 
+export const upsertNote = mutation({
+  args: {
+    noteId: v.string(),
+    userId: v.string(),
+    userName: v.string(),
+    userHandle: v.string(),
+    userRole: v.string(),
+    avatarColor: v.string(),
+    avatarUrl: v.optional(v.string()),
+    text: v.string(),
+    imageUrl: v.optional(v.string()),
+    symbolTag: v.optional(v.string()),
+    visibility: v.union(v.literal("everyone"), v.literal("followers"), v.literal("private")),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+    expiresAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    // Enforce single active note per user in Convex as well
+    const userNotes = await ctx.db
+      .query("notes")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    let matchedId: typeof userNotes[number]["_id"] | null = null;
+    for (const row of userNotes) {
+      if (row.noteId === args.noteId && !matchedId) {
+        matchedId = row._id;
+      } else {
+        await ctx.db.delete(row._id);
+      }
+    }
+    const payload = {
+      noteId: args.noteId,
+      userId: args.userId,
+      userName: args.userName,
+      userHandle: args.userHandle,
+      userRole: args.userRole,
+      avatarColor: args.avatarColor,
+      avatarUrl: args.avatarUrl,
+      text: args.text,
+      imageUrl: args.imageUrl,
+      symbolTag: args.symbolTag,
+      visibility: args.visibility,
+      createdAt: args.createdAt,
+      updatedAt: args.updatedAt,
+      expiresAt: args.expiresAt,
+    };
+    if (matchedId) await ctx.db.patch(matchedId, payload);
+    else await ctx.db.insert("notes", payload);
+    return args.noteId;
+  },
+});
+
+export const deleteNote = mutation({
+  args: { noteId: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("notes")
+      .withIndex("by_note_id", (q) => q.eq("noteId", args.noteId))
+      .first();
+    if (existing) await ctx.db.delete(existing._id);
+    return true;
+  },
+});
+
+export const upsertSpaceRead = mutation({
+  args: {
+    readKey: v.string(),
+    userId: v.string(),
+    spaceId: v.string(),
+    lastReadAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("spaceReads")
+      .withIndex("by_read_key", (q) => q.eq("readKey", args.readKey))
+      .first();
+    if (existing) await ctx.db.patch(existing._id, args);
+    else await ctx.db.insert("spaceReads", args);
+    return args.readKey;
+  },
+});
+
 export const listPlatformTablesState = query({
   args: {},
   handler: async (ctx) => {
     const [
       stories,
+      notes,
+      spaceReads,
       userFollows,
       signals,
       communitySpaces,
@@ -856,6 +941,8 @@ export const listPlatformTablesState = query({
       mediaAssets,
     ] = await Promise.all([
       ctx.db.query("stories").collect(),
+      ctx.db.query("notes").collect(),
+      ctx.db.query("spaceReads").collect(),
       ctx.db.query("userFollows").collect(),
       ctx.db.query("signals").collect(),
       ctx.db.query("communitySpaces").collect(),
@@ -881,6 +968,8 @@ export const listPlatformTablesState = query({
 
     return {
       stories,
+      notes,
+      spaceReads,
       userFollows,
       signals,
       communitySpaces,

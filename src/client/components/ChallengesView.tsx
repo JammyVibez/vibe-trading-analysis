@@ -16,13 +16,15 @@ import {
   PlatformViewTab,
   UserProfile,
 } from "../types";
-import { MemberProfileModal } from "./MemberProfileModal";
 import { RoleBadge } from "./RoleBadge";
 
 interface ChallengesViewProps {
   user: UserProfile;
   onUserUpdated: (user: UserProfile) => void;
-  onNavigate: (tab: PlatformViewTab, context?: { threadId?: string }) => void;
+  onNavigate: (
+    tab: PlatformViewTab,
+    context?: { threadId?: string; memberId?: string }
+  ) => void;
 }
 
 type LeaderboardMetricTab = "points" | "active" | "streaks" | "academy";
@@ -54,7 +56,6 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [profileMemberId, setProfileMemberId] = useState<string | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -342,7 +343,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                 <button
                   key={row.userId}
                   type="button"
-                  onClick={() => setProfileMemberId(row.userId)}
+                  onClick={() => onNavigate("member_profile", { memberId: row.userId })}
                   className={`w-full rounded-2xl border p-3.5 flex items-center justify-between gap-3 text-left transition hover:border-[#17C6B8]/70 cursor-pointer ${
                     row.userId === user.id
                       ? "border-[#17C6B8] bg-[#17C6B8]/10"
@@ -513,15 +514,6 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           </div>
         </div>
       )}
-
-      <MemberProfileModal
-        memberId={profileMemberId}
-        currentUserId={user.id}
-        currentUserRole={user.role}
-        onClose={() => setProfileMemberId(null)}
-        onSelectMember={(id) => setProfileMemberId(id)}
-        onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}
-      />
     </div>
   );
 };

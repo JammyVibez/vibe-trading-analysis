@@ -515,6 +515,7 @@ export interface MemoryStorageStatus {
   convexUrlConfigured: boolean;
   convexSynced: boolean;
   convexWalletReady?: boolean;
+  schemaPendingDeploy?: boolean;
   dataFile?: string;
   lastConvexError: string | null;
   sessionCount: number;
@@ -1261,6 +1262,7 @@ export type PlatformViewTab =
   | "team_dm"
   | "membership"
   | "profile"
+  | "member_profile"
   | "journal"
   | "backtest"
   | "admin";
@@ -1691,16 +1693,9 @@ export interface AdminPlatformAnalytics {
   successfulPaymentsCount: number;
 }
 
-export interface StoryViewerItemView {
-  userId: string;
-  userName: string;
-  userHandle: string;
-  avatarColor: string;
-  avatarUrl?: string;
-  viewedAt: string;
-}
+export type NoteVisibility = "everyone" | "followers" | "private";
 
-export interface StoryItemView {
+export interface UserNoteView {
   id: string;
   userId: string;
   userName: string;
@@ -1708,28 +1703,13 @@ export interface StoryItemView {
   userRole: UserRole;
   avatarColor: string;
   avatarUrl?: string;
-  mediaUrl: string;
-  mediaType: "image" | "video";
-  caption: string;
+  text: string;
+  imageUrl?: string;
   symbolTag?: string;
-  reactions: Record<string, string[]>;
-  viewCount: number;
-  viewedByMe: boolean;
-  viewers: StoryViewerItemView[];
+  visibility: NoteVisibility;
   createdAt: string;
+  updatedAt: string;
   expiresAt: string;
-}
-
-export interface StoryAuthorGroupView {
-  authorId: string;
-  userName: string;
-  userHandle: string;
-  userRole: UserRole;
-  avatarColor: string;
-  avatarUrl?: string;
-  hasUnviewed: boolean;
-  latestCreatedAt: string;
-  stories: StoryItemView[];
 }
 
 export interface PublicMemberSummary {
@@ -1769,7 +1749,8 @@ export interface PublicMemberProfile extends PublicMemberSummary {
   activity?: {
     postsCount: number;
     enrolledCoursesCount: number;
-    activeStoriesCount: number;
+    activeNotesCount: number;
+    activeNote?: UserNoteView | null;
     recentPosts: Array<{
       id: string;
       spaceId: string;

@@ -29,13 +29,15 @@ import {
   PlatformViewTab,
   UserProfile,
 } from "../types";
-import { MemberProfileModal } from "./MemberProfileModal";
 import { RoleBadge } from "./RoleBadge";
 import { TelegramEmojiPicker } from "./TelegramEmoji";
 
 interface StreamViewProps {
   user: UserProfile;
-  onNavigate: (tab: PlatformViewTab, context?: { threadId?: string }) => void;
+  onNavigate: (
+    tab: PlatformViewTab,
+    context?: { threadId?: string; memberId?: string }
+  ) => void;
 }
 
 function relativeTimeLabel(iso: string): string {
@@ -72,8 +74,6 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
   const [winSubmitting, setWinSubmitting] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
-
-  const [profileModalMemberId, setProfileModalMemberId] = useState<string | null>(null);
 
   const loadSuccessStories = async () => {
     setStoriesLoading(true);
@@ -123,8 +123,8 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
         "POST"
       );
       setFollowedAuthors((prev) => ({ ...prev, [creatorId]: out.following }));
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update follow status.");
     }
   };
 
@@ -137,8 +137,8 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
         { emoji }
       );
       setStories((prev) => prev.map((m) => (m.id === msgId ? out.message : m)));
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update reaction.");
     }
   };
 
@@ -150,8 +150,8 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
         "POST"
       );
       setStories((prev) => prev.map((m) => (m.id === msgId ? out.message : m)));
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not repost right now.");
     }
   };
 
@@ -163,8 +163,8 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
         "POST"
       );
       setStories((prev) => prev.map((m) => (m.id === msgId ? out.message : m)));
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not bookmark right now.");
     }
   };
 
@@ -196,8 +196,8 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
       });
       setShareNote("Post reported to DPX moderation.");
       window.setTimeout(() => setShareNote(null), 2500);
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit report.");
     }
   };
 
@@ -302,38 +302,46 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
     .toUpperCase();
 
   return (
-    <div className="max-w-[620px] mx-auto pb-20 lg:pb-8">
+    <div className="w-full min-h-[calc(100dvh-3.5rem)] bg-white dark:bg-[#0B0D12]">
       {shareNote && (
-        <div className="mb-3 rounded-xl border border-[#1D9BF0]/40 bg-[#1D9BF0]/10 px-4 py-2.5 text-xs text-[#1D9BF0] font-semibold">
+        <div className="px-4 sm:px-6 lg:px-8 py-2.5 border-b border-[#1D9BF0]/30 bg-[#1D9BF0]/10 text-xs text-[#1D9BF0] font-semibold">
           {shareNote}
         </div>
       )}
 
       {error && (
-        <div className="mb-3 rounded-xl border border-[#E05C65]/40 bg-[#E05C65]/10 px-4 py-2.5 text-xs text-[#CF444E] dark:text-[#E05C65]">
-          {error}
+        <div className="px-4 sm:px-6 lg:px-8 py-2.5 border-b border-[#E05C65]/30 bg-[#E05C65]/10 text-xs text-[#CF444E] dark:text-[#E05C65] flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="p-1 hover:opacity-75 cursor-pointer"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* Authentic X.com Single-Column Feed Container */}
-      <div className="border border-[#EFF3F4] dark:border-[#2F3336] bg-white dark:bg-[#000000] rounded-2xl overflow-hidden shadow-xs">
-        {/* Sticky Top X Header + Timeline Tabs */}
-        <div className="sticky top-14 z-20 bg-white/85 dark:bg-black/85 backdrop-blur-md border-b border-[#EFF3F4] dark:border-[#2F3336]">
-          <div className="px-4 pt-3.5 pb-2 flex items-center justify-between gap-3">
+      {/* Full-Width Natural Timeline (No Outer Card Wrapper) */}
+      <div className="w-full">
+        {/* Sticky Top Header + Timeline Tabs */}
+        <div className="sticky top-14 z-20 bg-white/90 dark:bg-[#0B0D12]/90 backdrop-blur-md border-b border-[#EFF3F4] dark:border-[#20242C]">
+          <div className="px-4 sm:px-6 lg:px-8 pt-4 pb-2.5 flex items-center justify-between gap-3">
             <div>
-              <h1 className="text-lg font-display font-bold text-[#0F1419] dark:text-[#E7E9EA] leading-tight">
+              <h1 className="text-lg sm:text-xl font-display font-bold text-[#0F1419] dark:text-[#E7E9EA] leading-tight">
                 Success Stories
               </h1>
-              <p className="text-[11px] text-[#536471] dark:text-[#71767B]">
+              <p className="text-xs text-[#536471] dark:text-[#8B93A1]">
                 Verified member trade wins, payout proofs &amp; lessons
               </p>
             </div>
-            <div className="text-xs font-mono text-[#536471] dark:text-[#71767B] tabular-nums">
+            <div className="text-xs font-mono text-[#536471] dark:text-[#8B93A1] tabular-nums">
               {topLevelStories.length} posts
             </div>
           </div>
 
-          <div className="grid grid-cols-3">
+          <div className="grid grid-cols-3 border-t border-[#EFF3F4] dark:border-[#1B1F27]">
             {(
               [
                 { id: "for_you", label: "For You" },
@@ -351,23 +359,23 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                   className={
                     storiesTab === t.id
                       ? "text-[#0F1419] dark:text-[#E7E9EA]"
-                      : "text-[#536471] dark:text-[#71767B]"
+                      : "text-[#536471] dark:text-[#8B93A1]"
                   }
                 >
                   {t.label}
                 </span>
                 {storiesTab === t.id && (
-                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-[#1D9BF0]" />
+                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-16 h-[3px] rounded-full bg-[#1D9BF0]" />
                 )}
               </button>
             ))}
           </div>
         </div>
 
-        {/* Inline X.com Composer ("What's your trade win?") */}
+        {/* Full-Width Inline Composer */}
         <form
           onSubmit={handleShareWin}
-          className="px-4 py-3.5 border-b border-[#EFF3F4] dark:border-[#2F3336] flex items-start gap-3"
+          className="px-4 sm:px-6 lg:px-8 py-4 border-b border-[#EFF3F4] dark:border-[#20242C] flex items-start gap-3.5"
         >
           {user.avatarUrl ? (
             <img
@@ -479,13 +487,20 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
 
         {/* Feed Timeline */}
         {storiesLoading && stories.length === 0 ? (
-          <div className="divide-y divide-[#EFF3F4] dark:divide-[#2F3336]">
+          <div className="divide-y divide-[#EFF3F4] dark:divide-[#20242C]">
             {[0, 1, 2].map((n) => (
-              <div key={n} className="p-4 h-36 animate-pulse" />
+              <div key={n} className="px-4 sm:px-6 lg:px-8 py-5 flex items-start gap-3 animate-pulse">
+                <div className="w-10 h-10 rounded-full bg-[#EAECEF] dark:bg-[#1B1F28] shrink-0" />
+                <div className="flex-1 space-y-2.5">
+                  <div className="h-3.5 w-40 rounded bg-[#EAECEF] dark:bg-[#1B1F28]" />
+                  <div className="h-3 w-full max-w-xl rounded bg-[#EAECEF] dark:bg-[#1B1F28]" />
+                  <div className="h-3 w-2/3 max-w-md rounded bg-[#EAECEF] dark:bg-[#1B1F28]" />
+                </div>
+              </div>
             ))}
           </div>
         ) : topLevelStories.length === 0 ? (
-          <div className="p-12 text-center space-y-3">
+          <div className="px-4 sm:px-6 lg:px-8 py-16 text-center space-y-3">
             <Trophy className="w-9 h-9 text-[#1D9BF0] mx-auto" />
             <div className="text-base font-display font-bold text-[#0F1419] dark:text-[#E7E9EA]">
               {storiesTab === "bookmarked"
@@ -494,14 +509,14 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                   ? "Follow traders to see their wins here"
                   : "No success stories posted yet"}
             </div>
-            <p className="text-xs text-[#536471] dark:text-[#71767B] max-w-sm mx-auto">
+            <p className="text-xs text-[#536471] dark:text-[#8B93A1] max-w-sm mx-auto">
               {storiesTab === "bookmarked"
                 ? "Tap the bookmark icon on any win or chart breakdown to keep it in your collection."
                 : "Share your disciplined setup review, passed quiz, or milestone above."}
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-[#EFF3F4] dark:divide-[#2F3336]">
+          <div className="divide-y divide-[#EFF3F4] dark:divide-[#20242C]">
             {topLevelStories.map((st) => {
               const displayName = st.userRole === "ceo" ? "CEO" : st.userName;
               const isVerified =
@@ -538,7 +553,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               return (
                 <article
                   key={st.id}
-                  className="px-4 py-3.5 hover:bg-[#F7F9F9]/70 dark:hover:bg-white/[0.025] transition relative"
+                  className="px-4 sm:px-6 lg:px-8 py-4 hover:bg-[#F7F9F9]/70 dark:hover:bg-white/[0.025] transition relative"
                 >
                   {reposted && (
                     <div className="flex items-center gap-2 text-[11px] font-bold text-[#536471] dark:text-[#71767B] mb-1.5 pl-7">
@@ -550,7 +565,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                   <div className="flex items-start gap-3">
                     <button
                       type="button"
-                      onClick={() => setProfileModalMemberId(st.userId)}
+                      onClick={() => onNavigate("member_profile", { memberId: st.userId })}
                       className="shrink-0 cursor-pointer"
                     >
                       {st.avatarUrl ? (
@@ -576,7 +591,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                         <div className="flex items-center gap-1.5 min-w-0 flex-wrap text-[14px]">
                           <button
                             type="button"
-                            onClick={() => setProfileModalMemberId(st.userId)}
+                            onClick={() => onNavigate("member_profile", { memberId: st.userId })}
                             className="font-bold text-[#0F1419] dark:text-[#E7E9EA] hover:underline truncate cursor-pointer"
                           >
                             {displayName}
@@ -795,7 +810,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <button
                                     type="button"
-                                    onClick={() => setProfileModalMemberId(rep.userId)}
+                                    onClick={() => onNavigate("member_profile", { memberId: rep.userId })}
                                     className="font-bold text-[#0F1419] dark:text-[#E7E9EA] hover:underline cursor-pointer"
                                   >
                                     {rep.userRole === "ceo" ? "CEO" : rep.userName}
@@ -865,15 +880,6 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
           />
         </div>
       )}
-
-      <MemberProfileModal
-        memberId={profileModalMemberId}
-        currentUserId={user.id}
-        currentUserRole={user.role}
-        onClose={() => setProfileModalMemberId(null)}
-        onSelectMember={(id) => setProfileModalMemberId(id)}
-        onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}
-      />
     </div>
   );
 };

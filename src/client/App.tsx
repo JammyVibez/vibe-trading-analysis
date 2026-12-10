@@ -44,6 +44,7 @@ import { CommunityView } from "./components/CommunityView";
 import { DpxLogo } from "./components/DpxLogo";
 import { HomeDashboardView } from "./components/HomeDashboardView";
 import { LandingPage } from "./components/LandingPage";
+import { MemberProfilePage } from "./components/MemberProfilePage";
 import { MembershipView } from "./components/MembershipView";
 import { NotificationCenter, NotificationToast } from "./components/NotificationCenter";
 import { OnboardingFlow } from "./components/OnboardingFlow";
@@ -128,7 +129,14 @@ export const App: React.FC = () => {
     spaceId?: string;
     courseId?: string;
     threadId?: string;
+    memberId?: string;
   }>({});
+  const [navHistory, setNavHistory] = useState<
+    Array<{
+      tab: PlatformViewTab;
+      context: { spaceId?: string; courseId?: string; threadId?: string; memberId?: string };
+    }>
+  >([]);
 
   const [dark, setDark] = useState<boolean>(() => {
     try {
@@ -256,7 +264,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const activeLabel = user?.onboardingCompleted
-      ? NAV_ITEMS.find((n) => n.id === nav)?.label
+      ? nav === "member_profile"
+        ? "Trader Profile"
+        : NAV_ITEMS.find((n) => n.id === nav)?.label
       : undefined;
     document.title = activeLabel
       ? `${activeLabel} — DPX`
@@ -575,21 +585,61 @@ export const App: React.FC = () => {
     setToastNotif(null);
     setNotifDrawerOpen(false);
     setMoreSheetOpen(false);
+    setNavHistory([]);
+    setNavContext({});
     setUnauthView("landing");
   };
 
   const handleNavigate = (
     tab: PlatformViewTab,
-    context?: { spaceId?: string; courseId?: string; threadId?: string }
+    context?: { spaceId?: string; courseId?: string; threadId?: string; memberId?: string }
   ) => {
     if (tab === "admin" && !isClientStaffRole(user?.role)) {
       setNav("home");
+      setNavHistory([]);
       setMoreSheetOpen(false);
       return;
     }
+    if (tab === "member_profile") {
+      const targetId = context?.memberId;
+      if (!targetId) {
+        setNav("community");
+        setMoreSheetOpen(false);
+        return;
+      }
+      if (targetId === user?.id) {
+        setNavHistory((prev) => [...prev.slice(-14), { tab: nav, context: navContext }]);
+        setNav("profile");
+        setNavContext({});
+        setMoreSheetOpen(false);
+        return;
+      }
+      if (nav === "member_profile" && navContext.memberId === targetId) {
+        setMoreSheetOpen(false);
+        return;
+      }
+      setNavHistory((prev) => [...prev.slice(-14), { tab: nav, context: navContext }]);
+      setNav("member_profile");
+      setNavContext({ memberId: targetId });
+      setMoreSheetOpen(false);
+      return;
+    }
+    setNavHistory([]);
     setNav(tab);
     setNavContext(context || {});
     setMoreSheetOpen(false);
+  };
+
+  const handleBackFromProfile = () => {
+    const last = navHistory[navHistory.length - 1];
+    if (last) {
+      setNavHistory((prev) => prev.slice(0, -1));
+      setNav(last.tab);
+      setNavContext(last.context);
+    } else {
+      setNav("community");
+      setNavContext({});
+    }
   };
 
   // --- Executive Admin Private AI Studio Helpers ---
@@ -866,7 +916,10 @@ export const App: React.FC = () => {
   const isExec = isClientExecutiveAdmin(user.role);
   const isPremium = isClientPremium(user);
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.staffOnly || isStaff);
-  const currentTitle = visibleNavItems.find((n) => n.id === nav)?.label ?? "Home";
+  const currentTitle =
+    nav === "member_profile"
+      ? "Trader Profile"
+      : visibleNavItems.find((n) => n.id === nav)?.label ?? "Home";
 
   const initials = (user.displayName || user.email || "DP")
     .split(/\s+/)
@@ -1104,7 +1157,15 @@ export const App: React.FC = () => {
         />
 
         {/* Active View Content */}
-        <main className="flex-1 w-full min-w-0 px-3 sm:px-5 lg:px-8 pt-4 pb-24 lg:pb-8 max-w-7xl mx-auto">
+        <main
+          className={
+            nav === "community"
+              ? "flex-1 w-full min-w-0 px-0 pt-0 pb-16 lg:pb-0"
+              : nav === "stream" || nav === "member_profile" || nav === "profile"
+                ? "flex-1 w-full min-w-0 px-0 pt-0 pb-20 lg:pb-8"
+                : "flex-1 w-full min-w-0 px-3 sm:px-5 lg:px-8 pt-4 pb-24 lg:pb-8 max-w-7xl mx-auto"
+          }
+        >
           {nav === "home" && (
             <HomeDashboardView
               user={user}
@@ -1190,7 +1251,19 @@ export const App: React.FC = () => {
               onToggleTheme={() => setDark((d) => !d)}
               onUserUpdated={(updated) => setUser(updated)}
               onNavigate={handleNavigate}
+              onBack={navHistory.length > 0 ? handleBackFromProfile : undefined}
               onLogout={handleLogout}
+            />
+          )}
+
+          {nav === "member_profile" && navContext.memberId && (
+            <MemberProfilePage
+              memberId={navContext.memberId}
+              currentUserId={user.id}
+              currentUserRole={user.role}
+              onBack={handleBackFromProfile}
+              onSelectMember={(id) => handleNavigate("member_profile", { memberId: id })}
+              onMessageMember={(threadId) => handleNavigate("team_dm", { threadId })}
             />
           )}
 

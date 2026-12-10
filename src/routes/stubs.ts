@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express";
 import {
+  flushConvexWrites,
   getAiProviderRoutingConfig,
   getCurrentUserProfile,
   getStorageStatus,
@@ -17,14 +18,19 @@ stubsRouter.get("/api/settings", (_req: Request, res: Response) => {
   });
 });
 
-stubsRouter.put("/api/settings", (req: Request, res: Response) => {
-  const profile = getCurrentUserProfile();
-  if (!profile) {
-    res.status(401).json({ detail: "Authentication required" });
-    return;
+stubsRouter.put("/api/settings", async (req: Request, res: Response) => {
+  try {
+    const profile = getCurrentUserProfile();
+    if (!profile) {
+      res.status(401).json({ detail: "Authentication required" });
+      return;
+    }
+    const updated = updateUserProfile(profile.id, req.body ?? {});
+    await flushConvexWrites(4000);
+    res.json({ profile: updated });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
   }
-  const updated = updateUserProfile(profile.id, req.body ?? {});
-  res.json({ profile: updated });
 });
 
 stubsRouter.get("/api/connections", (_req: Request, res: Response) => {
@@ -34,6 +40,8 @@ stubsRouter.get("/api/connections", (_req: Request, res: Response) => {
       configured: status.convexUrlConfigured,
       synced: status.convexSynced,
       backend: status.backend,
+      schemaPendingDeploy: status.schemaPendingDeploy,
+      lastError: status.lastConvexError,
     },
     integrations: status.integrations,
   });

@@ -161,9 +161,11 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
 
   const storageLabel =
     storageStatus?.backend === "convex"
-      ? storageStatus.convexWalletReady
-        ? "Convex Cloud + Wallet Synced"
-        : "Convex Synced (Run npx convex dev for wallet table)"
+      ? storageStatus.schemaPendingDeploy
+        ? "Convex Synced (Deploy schema for Notes tables)"
+        : storageStatus.convexWalletReady
+          ? "Convex Cloud + Wallet Synced"
+          : "Convex Synced (Run npx convex dev for wallet table)"
       : `Durable Disk (${storageStatus?.dataFile || ".vibe-data/state.json"})`;
 
   return (

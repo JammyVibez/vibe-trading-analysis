@@ -47,9 +47,8 @@ import {
   PublicMemberSummary,
   UserProfile,
 } from "../types";
-import { MemberProfileModal } from "./MemberProfileModal";
+import { NotesBarAndModal } from "./NotesBarAndModal";
 import { RoleBadge } from "./RoleBadge";
-import { StoriesBarAndViewer } from "./StoriesBarAndViewer";
 import {
   extractStandaloneEmojis,
   TELEGRAM_QUICK_REACTIONS,
@@ -62,7 +61,10 @@ import {
 interface CommunityViewProps {
   user: UserProfile;
   initialSpaceId?: string;
-  onNavigate: (tab: PlatformViewTab, context?: { threadId?: string }) => void;
+  onNavigate: (
+    tab: PlatformViewTab,
+    context?: { threadId?: string; memberId?: string }
+  ) => void;
 }
 
 const CHANNEL_FOLDERS = [
@@ -219,7 +221,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const [directoryMembers, setDirectoryMembers] = useState<PublicMemberSummary[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
   const [followBusyId, setFollowBusyId] = useState<string | null>(null);
-  const [profileModalMemberId, setProfileModalMemberId] = useState<string | null>(null);
 
   // Report modal
   const [reportTarget, setReportTarget] = useState<CommunityMessageView | null>(null);
@@ -934,24 +935,24 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   }, [activeSpace, hasPremium]);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-4 pb-20 lg:pb-6">
+    <div className="w-full min-h-[calc(100dvh-3.5rem)] flex flex-col bg-white dark:bg-[#0D1117]">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl sm:text-2xl font-display font-bold text-[#0D1016] dark:text-white flex items-center gap-2">
-            <span className="w-8 h-8 rounded-full bg-[#2AABEE] text-white inline-flex items-center justify-center shadow-sm">
-              <Send className="w-4 h-4 -ml-0.5" />
+      <div className="px-4 sm:px-6 py-3 border-b border-[#E3E7EE] dark:border-[#1E2530] flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#0D1117]">
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1 className="text-lg sm:text-xl font-display font-bold text-[#0D1016] dark:text-white flex items-center gap-2">
+            <span className="w-7 h-7 rounded-full bg-[#2AABEE] text-white inline-flex items-center justify-center">
+              <Send className="w-3.5 h-3.5 -ml-0.5" />
             </span>
             Community
           </h1>
-          <div className="inline-flex items-center p-1 rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] text-xs font-semibold">
-            <span className="px-3.5 py-1 rounded-full bg-[#2AABEE] text-white font-bold">
+          <div className="inline-flex items-center border-b border-transparent gap-1 text-xs font-semibold">
+            <span className="px-3 py-1 rounded-lg bg-[#2AABEE]/15 text-[#0B7BB5] dark:text-[#2AABEE] font-bold">
               Channels
             </span>
             <button
               type="button"
               onClick={() => onNavigate("team_dm")}
-              className="px-3.5 py-1 rounded-full text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-white cursor-pointer"
+              className="px-3 py-1 rounded-lg text-[#5C6472] dark:text-[#8B93A1] hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0D1016] dark:hover:text-white transition cursor-pointer"
             >
               Executive DMs
             </button>
@@ -962,10 +963,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
           <button
             type="button"
             onClick={() => setMembersDrawerOpen((v) => !v)}
-            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition ${
+            className={`min-h-[36px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition ${
               membersDrawerOpen
                 ? "border-[#2AABEE] bg-[#2AABEE]/15 text-[#2AABEE]"
-                : "border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] text-[#0D1016] dark:text-white hover:border-[#2AABEE]"
+                : "border-[#E3E7EE] dark:border-[#242F3D] text-[#0D1016] dark:text-white hover:border-[#2AABEE]"
             }`}
           >
             <Users className="w-4 h-4 text-[#2AABEE]" />
@@ -975,7 +976,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             <button
               type="button"
               onClick={() => setCreateSpaceOpen(true)}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-full bg-[#2AABEE] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#2AABEE] hover:opacity-95 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition"
             >
               <Plus className="w-4 h-4" />
               New Channel
@@ -984,21 +985,21 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         </div>
       </div>
 
-      {/* Facebook-style Stories Bar */}
+      {/* Instagram-style 24h Notes Strip (Unboxed, natural top bar) */}
       {!mobileRoomOpen && (
-        <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0C0F14] px-4 py-3">
-          <StoriesBarAndViewer
+        <div className="px-4 sm:px-6 py-2.5 border-b border-[#E3E7EE] dark:border-[#1E2530] bg-[#FAFBFD] dark:bg-[#0B0E14]">
+          <NotesBarAndModal
             currentUser={user}
-            onOpenMemberProfile={(id) => setProfileModalMemberId(id)}
+            onOpenMemberProfile={(id) => onNavigate("member_profile", { memberId: id })}
             onNavigateToDm={(threadId) => onNavigate("team_dm", { threadId })}
             compact
           />
         </div>
       )}
 
-      {/* Traders Directory Drawer */}
+      {/* Traders Directory Inline Section */}
       {membersDrawerOpen && (
-        <div className="rounded-3xl border border-[#2AABEE]/30 bg-white dark:bg-[#17212B] p-4 space-y-3">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#E3E7EE] dark:border-[#1E2530] bg-[#F8FAFC] dark:bg-[#121923] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-xl bg-[#2AABEE]/15 text-[#2AABEE] flex items-center justify-center">
@@ -1009,47 +1010,48 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                   DPX Member Directory
                 </div>
                 <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
-                  View Instagram profiles, badges, and follow active traders
+                  View profiles, badges, and follow active traders
                 </div>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setMembersDrawerOpen(false)}
-              className="p-1.5 rounded-xl text-[#5C6472] hover:text-white cursor-pointer"
+              className="p-1.5 rounded-xl text-[#5C6472] hover:text-[#0D1016] dark:hover:text-white cursor-pointer"
+              aria-label="Close member directory"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="relative">
+          <div className="relative max-w-md">
             <Search className="w-4 h-4 text-[#5C6472] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={memberSearchQuery}
               onChange={(e) => setMemberSearchQuery(e.target.value)}
               placeholder="Search traders by name or @handle..."
-              className="w-full min-h-[38px] rounded-full border border-[#E3E7EE] dark:border-[#242F3D] bg-[#F1F3F6] dark:bg-[#0E1621] pl-10 pr-4 text-xs text-[#0D1016] dark:text-white focus:outline-none focus:border-[#2AABEE]"
+              className="w-full min-h-[38px] rounded-xl border border-[#E3E7EE] dark:border-[#242F3D] bg-white dark:bg-[#0D1117] pl-10 pr-4 text-xs text-[#0D1016] dark:text-white focus:outline-none focus:border-[#2AABEE]"
             />
           </div>
 
           {loadingMembers ? (
-            <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#8B93A1]">
+            <div className="py-4 flex items-center gap-2 text-xs text-[#8B93A1]">
               <Loader2 className="w-4 h-4 animate-spin text-[#2AABEE]" />
               Loading traders...
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 max-h-60 overflow-y-auto pr-1">
               {directoryMembers
                 .filter((m) => m.id !== user.id)
                 .map((m) => (
                   <div
                     key={m.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-2xl border border-[#E3E7EE] dark:border-[#242F3D] bg-[#F8F9FB] dark:bg-[#0E1621]"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-[#E3E7EE] dark:border-[#242F3D] bg-white dark:bg-[#0E1621]"
                   >
                     <button
                       type="button"
-                      onClick={() => setProfileModalMemberId(m.id)}
+                      onClick={() => onNavigate("member_profile", { memberId: m.id })}
                       className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
                     >
                       <div
@@ -1083,7 +1085,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       type="button"
                       disabled={followBusyId === m.id}
                       onClick={() => void handleQuickFollowToggle(m.id)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer transition ${
                         m.isFollowing
                           ? "border border-[#E3E7EE] dark:border-[#2A303D] text-[#0D1016] dark:text-white"
                           : "bg-[#2AABEE] text-white"
@@ -1098,17 +1100,31 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         </div>
       )}
 
+      {error && (
+        <div className="px-4 sm:px-6 py-2 bg-[#E05C65]/10 border-b border-[#E05C65]/30 text-xs text-[#CF444E] dark:text-[#E05C65] flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="p-1 hover:opacity-75 cursor-pointer"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {toast && (
-        <div className="rounded-xl border border-[#2AABEE]/40 bg-[#2AABEE]/10 px-4 py-2 text-xs font-semibold text-[#0B7BB5] dark:text-[#64B5F6]">
+        <div className="px-4 sm:px-6 py-2 bg-[#2AABEE]/10 border-b border-[#2AABEE]/30 text-xs font-semibold text-[#0B7BB5] dark:text-[#64B5F6]">
           {toast}
         </div>
       )}
 
-      {/* Main Telegram Web 3-Column Container */}
-      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#242F3D] bg-white dark:bg-[#17212B] overflow-hidden shadow-xl flex h-[660px] max-h-[80dvh]">
-        {/* Left Sidebar: Telegram Search + Folder Chips + Channel List */}
+      {/* Full-Width 3-Column Community Workspace (Hairline Separators, No Outer Card) */}
+      <div className="flex-1 flex min-h-[540px] lg:h-[calc(100dvh-13rem)] bg-white dark:bg-[#17212B] overflow-hidden">
+        {/* Left Sidebar: Search + Folder Chips + Channel List */}
         <aside
-          className={`w-full lg:w-[320px] xl:w-[340px] shrink-0 border-r border-[#E3E7EE] dark:border-[#242F3D] flex flex-col bg-white dark:bg-[#17212B] ${
+          className={`w-full lg:w-[310px] xl:w-[340px] shrink-0 border-r border-[#E3E7EE] dark:border-[#242F3D] flex flex-col bg-white dark:bg-[#17212B] ${
             mobileRoomOpen ? "hidden lg:flex" : "flex"
           }`}
         >
@@ -1580,7 +1596,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        setProfileModalMemberId(msg.userId);
+                                        onNavigate("member_profile", { memberId: msg.userId });
                                       }}
                                       className="cursor-pointer"
                                     >
@@ -1753,7 +1769,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                                   >
                                     <button
                                       type="button"
-                                      onClick={() => setProfileModalMemberId(msg.userId)}
+                                      onClick={() => onNavigate("member_profile", { memberId: msg.userId })}
                                       className="hover:underline cursor-pointer truncate max-w-[160px]"
                                     >
                                       {msg.userName}
@@ -2358,17 +2374,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
           </aside>
         )}
       </div>
-
-      {/* Member Instagram Profile Modal */}
-      <MemberProfileModal
-        memberId={profileModalMemberId}
-        currentUserId={user.id}
-        currentUserRole={user.role}
-        onClose={() => setProfileModalMemberId(null)}
-        onSelectMember={(id) => setProfileModalMemberId(id)}
-        onMessageMember={(threadId) => onNavigate("team_dm", { threadId })}
-        onFollowUpdated={() => void loadDirectoryMembers(memberSearchQuery)}
-      />
 
       {/* Photo Lightbox */}
       {lightboxImage && (

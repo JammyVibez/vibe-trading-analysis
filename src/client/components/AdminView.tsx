@@ -70,10 +70,10 @@ import {
   PaystackTransactionView,
   PlatformAnnouncementView,
   PlatformViewTab,
-  StoryItemView,
   StreamVideoView,
   TradingMemory,
   UpcomingClassItem,
+  UserNoteView,
   UserProfile,
   UserRole,
 } from "../types";
@@ -300,9 +300,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // Universal Media & Content Delete Manager
   const [mediaAssets, setMediaAssets] = useState<AdminMediaAssetView[]>([]);
-  const [adminStories, setAdminStories] = useState<StoryItemView[]>([]);
+  const [adminNotes, setAdminNotes] = useState<UserNoteView[]>([]);
   const [adminCommunityMsgs, setAdminCommunityMsgs] = useState<CommunityMessageView[]>([]);
-  const [mediaFilter, setMediaFilter] = useState<"uploads" | "stream" | "stories" | "community" | "lessons">("uploads");
+  const [mediaFilter, setMediaFilter] = useState<"uploads" | "stream" | "notes" | "community" | "lessons">("uploads");
   const [mediaSearch, setMediaSearch] = useState("");
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
 
@@ -334,7 +334,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         fetchJsonWithWarmup<{ paystackConfigured?: boolean }>("/api/billing/subscription"),
         fetchJsonWithWarmup<{ configured?: boolean; hasResendEmail?: boolean }>("/api/auth/google/status"),
         fetchJsonWithWarmup<{ media: AdminMediaAssetView[] }>("/api/admin/media"),
-        fetchJsonWithWarmup<{ stories: StoryItemView[] }>("/api/admin/stories"),
+        fetchJsonWithWarmup<{ notes: UserNoteView[] }>("/api/admin/notes"),
         fetchJsonWithWarmup<{ messages: CommunityMessageView[] }>("/api/admin/community/messages"),
         fetchJsonWithWarmup<{ spaces: CommunitySpaceView[] }>("/api/community/spaces"),
       ]);
@@ -357,7 +357,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const subRes = unwrap<{ paystackConfigured?: boolean }>(10);
       const gRes = unwrap<{ configured?: boolean; hasResendEmail?: boolean }>(11);
       const medRes = unwrap<{ media: AdminMediaAssetView[] }>(12);
-      const admStoriesRes = unwrap<{ stories: StoryItemView[] }>(13);
+      const admNotesRes = unwrap<{ notes: UserNoteView[] }>(13);
       const admCommRes = unwrap<{ messages: CommunityMessageView[] }>(14);
       const spRes = unwrap<{ spaces: CommunitySpaceView[] }>(15);
 
@@ -396,8 +396,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         setResendConfigured(Boolean(gRes.data?.hasResendEmail));
       }
       if (medRes?.ok && Array.isArray(medRes.data?.media)) setMediaAssets(medRes.data.media);
-      if (admStoriesRes?.ok && Array.isArray(admStoriesRes.data?.stories)) {
-        setAdminStories(admStoriesRes.data.stories);
+      if (admNotesRes?.ok && Array.isArray(admNotesRes.data?.notes)) {
+        setAdminNotes(admNotesRes.data.notes);
       }
       if (admCommRes?.ok && Array.isArray(admCommRes.data?.messages)) {
         setAdminCommunityMsgs(admCommRes.data.messages);
@@ -1063,12 +1063,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const handleDeleteAdminStory = async (storyId: string) => {
-    setDeletingItemId(storyId);
+  const handleDeleteAdminNote = async (noteId: string) => {
+    setDeletingItemId(noteId);
     try {
-      await apiRequest(`/api/stories/${encodeURIComponent(storyId)}`, "DELETE");
-      setAdminStories((prev) => prev.filter((s) => s.id !== storyId));
-      flashNotice("24h story deleted.");
+      await apiRequest(`/api/notes/${encodeURIComponent(noteId)}`, "DELETE");
+      setAdminNotes((prev) => prev.filter((n) => n.id !== noteId));
+      flashNotice("24h note deleted.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1141,7 +1141,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       id: "media_delete",
       label: "Media & Delete",
       icon: Trash2,
-      badge: mediaAssets.length + streamVideos.length + adminStories.length,
+      badge: mediaAssets.length + streamVideos.length + adminNotes.length,
     },
     { id: "ai_studio", label: "Private AI Studio", icon: CandlestickChart, execOnly: true },
     { id: "signals", label: "Signals CMS", icon: Radio, badge: signals.length },
@@ -3152,7 +3152,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Media &amp; Content Delete Manager
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
-                Preview and permanently delete any uploaded video, image, voice note, 24h story, Stream clip, community post, X.com post, or Academy lesson.
+                Preview and permanently delete any uploaded video, image, voice note, 24h note, Stream clip, community post, Success Story, or Academy lesson.
               </p>
             </div>
             <div className="relative w-full sm:w-64">
@@ -3172,8 +3172,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
               [
                 { id: "uploads", label: `Uploaded Media & Videos (${mediaAssets.length})` },
                 { id: "stream", label: `Stream Clips (${streamVideos.length})` },
-                { id: "stories", label: `24h Stories (${adminStories.length})` },
-                { id: "community", label: `Community & X Posts (${adminCommunityMsgs.length})` },
+                { id: "notes", label: `24h Notes (${adminNotes.length})` },
+                { id: "community", label: `Community & Success Stories (${adminCommunityMsgs.length})` },
                 { id: "lessons", label: `Academy Lessons (${courseLessons.length})` },
               ] as const
             ).map((sub) => (
@@ -3296,46 +3296,58 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           )}
 
-          {mediaFilter === "stories" && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {adminStories
-                .filter((s) =>
+          {mediaFilter === "notes" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {adminNotes
+                .filter((n) =>
                   !mediaSearch.trim()
                     ? true
-                    : s.userName.toLowerCase().includes(mediaSearch.toLowerCase()) ||
-                      (s.caption || "").toLowerCase().includes(mediaSearch.toLowerCase())
+                    : n.userName.toLowerCase().includes(mediaSearch.toLowerCase()) ||
+                      n.text.toLowerCase().includes(mediaSearch.toLowerCase()) ||
+                      (n.symbolTag || "").toLowerCase().includes(mediaSearch.toLowerCase())
                 )
-                .map((st) => (
+                .map((note) => (
                   <div
-                    key={st.id}
-                    className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden flex flex-col"
+                    key={note.id}
+                    className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 flex flex-col justify-between gap-3"
                   >
-                    <div className="h-52 bg-black flex items-center justify-center overflow-hidden">
-                      {st.mediaType === "video" ? (
-                        <video src={st.mediaUrl} controls playsInline className="w-full h-full object-cover" />
-                      ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-neutral-950 dark:text-white truncate">
+                          {note.userRole === "ceo" ? "CEO" : note.userName}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-white/10 text-[10px] font-bold uppercase text-neutral-600 dark:text-neutral-300">
+                          {note.visibility}
+                        </span>
+                      </div>
+                      {note.imageUrl && (
                         <img
-                          src={st.mediaUrl}
-                          alt={st.userName}
+                          src={note.imageUrl}
+                          alt={note.text || "Note attachment"}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          className="w-full h-36 rounded-xl object-cover bg-black"
                         />
                       )}
+                      {note.text && (
+                        <p className="text-xs text-neutral-800 dark:text-neutral-200 leading-relaxed break-words">
+                          {note.text}
+                        </p>
+                      )}
+                      {note.symbolTag && (
+                        <span className="inline-block px-2 py-0.5 rounded bg-dpx-teal/15 text-dpx-teal text-[10px] font-mono font-bold">
+                          ${note.symbolTag}
+                        </span>
+                      )}
                     </div>
-                    <div className="p-3 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-neutral-950 dark:text-white truncate">
-                          {st.userRole === "ceo" ? "CEO" : st.userName}
-                        </div>
-                        <div className="text-[11px] text-neutral-500 truncate">
-                          {st.caption || `${st.viewCount} views`}
-                        </div>
-                      </div>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-dpx-border">
+                      <span className="text-[11px] text-neutral-500">
+                        Expires {new Date(note.expiresAt).toLocaleString()}
+                      </span>
                       <button
                         type="button"
-                        disabled={deletingItemId === st.id}
-                        onClick={() => void handleDeleteAdminStory(st.id)}
-                        className="px-2.5 py-1.5 rounded-xl bg-rose-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        disabled={deletingItemId === note.id}
+                        onClick={() => void handleDeleteAdminNote(note.id)}
+                        className="px-2.5 py-1.5 rounded-xl bg-rose-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Delete
@@ -3343,9 +3355,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
                   </div>
                 ))}
-              {adminStories.length === 0 && (
+              {adminNotes.length === 0 && (
                 <div className="col-span-full rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
-                  No active 24h stories.
+                  No active 24h notes.
                 </div>
               )}
             </div>
