@@ -247,7 +247,9 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   };
 
   const flushIfServerless = async () => {
-    await flushConvexWrites(4000);
+    if (IS_SERVERLESS) {
+      await flushConvexWrites(4000);
+    }
   };
 
   const app = express();

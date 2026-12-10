@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { FunctionDeclaration, GoogleGenAI } from "@google/genai";
+import { FunctionDeclaration, GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
   AiProviderId,
   AiProviderRoutingConfig,
@@ -105,11 +105,12 @@ export interface RateLimitClassification {
 }
 
 const GEMINI_MODEL = "gemini-4-hydrogen";
-const GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite";
+const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_MODEL_COOLDOWN_MS = 180_000;
 
 const DEFAULT_SHORT_RETRY_MAX_MS = 3_000;
-const DEFAULT_BACKOFF_BASE_MS = 450;
-const DEFAULT_BACKOFF_MAX_MS = 3_200;
+const DEFAULT_BACKOFF_BASE_MS = 250;
+const DEFAULT_BACKOFF_MAX_MS = 1_200;
 const DEFAULT_RPM_COOLDOWN_MS = 20_000;
 const DEFAULT_TPM_COOLDOWN_MS = 30_000;
 const DEFAULT_TRANSIENT_429_COOLDOWN_MS = 15_000;
@@ -125,7 +126,7 @@ export const PROVIDER_CATALOG: Record<AiProviderId, AiProviderMetadata> = {
     docsUrl: "https://aistudio.google.com/apikey",
     defaultModel: GEMINI_MODEL,
     visionModel: GEMINI_MODEL,
-    presetModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+    presetModels: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
     capabilities: { vision: true, tools: true, structuredJson: true, webSearch: true },
     notes: "Official @google/genai SDK with Search grounding, Vision, structured JSON, and automatic Flash-Lite fallback.",
   },
@@ -218,6 +219,8 @@ const providerCooldownMap = new Map<AiProviderId, ProviderCooldownEntry>();
 const providerUsageMap = new Map<AiProviderId, ProviderTokenUsageSnapshot>();
 const providerRateLimitsMap = new Map<AiProviderId, ProviderRateLimitSnapshot & { resetAtMs?: number }>();
 const providerRoundRobinCursor = new Map<AiProviderId, number>();
+const geminiModelCooldownUntil = new Map<string, number>();
+const geminiClientCache = new Map<string, GoogleGenAI>();
 
 function getKeySlotId(providerId: AiProviderId, apiKey: string): string {
   const hash = crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
@@ -255,6 +258,7 @@ export function clearProviderRuntimeStateForTests(): void {
   providerUsageMap.clear();
   providerRateLimitsMap.clear();
   providerRoundRobinCursor.clear();
+  geminiModelCooldownUntil.clear();
 }
 
 export function parseApiKeyList(raw: string | undefined): string[] {
@@ -814,6 +818,20 @@ export function getProviderAvailability(
     };
   }
 
+  const provCool = providerCooldownMap.get(providerId);
+  if (provCool && provCool.cooldownUntil > now) {
+    const remSec = Math.max(1, Math.ceil((provCool.cooldownUntil - now) / 1000));
+    return {
+      configured: true,
+      keyCount: keys.length,
+      healthyKeyCount: 0,
+      inCooldown: true,
+      cooldownUntilMs: provCool.cooldownUntil,
+      cooldownRemainingSec: remSec,
+      cooldownReason: provCool.cooldownReason,
+    };
+  }
+
   let healthyCount = 0;
   let earliestCooldown = Number.POSITIVE_INFINITY;
   let earliestReason: string | null = null;
@@ -865,10 +883,20 @@ const DEPRECATED_GROQ_MODEL_MAP: Record<string, string> = {
   "gemma2-9b-it": "openai/gpt-oss-20b",
 };
 
+const DEPRECATED_GEMINI_MODEL_MAP: Record<string, string> = {
+  "gemini-3.1-flash-lite": GEMINI_FALLBACK_MODEL,
+  "gemini-2.0-flash": GEMINI_MODEL,
+  "gemini-1.5-flash": GEMINI_MODEL,
+};
+
 export function normalizeProviderModel(providerId: AiProviderId, model?: string): string {
   const meta = PROVIDER_CATALOG[providerId];
   const raw = (model || "").trim();
   if (!raw) return meta.defaultModel;
+  if (providerId === "gemini") {
+    const mapped = DEPRECATED_GEMINI_MODEL_MAP[raw.toLowerCase()];
+    if (mapped) return mapped;
+  }
   if (providerId === "groq") {
     const mapped = DEPRECATED_GROQ_MODEL_MAP[raw.toLowerCase()];
     if (mapped) return mapped;
@@ -1264,8 +1292,8 @@ export async function runWithProviderFailover<T>(
           continue;
         }
 
-        // Record cooldown if this runner did not manage per-key cooldowns (e.g. mock runner in tests)
-        if (getProviderApiKeys(candidate.id).length === 0 && cls.cooldownMs > 0) {
+        // Record provider cooldown if key-level runner did not already put the provider in cooldown
+        if (cls.cooldownMs > 0 && !getProviderAvailability(candidate.id, nowFn()).inCooldown) {
           recordFailureCooldown({
             providerId: candidate.id,
             classification: cls,
@@ -1341,7 +1369,6 @@ async function executeAcrossProviderKeys<T>(
   usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   internalFailoverNotes?: string[];
 }> {
-  const sleep = options?.sleepFn ?? defaultSleep;
   const now = Date.now();
   let orderedKeys = selectOrderedKeysForProvider(providerId, now);
 
@@ -1373,64 +1400,46 @@ async function executeAcrossProviderKeys<T>(
   for (let kIdx = 0; kIdx < orderedKeys.length; kIdx++) {
     const { apiKey, keyIndex } = orderedKeys[kIdx];
     const hasMoreKeys = kIdx < orderedKeys.length - 1;
-    let attempt = 0;
 
-    while (true) {
-      try {
-        const out = await operation(apiKey, keyIndex);
-        recordSuccessTelemetry({
-          providerId,
-          apiKey,
-          usage: out.usage,
-          rateLimits: out.rateLimits,
-        });
-        return {
-          result: out.result,
-          actualModel: out.actualModel,
-          keyIndex,
-          usage: out.usage ?? undefined,
-          internalFailoverNotes: keyNotes.length > 0 ? keyNotes : undefined,
-        };
-      } catch (err) {
-        lastError = err;
-        const errRateLimits = (err as ProviderHttpError | undefined)?.rateLimits ?? null;
-        const cls = classifyProviderError(err);
+    try {
+      const out = await operation(apiKey, keyIndex);
+      recordSuccessTelemetry({
+        providerId,
+        apiKey,
+        usage: out.usage,
+        rateLimits: out.rateLimits,
+      });
+      return {
+        result: out.result,
+        actualModel: out.actualModel,
+        keyIndex,
+        usage: out.usage ?? undefined,
+        internalFailoverNotes: keyNotes.length > 0 ? keyNotes : undefined,
+      };
+    } catch (err) {
+      lastError = err;
+      const errRateLimits = (err as ProviderHttpError | undefined)?.rateLimits ?? null;
+      const cls = classifyProviderError(err);
 
-        // Retry only short transient errors when no extra key is waiting, or transient server glitch
-        const shouldRetrySameKey =
-          attempt < 1 &&
-          cls.isTransientRetryable &&
-          (!cls.isRateLimit || !hasMoreKeys) &&
-          (cls.retryAfterMs === undefined || cls.retryAfterMs <= DEFAULT_SHORT_RETRY_MAX_MS);
-
-        if (shouldRetrySameKey) {
-          const waitMs = computeExponentialBackoffMs(attempt, {
-            baseMs: options?.backoffBaseMs,
-            maxMs: options?.backoffMaxMs,
-            retryAfterMs: cls.retryAfterMs,
-          });
-          await sleep(waitMs);
-          attempt += 1;
-          continue;
-        }
-
+      // Only apply per-key cooldown when not merely a transient 503 burst or when another key/provider should take over
+      if (cls.kind !== "transient_server" || hasMoreKeys) {
         recordFailureCooldown({
           providerId,
           apiKey,
           classification: cls,
           rateLimits: errRateLimits,
         });
-
-        if (hasMoreKeys && cls.isFailoverWorthy) {
-          const nextKeyIdx = orderedKeys[kIdx + 1].keyIndex;
-          const note = `${PROVIDER_CATALOG[providerId].label} key #${keyIndex} (${cls.summary}) -> rotated to key #${nextKeyIdx}`;
-          keyNotes.push(note);
-          console.warn(`[AI Key Rotation] ${note}`);
-          break;
-        }
-
-        throw err;
       }
+
+      if (hasMoreKeys && cls.isFailoverWorthy) {
+        const nextKeyIdx = orderedKeys[kIdx + 1].keyIndex;
+        const note = `${PROVIDER_CATALOG[providerId].label} key #${keyIndex} (${cls.summary}) -> rotated to key #${nextKeyIdx}`;
+        keyNotes.push(note);
+        console.warn(`[AI Key Rotation] ${note}`);
+        continue;
+      }
+
+      throw err;
     }
   }
 
@@ -1472,7 +1481,9 @@ function extractAnthropicUsage(data: any): { promptTokens: number; completionTok
 // --- Google Gemini Execution ---
 
 function createGeminiClient(apiKey: string): GoogleGenAI {
-  return new GoogleGenAI({
+  const existing = geminiClientCache.get(apiKey);
+  if (existing) return existing;
+  const client = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -1480,65 +1491,125 @@ function createGeminiClient(apiKey: string): GoogleGenAI {
       },
     },
   });
+  geminiClientCache.set(apiKey, client);
+  return client;
+}
+
+function resolveGeminiThinkingConfig(
+  model: string,
+  desiredLevel?: ThinkingLevel
+): { thinkingLevel: ThinkingLevel } | undefined {
+  if (!/^gemini-(?:3|4)/i.test(model)) return undefined;
+  // gemini-3.5-flash-lite defaults to MINIMAL (lowest latency); gemini-4-* does not support MINIMAL
+  if (/flash-lite/i.test(model)) {
+    if (!desiredLevel || desiredLevel === ThinkingLevel.LOW || desiredLevel === ThinkingLevel.MINIMAL) {
+      return { thinkingLevel: ThinkingLevel.MINIMAL };
+    }
+    return { thinkingLevel: ThinkingLevel.LOW };
+  }
+  const safeLevel =
+    !desiredLevel || desiredLevel === ThinkingLevel.MINIMAL
+      ? ThinkingLevel.LOW
+      : desiredLevel;
+  return { thinkingLevel: safeLevel };
+}
+
+function applyGeminiThinkingToRequest(
+  request: Parameters<GoogleGenAI["models"]["generateContent"]>[0],
+  desiredLevel?: ThinkingLevel
+): Parameters<GoogleGenAI["models"]["generateContent"]>[0] {
+  const thinkingConfig = resolveGeminiThinkingConfig(request.model, desiredLevel);
+  if (!thinkingConfig) return request;
+  return {
+    ...request,
+    config: {
+      ...(request.config ?? {}),
+      thinkingConfig,
+    },
+  };
 }
 
 async function geminiGenerateWithTransientRetry(
   ai: GoogleGenAI,
   request: Parameters<GoogleGenAI["models"]["generateContent"]>[0],
-  allowModelFallback: boolean
+  allowModelFallback: boolean,
+  desiredThinkingLevel: ThinkingLevel = ThinkingLevel.LOW
 ): Promise<{
   resp: Awaited<ReturnType<GoogleGenAI["models"]["generateContent"]>>;
   actualModel: string;
 }> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const resp = await ai.models.generateContent(request);
-      return { resp, actualModel: request.model };
-    } catch (err) {
-      lastError = err;
-      const cls = classifyProviderError(err);
-      const quickRetryable =
-        isTransientStatusOrMsg(err) ||
-        (cls.isRateLimit && cls.isTransientRetryable && (cls.retryAfterMs ?? 0) <= 1500);
-      if (!quickRetryable || attempt === 1) break;
-      const waitMs = computeExponentialBackoffMs(attempt, {
-        baseMs: 550,
-        maxMs: 1800,
-        retryAfterMs: cls.retryAfterMs,
-      });
-      await defaultSleep(waitMs);
-    }
-  }
-  if (
+  const now = Date.now();
+  const primaryCooldownUntil = geminiModelCooldownUntil.get(request.model) ?? 0;
+  const skipPrimaryToFallback =
     allowModelFallback &&
-    request.model === GEMINI_MODEL &&
-    (isTransientStatusOrMsg(lastError) || isQuotaOrRateLimitError(lastError))
-  ) {
+    request.model !== GEMINI_FALLBACK_MODEL &&
+    (request.model === GEMINI_MODEL || request.model === "gemini-3.1-flash-lite") &&
+    primaryCooldownUntil > now;
+
+  const startModel = skipPrimaryToFallback ? GEMINI_FALLBACK_MODEL : request.model;
+
+  try {
+    const reqWithThinking = applyGeminiThinkingToRequest(
+      { ...request, model: startModel },
+      desiredThinkingLevel
+    );
+    const resp = await ai.models.generateContent(reqWithThinking);
+    return { resp, actualModel: startModel };
+  } catch (err) {
+    const canFallbackToFlashLite =
+      allowModelFallback &&
+      startModel !== GEMINI_FALLBACK_MODEL &&
+      (startModel === GEMINI_MODEL || startModel === "gemini-3.1-flash-lite") &&
+      (isTransientStatusOrMsg(err) || isQuotaOrRateLimitError(err) || isModelNotFoundError(err));
+
+    if (!canFallbackToFlashLite) {
+      throw err;
+    }
+
+    // Briefly cool down overloaded primary model so consecutive messages don't waste 2-4s hitting 503
+    if (isTransientStatusOrMsg(err) || isQuotaOrRateLimitError(err)) {
+      geminiModelCooldownUntil.set(startModel, Date.now() + GEMINI_MODEL_COOLDOWN_MS);
+    }
+
     try {
-      console.warn(`[Gemini] ${GEMINI_MODEL} unavailable/rate-limited; trying ${GEMINI_FALLBACK_MODEL}`);
-      const resp = await ai.models.generateContent({
-        ...request,
-        model: GEMINI_FALLBACK_MODEL,
-      });
+      console.warn(`[Gemini] ${startModel} unavailable/rate-limited; switching to ${GEMINI_FALLBACK_MODEL}`);
+      const fbReq = applyGeminiThinkingToRequest(
+        { ...request, model: GEMINI_FALLBACK_MODEL },
+        desiredThinkingLevel
+      );
+      const resp = await ai.models.generateContent(fbReq);
       return { resp, actualModel: GEMINI_FALLBACK_MODEL };
     } catch (fbErr) {
-      const msg = fbErr instanceof Error ? fbErr.message : String(fbErr);
-      if (/\b400\b|INVALID_ARGUMENT|not supported/i.test(msg)) {
-        throw lastError;
+      let finalFbErr: unknown = fbErr;
+      // One fast retry if Flash-Lite itself had a brief 503 spike
+      if (isTransientStatusOrMsg(fbErr)) {
+        await defaultSleep(250);
+        try {
+          const fbReq = applyGeminiThinkingToRequest(
+            { ...request, model: GEMINI_FALLBACK_MODEL },
+            desiredThinkingLevel
+          );
+          const resp = await ai.models.generateContent(fbReq);
+          return { resp, actualModel: GEMINI_FALLBACK_MODEL };
+        } catch (retryFbErr) {
+          finalFbErr = retryFbErr;
+        }
       }
-      if (isQuotaOrRateLimitError(fbErr)) {
-        const err = new Error(
-          `Both ${GEMINI_MODEL} and ${GEMINI_FALLBACK_MODEL} hit HTTP 429 quota/rate limits: ${formatProviderErrorMessage(fbErr)}`
-        ) as ProviderHttpError;
-        err.status = 429;
-        err.providerId = "gemini";
+      const msg = finalFbErr instanceof Error ? finalFbErr.message : String(finalFbErr);
+      if (/\b400\b|INVALID_ARGUMENT|not supported/i.test(msg)) {
         throw err;
       }
-      throw fbErr;
+      if (isQuotaOrRateLimitError(finalFbErr)) {
+        const qErr = new Error(
+          `Both ${startModel} and ${GEMINI_FALLBACK_MODEL} hit HTTP 429 quota/rate limits: ${formatProviderErrorMessage(finalFbErr)}`
+        ) as ProviderHttpError;
+        qErr.status = 429;
+        qErr.providerId = "gemini";
+        throw qErr;
+      }
+      throw finalFbErr;
     }
   }
-  throw lastError;
 }
 
 function extractGeminiSources(resp: any): GroundedSourceLink[] {
@@ -1793,6 +1864,7 @@ export async function runProviderStructuredJson<T>(params: {
   geminiSchema: any;
   imageBase64?: string;
   imageMimeType?: string;
+  thinkingLevel?: ThinkingLevel;
 }): Promise<{ data: T; providerMeta: ProviderExecutionMeta }> {
   const routing = getAiProviderRoutingConfig();
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
@@ -1829,7 +1901,8 @@ export async function runProviderStructuredJson<T>(params: {
                 responseSchema: params.geminiSchema,
               },
             },
-            true
+            true,
+            params.thinkingLevel ?? ThinkingLevel.LOW
           );
 
           return {
@@ -1961,7 +2034,8 @@ export async function runProviderStructuredJson<T>(params: {
           rateLimits: callRes.rateLimits,
         };
       });
-    }
+    },
+    { backoffBaseMs: 250, backoffMaxMs: 650, maxTransientRetries: 1 }
   );
 
   return { data: result, providerMeta };
@@ -1972,6 +2046,7 @@ export async function runProviderChatWithTools(params: {
   userPrompt: string;
   declarations: FunctionDeclaration[];
   allowGoogleSearch?: boolean;
+  thinkingLevel?: ThinkingLevel;
   executeTool: (name: string, args: Record<string, any>) => Promise<Record<string, any>>;
 }): Promise<{
   text: string;
@@ -2029,7 +2104,8 @@ export async function runProviderChatWithTools(params: {
                   toolConfig,
                 },
               },
-              true
+              true,
+              params.thinkingLevel ?? ThinkingLevel.LOW
             );
             currentGeminiModel = gen.actualModel;
             const resp = gen.resp;
@@ -2050,23 +2126,24 @@ export async function runProviderChatWithTools(params: {
             }
 
             contents.push(prevContent);
-            const responseParts: any[] = [];
-            for (const call of calls) {
-              const safeCallName = call.name || "";
-              let toolPayload: Record<string, any>;
-              try {
-                toolPayload = await params.executeTool(safeCallName, (call.args ?? {}) as Record<string, any>);
-              } catch (err) {
-                toolPayload = { error: err instanceof Error ? err.message : String(err) };
-              }
-              responseParts.push({
-                functionResponse: {
-                  id: call.id,
-                  name: safeCallName,
-                  response: toolPayload,
-                },
-              });
-            }
+            const responseParts = await Promise.all(
+              calls.map(async (call) => {
+                const safeCallName = call.name || "";
+                let toolPayload: Record<string, any>;
+                try {
+                  toolPayload = await params.executeTool(safeCallName, (call.args ?? {}) as Record<string, any>);
+                } catch (err) {
+                  toolPayload = { error: err instanceof Error ? err.message : String(err) };
+                }
+                return {
+                  functionResponse: {
+                    id: call.id,
+                    name: safeCallName,
+                    response: toolPayload,
+                  },
+                };
+              })
+            );
             contents.push({ role: "user", parts: responseParts });
           }
 
@@ -2196,7 +2273,8 @@ export async function runProviderChatWithTools(params: {
           rateLimits: latestRateLimits,
         };
       });
-    }
+    },
+    { backoffBaseMs: 250, backoffMaxMs: 650, maxTransientRetries: 1 }
   );
 
   return {

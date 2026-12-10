@@ -1,4 +1,4 @@
-import { FunctionDeclaration, Type } from "@google/genai";
+import { FunctionDeclaration, ThinkingLevel, Type } from "@google/genai";
 import {
   isProviderConfigured,
   ProviderExecutionMeta,
@@ -329,6 +329,7 @@ Check clarity first: are candlesticks sharp, is a price axis visible, and can yo
 If blurry, heavily cropped without price axis, or unreadable, set isClear=false and list what is missing in clarityIssues. Never invent numbers.`,
     imageBase64,
     imageMimeType: mimeType,
+    thinkingLevel: ThinkingLevel.LOW,
     geminiSchema: {
       type: Type.OBJECT,
       properties: {
@@ -454,6 +455,7 @@ ${memoryContextText}`;
     geminiSchema: HYBRID_BRIEF_SCHEMA,
     imageBase64: attachRawImage ? params.imageBase64 : undefined,
     imageMimeType: attachRawImage ? params.imageMimeType : undefined,
+    thinkingLevel: ThinkingLevel.LOW,
   });
 
   const guarded = enforceStrictHybridBriefGate(data, params.quant, params.htfQuant);
@@ -1213,11 +1215,16 @@ Rules:
   let latestWalletUpdate: WalletUpdateSummary | undefined;
   const toolsUsed = new Set<string>();
 
+  const needsWebSearch = /\b(news|headline|macro|cpi|fomc|nfp|fed|powell|ecb|earnings|sec|etf|catalyst|event|announcement|search|google|today|latest|why\s+is|happened)\b/i.test(
+    params.message
+  );
+
   const chatRes = await runProviderChatWithTools({
     systemInstruction,
     userPrompt: fullUserPrompt,
     declarations,
-    allowGoogleSearch: true,
+    allowGoogleSearch: needsWebSearch,
+    thinkingLevel: ThinkingLevel.LOW,
     executeTool: async (name, args) => {
       if (name === "analyze_market_symbol") {
         const sym = String(args.symbol || "BTCUSDT").trim();

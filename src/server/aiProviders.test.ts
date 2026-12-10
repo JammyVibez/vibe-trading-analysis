@@ -297,7 +297,14 @@ test("reconcileAiProviderRouting and signed routing cookies persist priority and
     updateAiProviderRoutingConfig({
       priorityOrder: prev.priorityOrder,
       enabledProviders: prev.enabledProviders,
-      modelOverrides: prev.modelOverrides,
+      modelOverrides: {
+        gemini: prev.modelOverrides.gemini ?? "",
+        openrouter: prev.modelOverrides.openrouter ?? "",
+        groq: prev.modelOverrides.groq ?? "",
+        openai: prev.modelOverrides.openai ?? "",
+        xai: prev.modelOverrides.xai ?? "",
+        anthropic: prev.modelOverrides.anthropic ?? "",
+      },
       autoFailover: prev.autoFailover,
     });
   }

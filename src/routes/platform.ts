@@ -113,8 +113,14 @@ import {
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "../server/rbac.js";
 import { runStudentAiAssistant } from "../server/studentAi.js";
 
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
 async function flushIfServerless() {
-  await flushConvexWrites(4000);
+  if (IS_SERVERLESS) {
+    await flushConvexWrites(4000);
+  }
 }
 
 function requireAuth(req: Request, res: Response): UserProfile | null {

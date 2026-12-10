@@ -98,24 +98,62 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
     setSending(true);
     setError(null);
     setInput("");
+
+    const prevSessions = sessions;
+    const prevActiveId = activeId;
+    const realSessionId =
+      activeSession?.id && activeSession.id !== "__optimistic__" ? activeSession.id : undefined;
+    const optimisticTurn = {
+      id: `opt_user_${Date.now()}`,
+      role: "user" as const,
+      content: clean,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (activeSession) {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === activeSession.id ? { ...s, turns: [...s.turns, optimisticTurn] } : s
+        )
+      );
+    } else {
+      const nowIso = new Date().toISOString();
+      const optSession: StudentAiSessionView = {
+        id: "__optimistic__",
+        userId: user.id,
+        title: clean.slice(0, 42),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        turns: [optimisticTurn],
+      };
+      setSessions((prev) => [optSession, ...prev]);
+      setActiveId("__optimistic__");
+    }
+
+    window.requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
+
     try {
       const res = await apiRequest<{ session: StudentAiSessionView }>(
         "/api/student-ai/chat",
         "POST",
         {
-          sessionId: activeSession?.id || undefined,
+          sessionId: realSessionId,
           message: clean,
         }
       );
       setSessions((prev) => {
-        const exists = prev.some((s) => s.id === res.session.id);
+        const cleaned = prev.filter((s) => s.id !== "__optimistic__");
+        const exists = cleaned.some((s) => s.id === res.session.id);
         return exists
-          ? prev.map((s) => (s.id === res.session.id ? res.session : s))
-          : [res.session, ...prev];
+          ? cleaned.map((s) => (s.id === res.session.id ? res.session : s))
+          : [res.session, ...cleaned];
       });
       setActiveId(res.session.id);
-      window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), 80);
+      window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (err) {
+      setSessions(prevSessions);
+      setActiveId(prevActiveId);
+      setInput(clean);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSending(false);

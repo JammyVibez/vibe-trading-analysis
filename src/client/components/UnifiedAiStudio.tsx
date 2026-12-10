@@ -709,6 +709,10 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
 
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("Analyzing chart & live market telemetry...");
+  const [pendingUserTurn, setPendingUserTurn] = useState<{
+    content: string;
+    previewUrl?: string | null;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -830,6 +834,10 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
 
     if (imageBase64) {
       const localPreview = previewUrl;
+      setPendingUserTurn({
+        content: text || `${sym || "Uploaded chart"} ${tf || ""}`.trim() || "Chart screenshot analysis",
+        previewUrl: localPreview,
+      });
       if (chartAnalysisStyle === "annotate") {
         setBusyLabel("Running Deep Chart Vision & Canvas Zone Annotation...");
         try {
@@ -868,6 +876,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
         } catch (err) {
           setErrorMsg(err instanceof Error ? err.message : String(err));
         } finally {
+          setPendingUserTurn(null);
           setBusy(false);
         }
         return;
@@ -907,6 +916,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
         setErrorMsg(err instanceof Error ? err.message : String(err));
       } finally {
         window.clearTimeout(phaseTimer);
+        setPendingUserTurn(null);
         setBusy(false);
       }
       return;
@@ -916,6 +926,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
       ? `${text || `Analyze ${sym} ${tf} and tell me whether to Buy, Sell, or Wait for my $${accountBalance.toFixed(2)} wallet.`} (${sym} ${tf})`
       : text;
 
+    setPendingUserTurn({ content: composedMessage });
     setBusyLabel("Querying live market feeds, structure & wallet risk...");
     if (!customText) setPrompt("");
 
@@ -941,6 +952,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
       setErrorMsg(err instanceof Error ? err.message : String(err));
       if (!customText) setPrompt(text);
     } finally {
+      setPendingUserTurn(null);
       setBusy(false);
     }
   };
@@ -994,7 +1006,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
 
       {/* Unified Stream */}
       <div className="flex-1 max-w-4xl w-full mx-auto pb-8 space-y-6">
-        {turns.length === 0 ? (
+        {turns.length === 0 && !pendingUserTurn ? (
           <div className="pt-6 md:pt-10 pb-4 space-y-7">
             <div className="space-y-2.5 max-w-2xl">
               <div className="text-xs font-mono uppercase tracking-[0.16em] text-emerald-600 dark:text-emerald-400">
@@ -1283,6 +1295,21 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                 )}
               </div>
             ))}
+
+            {busy && pendingUserTurn && (
+              <div className="flex justify-end">
+                <div className="max-w-[90%] sm:max-w-2xl min-w-0 break-words rounded-xl bg-neutral-100 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 px-3.5 sm:px-4 py-3 text-sm text-neutral-950 dark:text-white space-y-2">
+                  {pendingUserTurn.previewUrl && (
+                    <img
+                      src={pendingUserTurn.previewUrl}
+                      alt="Uploaded chart screenshot"
+                      className="max-h-56 rounded-lg border border-neutral-300 dark:border-neutral-700 object-contain bg-black"
+                    />
+                  )}
+                  <div className="whitespace-pre-wrap leading-relaxed">{pendingUserTurn.content}</div>
+                </div>
+              </div>
+            )}
 
             {busy && (
               <div className="flex items-start gap-3">

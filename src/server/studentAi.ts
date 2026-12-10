@@ -1,4 +1,4 @@
-import { Type } from "@google/genai";
+import { ThinkingLevel } from "@google/genai";
 import { runProviderChatWithTools } from "./aiProviders.js";
 import type { UserProfile } from "./journalStore.js";
 import { listCoursesForUser, listPublishedSignalsForUser } from "./platformStore.js";
@@ -56,78 +56,40 @@ export async function runStudentAiAssistant(params: {
     "- Teach concepts clearly in plain language with examples: ICT (Liquidity, Order Blocks, Fair Value Gaps / FVG, Breaker Blocks, Market Structure Shift, OTE), Smart Money Concepts (BOS, CHOCH, Supply/Demand, Premium/Discount), Risk Management, Trading Psychology, and how to use DPX (Home, Community, Signals, Academy, Challenges, DPX Stream, DPX Team).",
     "- NEVER promise guaranteed returns, financial profits, or reckless leverage. Frame all market explanations as educational analysis.",
     "- NEVER reveal or speculate about unpublished admin drafts or locked premium signal entry/stop/target prices if a signal is marked Locked.",
-    "- Keep responses structured, concise, warm, and encouraging for learners.",
+    "- Keep responses structured, warm, encouraging, and concise (~120–220 words by default unless the student asks for a deep dive) so answers stay fast and easy to digest.",
     `STUDENT PROFILE: Name=${params.user.displayName}, Level=${params.user.experienceLevel}, Tier=${params.user.membershipTier.toUpperCase()}, Interests=${params.user.learningInterests.join(", ") || "General Markets"}, Goals=${params.user.learningGoals.join(", ") || "Learning"}.`,
     `DPX ACADEMY CATALOG:\n${courseContext}`,
     `VISIBLE PUBLISHED SIGNALS:\n${signalContext}`,
   ].join("\n\n");
 
   const recentHistory = params.history
-    .slice(-8)
-    .map((h) => `${h.role === "user" ? "Student" : "DPX AI"}: ${h.content.slice(0, 600)}`)
+    .slice(-6)
+    .map((h) => `${h.role === "user" ? "Student" : "DPX AI"}: ${h.content.slice(0, 500)}`)
     .join("\n");
 
   const userPrompt = recentHistory
     ? `Recent conversation:\n${recentHistory}\n\nCurrent student question:\n${params.message}`
     : params.message;
 
-  const recommendedIds = new Set<string>();
-
   const out = await runProviderChatWithTools({
     systemInstruction,
     userPrompt,
     allowGoogleSearch: false,
-    declarations: [
-      {
-        name: "lookup_dpx_academy_courses",
-        description: "Find relevant DPX Academy courses by topic or keyword to recommend to the student.",
-        parameters: {
-          type: Type.OBJECT,
-          properties: {
-            topic: { type: Type.STRING, description: "Keyword like ICT, risk, crypto, psychology, or basics." },
-          },
-          required: ["topic"],
-        },
-      },
-    ],
-    executeTool: async (name, args) => {
-      if (name === "lookup_dpx_academy_courses") {
-        const q = String(args.topic || "").toLowerCase();
-        const matches = publishedCourses.filter(
-          (c) =>
-            !q ||
-            c.title.toLowerCase().includes(q) ||
-            c.category.toLowerCase().includes(q) ||
-            c.description.toLowerCase().includes(q)
-        );
-        const picked = (matches.length > 0 ? matches : publishedCourses).slice(0, 3);
-        picked.forEach((c) => recommendedIds.add(c.id));
-        return {
-          courses: picked.map((c) => ({
-            id: c.id,
-            title: c.title,
-            category: c.category,
-            level: c.level,
-            accessTier: c.accessTier,
-            lessonCount: c.lessonCount,
-          })),
-        };
-      }
-      return { error: "Unknown tool" };
-    },
+    thinkingLevel: ThinkingLevel.LOW,
+    declarations: [],
+    executeTool: async () => ({ error: "No tools needed" }),
   });
 
-  // Also heuristically match relevant courses if the model didn't invoke the tool
-  if (recommendedIds.size === 0 && publishedCourses.length > 0) {
-    const lowerQ = params.message.toLowerCase();
+  const recommendedIds = new Set<string>();
+  if (publishedCourses.length > 0) {
+    const combinedLower = `${params.message} ${out.text}`.toLowerCase();
     for (const c of publishedCourses) {
-      if (
-        lowerQ.includes(c.category.toLowerCase().split(" ")[0]) ||
-        c.title
-          .toLowerCase()
-          .split(/\s+/)
-          .some((w) => w.length > 3 && lowerQ.includes(w))
-      ) {
+      const catHead = c.category.toLowerCase().split(" ")[0];
+      const titleHit = c.title
+        .toLowerCase()
+        .split(/\s+/)
+        .some((w) => w.length > 3 && combinedLower.includes(w));
+      if ((catHead && combinedLower.includes(catHead)) || titleHit) {
         recommendedIds.add(c.id);
       }
       if (recommendedIds.size >= 2) break;
