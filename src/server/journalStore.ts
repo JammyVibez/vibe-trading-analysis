@@ -5,6 +5,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
+import {
+  ALL_USER_ROLES,
+  canAccessPremiumContent,
+  isExecutiveAdminRole,
+  isStaffRole,
+  normalizeUserRole,
+  type UserRole,
+} from "./rbac.js";
+
+export type { UserRole };
 
 export type JournalOutcome = "OPEN" | "WON" | "LOST" | "BREAKEVEN" | "EXPIRED" | "SAVED_BY_WAIT";
 export type MemoryCategory =
@@ -178,7 +188,20 @@ export interface HistoricalAnalysisReport {
   imageDataUrl?: string;
 }
 
-export type UserRole = "admin" | "member";
+export interface UserNotificationSettings {
+  signals: boolean;
+  community: boolean;
+  academy: boolean;
+  directMessages: boolean;
+  announcements: boolean;
+  emailAlerts: boolean;
+}
+
+export interface UserPrivacySettings {
+  showProfilePublicly: boolean;
+  allowDirectMessages: boolean;
+  showProgressOnLeaderboard: boolean;
+}
 
 export interface UserProfile {
   id: string;
@@ -188,6 +211,24 @@ export interface UserProfile {
   bio: string;
   avatarColor: string;
   role: UserRole;
+  emailVerified: boolean;
+  onboardingStep: number;
+  learningInterests: string[];
+  learningGoals: string[];
+  riskDisclosureAcceptedAt?: string;
+  teamTitle?: string;
+  teamAvailability?: "Online" | "Away" | "Offline";
+  teamBio?: string;
+  membershipTier: "free" | "premium";
+  premiumStartedAt?: string;
+  premiumExpiresAt?: string;
+  paystackCustomerCode?: string;
+  xpPoints: number;
+  streakDays: number;
+  followedUserIds: string[];
+  remindedClassIds: string[];
+  notificationSettings: UserNotificationSettings;
+  privacySettings: UserPrivacySettings;
   experienceLevel: "Beginner" | "Intermediate" | "Systematic";
   tradingStyle: "Scalp" | "Intraday" | "Swing" | "Position";
   preferredMarkets: string[];
@@ -207,6 +248,8 @@ export interface UserProfile {
 interface StoredUserRecord extends UserProfile {
   passwordHash: string;
   googleSub?: string;
+  emailVerificationCodeHash?: string;
+  emailVerificationExpiresAt?: string;
 }
 
 interface AuthSessionRecord {
@@ -454,7 +497,212 @@ export function getCurrentUserProfile(): UserProfile | null {
   return sanitizeUser(rec);
 }
 
+function defaultNotificationSettings(): UserNotificationSettings {
+  return {
+    signals: true,
+    community: true,
+    academy: true,
+    directMessages: true,
+    announcements: true,
+    emailAlerts: true,
+  };
+}
+
+function defaultPrivacySettings(): UserPrivacySettings {
+  return {
+    showProfilePublicly: true,
+    allowDirectMessages: true,
+    showProgressOnLeaderboard: true,
+  };
+}
+
+function parseJsonSafe<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    return { ...fallback, ...(JSON.parse(raw) as Partial<T>) };
+  } catch {
+    return fallback;
+  }
+}
+
+function syncUserPremiumState(rec: StoredUserRecord): boolean {
+  let changed = false;
+  const normalizedRole = normalizeUserRole(rec.role, {
+    hasActivePremium: rec.membershipTier === "premium",
+  });
+  if (rec.role !== normalizedRole) {
+    rec.role = normalizedRole;
+    changed = true;
+  }
+
+  if (isStaffRole(rec.role)) {
+    if (rec.membershipTier !== "premium") {
+      rec.membershipTier = "premium";
+      changed = true;
+    }
+    return changed;
+  }
+
+  const hasValidPremium = canAccessPremiumContent({
+    role: rec.role,
+    membershipTier: rec.membershipTier,
+    premiumExpiresAt: rec.premiumExpiresAt,
+  });
+
+  if (hasValidPremium) {
+    if (rec.role !== "premium_student") {
+      rec.role = "premium_student";
+      changed = true;
+    }
+    if (rec.membershipTier !== "premium") {
+      rec.membershipTier = "premium";
+      changed = true;
+    }
+  } else {
+    if (rec.role === "premium_student") {
+      rec.role = "free_student";
+      changed = true;
+    }
+    if (rec.membershipTier !== "free") {
+      rec.membershipTier = "free";
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function normalizeStoredUser(raw: any, opts?: { isFirstUser?: boolean }): StoredUserRecord {
+  const createdAt = typeof raw.createdAt === "string" && raw.createdAt ? raw.createdAt : new Date().toISOString();
+  const updatedAt = typeof raw.updatedAt === "string" && raw.updatedAt ? raw.updatedAt : createdAt;
+  const passwordHash = typeof raw.passwordHash === "string" ? raw.passwordHash : "";
+  const authProvider = raw.authProvider ?? (raw.googleSub && passwordHash ? "both" : raw.googleSub ? "google" : "password");
+  const role = normalizeUserRole(raw.role, {
+    isFirstUser: opts?.isFirstUser,
+    hasActivePremium: raw.membershipTier === "premium",
+  });
+
+  const rec: StoredUserRecord = {
+    id: String(raw.id || raw.userId),
+    email: String(raw.email || "").toLowerCase(),
+    passwordHash,
+    googleSub: typeof raw.googleSub === "string" ? raw.googleSub : undefined,
+    displayName: String(raw.displayName || "DPX Learner"),
+    handle: String(raw.handle || "dpxlearner"),
+    bio: typeof raw.bio === "string" ? raw.bio : "Learning financial markets on DPX.",
+    avatarColor: typeof raw.avatarColor === "string" && raw.avatarColor ? raw.avatarColor : "#D6A63D",
+    role,
+    emailVerified:
+      typeof raw.emailVerified === "boolean"
+        ? raw.emailVerified
+        : authProvider === "google" || authProvider === "both" || isStaffRole(role)
+          ? true
+          : false,
+    emailVerificationCodeHash:
+      typeof raw.emailVerificationCodeHash === "string" ? raw.emailVerificationCodeHash : undefined,
+    emailVerificationExpiresAt:
+      typeof raw.emailVerificationExpiresAt === "string" ? raw.emailVerificationExpiresAt : undefined,
+    onboardingStep:
+      typeof raw.onboardingStep === "number" && Number.isFinite(raw.onboardingStep)
+        ? Math.max(1, Math.min(11, Math.round(raw.onboardingStep)))
+        : raw.onboardingCompleted
+          ? 11
+          : 1,
+    learningInterests: Array.isArray(raw.learningInterests)
+      ? raw.learningInterests.map((s: unknown) => String(s)).filter(Boolean)
+      : Array.isArray(raw.preferredMarkets)
+        ? raw.preferredMarkets.map((s: unknown) => String(s)).filter(Boolean)
+        : ["Crypto", "Forex"],
+    learningGoals: Array.isArray(raw.learningGoals)
+      ? raw.learningGoals.map((s: unknown) => String(s)).filter(Boolean)
+      : ["Learn trading fundamentals"],
+    riskDisclosureAcceptedAt:
+      typeof raw.riskDisclosureAcceptedAt === "string" ? raw.riskDisclosureAcceptedAt : undefined,
+    teamTitle: typeof raw.teamTitle === "string" ? raw.teamTitle : undefined,
+    teamAvailability:
+      raw.teamAvailability === "Online" || raw.teamAvailability === "Away" || raw.teamAvailability === "Offline"
+        ? raw.teamAvailability
+        : isStaffRole(role)
+          ? "Online"
+          : undefined,
+    teamBio: typeof raw.teamBio === "string" ? raw.teamBio : undefined,
+    membershipTier: raw.membershipTier === "premium" || isStaffRole(role) || role === "premium_student" ? "premium" : "free",
+    premiumStartedAt: typeof raw.premiumStartedAt === "string" ? raw.premiumStartedAt : undefined,
+    premiumExpiresAt: typeof raw.premiumExpiresAt === "string" ? raw.premiumExpiresAt : undefined,
+    paystackCustomerCode: typeof raw.paystackCustomerCode === "string" ? raw.paystackCustomerCode : undefined,
+    xpPoints: typeof raw.xpPoints === "number" && Number.isFinite(raw.xpPoints) ? Math.max(0, raw.xpPoints) : 0,
+    streakDays:
+      typeof raw.streakDays === "number" && Number.isFinite(raw.streakDays) ? Math.max(1, raw.streakDays) : 1,
+    followedUserIds: Array.isArray(raw.followedUserIds)
+      ? raw.followedUserIds.map((s: unknown) => String(s)).filter(Boolean)
+      : [],
+    remindedClassIds: Array.isArray(raw.remindedClassIds)
+      ? raw.remindedClassIds.map((s: unknown) => String(s)).filter(Boolean)
+      : [],
+    notificationSettings:
+      raw.notificationSettings && typeof raw.notificationSettings === "object"
+        ? { ...defaultNotificationSettings(), ...raw.notificationSettings }
+        : parseJsonSafe(raw.notificationSettingsJson, defaultNotificationSettings()),
+    privacySettings:
+      raw.privacySettings && typeof raw.privacySettings === "object"
+        ? { ...defaultPrivacySettings(), ...raw.privacySettings }
+        : parseJsonSafe(raw.privacySettingsJson, defaultPrivacySettings()),
+    experienceLevel:
+      raw.experienceLevel === "Beginner" ||
+      raw.experienceLevel === "Intermediate" ||
+      raw.experienceLevel === "Systematic"
+        ? raw.experienceLevel
+        : "Beginner",
+    tradingStyle:
+      raw.tradingStyle === "Scalp" ||
+      raw.tradingStyle === "Intraday" ||
+      raw.tradingStyle === "Swing" ||
+      raw.tradingStyle === "Position"
+        ? raw.tradingStyle
+        : "Intraday",
+    preferredMarkets: Array.isArray(raw.preferredMarkets) && raw.preferredMarkets.length > 0
+      ? raw.preferredMarkets.map((s: unknown) => String(s))
+      : ["Crypto", "Forex"],
+    preferredPlatform:
+      raw.preferredPlatform === "TradingView" ||
+      raw.preferredPlatform === "MetaTrader" ||
+      raw.preferredPlatform === "Exness" ||
+      raw.preferredPlatform === "Bybit" ||
+      raw.preferredPlatform === "Binance"
+        ? raw.preferredPlatform
+        : "TradingView",
+    preferredAnalysisMode:
+      raw.preferredAnalysisMode === "ict_smc" ||
+      raw.preferredAnalysisMode === "ict_only" ||
+      raw.preferredAnalysisMode === "smc_only" ||
+      raw.preferredAnalysisMode === "traditional" ||
+      raw.preferredAnalysisMode === "all_combined"
+        ? raw.preferredAnalysisMode
+        : "ict_smc",
+    defaultRiskPct:
+      typeof raw.defaultRiskPct === "number" && Number.isFinite(raw.defaultRiskPct) ? raw.defaultRiskPct : 1.0,
+    startingCapitalUsd:
+      typeof raw.startingCapitalUsd === "number" && Number.isFinite(raw.startingCapitalUsd)
+        ? raw.startingCapitalUsd
+        : 100,
+    accountCurrency: typeof raw.accountCurrency === "string" && raw.accountCurrency ? raw.accountCurrency : "USD",
+    onboardingCompleted: Boolean(raw.onboardingCompleted),
+    authProvider,
+    hasPassword: raw.hasPassword ?? Boolean(passwordHash),
+    avatarUrl: typeof raw.avatarUrl === "string" ? raw.avatarUrl : undefined,
+    createdAt,
+    updatedAt,
+  };
+  syncUserPremiumState(rec);
+  return rec;
+}
+
 function sanitizeUser(rec: StoredUserRecord): UserProfile {
+  const downgraded = syncUserPremiumState(rec);
+  if (downgraded) {
+    rec.updatedAt = new Date().toISOString();
+    saveLocalState();
+    syncUserToConvex(rec);
+  }
   return {
     id: rec.id,
     email: rec.email,
@@ -462,7 +710,25 @@ function sanitizeUser(rec: StoredUserRecord): UserProfile {
     handle: rec.handle,
     bio: rec.bio,
     avatarColor: rec.avatarColor,
-    role: rec.role === "admin" ? "admin" : "member",
+    role: rec.role,
+    emailVerified: rec.emailVerified,
+    onboardingStep: rec.onboardingStep,
+    learningInterests: [...rec.learningInterests],
+    learningGoals: [...rec.learningGoals],
+    riskDisclosureAcceptedAt: rec.riskDisclosureAcceptedAt,
+    teamTitle: rec.teamTitle,
+    teamAvailability: rec.teamAvailability,
+    teamBio: rec.teamBio,
+    membershipTier: rec.membershipTier,
+    premiumStartedAt: rec.premiumStartedAt,
+    premiumExpiresAt: rec.premiumExpiresAt,
+    paystackCustomerCode: rec.paystackCustomerCode,
+    xpPoints: rec.xpPoints,
+    streakDays: rec.streakDays,
+    followedUserIds: [...rec.followedUserIds],
+    remindedClassIds: [...rec.remindedClassIds],
+    notificationSettings: { ...rec.notificationSettings },
+    privacySettings: { ...rec.privacySettings },
     experienceLevel: rec.experienceLevel,
     tradingStyle: rec.tradingStyle,
     preferredMarkets: [...rec.preferredMarkets],
@@ -504,7 +770,10 @@ function buildSessionTokenId(user: StoredUserRecord): string {
       e: user.email,
       n: user.displayName,
       h: user.handle,
-      r: user.role === "admin" ? "admin" : "member",
+      r: normalizeUserRole(user.role, { hasActivePremium: user.membershipTier === "premium" }),
+      v: user.emailVerified ? 1 : 0,
+      m: user.membershipTier === "premium" ? "premium" : "free",
+      pe: user.premiumExpiresAt || "",
       o: user.onboardingCompleted ? 1 : 0,
       c: user.startingCapitalUsd,
       x: Date.now() + 30 * 24 * 60 * 60 * 1000,
@@ -520,6 +789,9 @@ function parseSessionTokenClaims(tokenId: string): {
   displayName: string;
   handle: string;
   role: UserRole;
+  emailVerified: boolean;
+  membershipTier: "free" | "premium";
+  premiumExpiresAt?: string;
   onboardingCompleted: boolean;
   startingCapitalUsd: number;
   expiresMs: number;
@@ -536,17 +808,24 @@ function parseSessionTokenClaims(tokenId: string): {
       n?: string;
       h?: string;
       r?: string;
+      v?: number;
+      m?: string;
+      pe?: string;
       o?: number;
       c?: number;
       x?: number;
     };
     if (!parsed.u || !parsed.e || !parsed.x || !Number.isFinite(parsed.x)) return null;
+    const role = normalizeUserRole(parsed.r, { hasActivePremium: parsed.m === "premium" });
     return {
       userId: String(parsed.u),
       email: String(parsed.e).toLowerCase(),
-      displayName: String(parsed.n || parsed.e.split("@")[0] || "DPX Trader"),
-      handle: String(parsed.h || "trader"),
-      role: parsed.r === "admin" ? "admin" : "member",
+      displayName: String(parsed.n || parsed.e.split("@")[0] || "DPX Learner"),
+      handle: String(parsed.h || "learner"),
+      role,
+      emailVerified: parsed.v === 1 || isStaffRole(role),
+      membershipTier: parsed.m === "premium" || isStaffRole(role) ? "premium" : "free",
+      premiumExpiresAt: parsed.pe ? String(parsed.pe) : undefined,
       onboardingCompleted: Boolean(parsed.o),
       startingCapitalUsd:
         Number.isFinite(Number(parsed.c)) && Number(parsed.c) >= 15 ? Number(parsed.c) : 100,
@@ -582,7 +861,7 @@ function verifyTokenSignature(rawToken: string): string | null {
   return tokenId;
 }
 
-const AVATAR_PALETTE = ["#10B981", "#059669", "#14B8A6", "#22C55E", "#16A34A", "#34D399"];
+const AVATAR_PALETTE = ["#D6A63D", "#17C6B8", "#20B879", "#E6AD43", "#70A5FF", "#E05C65"];
 
 const SAFE_MODEL_SLUG_RE = /^[a-zA-Z0-9._:/-]{1,120}$/;
 
@@ -755,14 +1034,9 @@ function loadLocalState(): void {
     if (Array.isArray(raw.users)) {
       for (const u of raw.users) {
         if (u?.id && u?.email) {
-          usersById.set(u.id, {
-            ...u,
-            role: u.role === "admin" ? "admin" : "member",
-            passwordHash: typeof u.passwordHash === "string" ? u.passwordHash : "",
-            authProvider: u.authProvider ?? (u.passwordHash ? "password" : "google"),
-            hasPassword: u.hasPassword ?? Boolean(u.passwordHash),
-          });
-          userIdByEmail.set(String(u.email).toLowerCase(), u.id);
+          const normalized = normalizeStoredUser(u);
+          usersById.set(normalized.id, normalized);
+          userIdByEmail.set(normalized.email, normalized.id);
         }
       }
     }
@@ -930,7 +1204,27 @@ function syncUserToConvex(user: StoredUserRecord): void {
       handle: user.handle,
       bio: user.bio,
       avatarColor: user.avatarColor,
-      role: user.role === "admin" ? "admin" : "member",
+      role: user.role,
+      emailVerified: user.emailVerified,
+      emailVerificationCodeHash: user.emailVerificationCodeHash,
+      emailVerificationExpiresAt: user.emailVerificationExpiresAt,
+      onboardingStep: user.onboardingStep,
+      learningInterests: user.learningInterests,
+      learningGoals: user.learningGoals,
+      riskDisclosureAcceptedAt: user.riskDisclosureAcceptedAt,
+      teamTitle: user.teamTitle,
+      teamAvailability: user.teamAvailability,
+      teamBio: user.teamBio,
+      membershipTier: user.membershipTier,
+      premiumStartedAt: user.premiumStartedAt,
+      premiumExpiresAt: user.premiumExpiresAt,
+      paystackCustomerCode: user.paystackCustomerCode,
+      xpPoints: user.xpPoints,
+      streakDays: user.streakDays,
+      followedUserIds: user.followedUserIds,
+      remindedClassIds: user.remindedClassIds,
+      notificationSettingsJson: JSON.stringify(user.notificationSettings),
+      privacySettingsJson: JSON.stringify(user.privacySettings),
       experienceLevel: user.experienceLevel,
       tradingStyle: user.tradingStyle,
       preferredMarkets: user.preferredMarkets,
@@ -976,11 +1270,9 @@ export async function initMemoryStore(): Promise<void> {
     if (Array.isArray(remoteUsers)) {
       for (const u of remoteUsers) {
         if (u?.id && u?.email) {
-          usersById.set(u.id, {
-            ...u,
-            role: u.role === "admin" ? "admin" : "member",
-          });
-          userIdByEmail.set(u.email.toLowerCase(), u.id);
+          const normalized = normalizeStoredUser(u);
+          usersById.set(normalized.id, normalized);
+          userIdByEmail.set(normalized.email, normalized.id);
         }
       }
       ensureInitialAdminAssigned(true);
@@ -1202,14 +1494,149 @@ export function listWorkspaceUserIds(): string[] {
 
 // --- User Accounts, Auth & Onboarding ---
 
+export async function issueEmailVerificationCode(userId: string): Promise<{
+  emailSent: boolean;
+  requiresEmailProviderOrAdminVerify: boolean;
+  expiresAt: string;
+  detail: string;
+}> {
+  const rec = usersById.get(userId);
+  if (!rec) throw new Error("User account not found.");
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const codeHash = crypto.createHash("sha256").update(`${rec.id}:${code}`).digest("hex");
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+  rec.emailVerificationCodeHash = codeHash;
+  rec.emailVerificationExpiresAt = expiresAt;
+  rec.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(rec);
+
+  const resendKey = (process.env.RESEND_API_KEY || "").trim();
+  if (!resendKey) {
+    return {
+      emailSent: false,
+      requiresEmailProviderOrAdminVerify: true,
+      expiresAt,
+      detail:
+        "Email delivery requires RESEND_API_KEY in Secrets, or an Admin can verify your account in Admin Console.",
+    };
+  }
+
+  const fromAddr = (process.env.EMAIL_FROM || "DPX Trading Signals <onboarding@resend.dev>").trim();
+  const html = `
+    <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#08090B;color:#F5F5F5;border-radius:14px;border:1px solid #292D34">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.12em;color:#D6A63D;text-transform:uppercase">DPX · Learn. Analyse. Grow.</div>
+      <h2 style="margin:10px 0 12px;color:#F5F5F5;font-size:20px">Verify your DPX account</h2>
+      <p style="font-size:14px;line-height:1.6;color:#9299A3">Hi ${rec.displayName}, enter this 6-digit verification code in DPX to verify your email address (expires in 15 minutes):</p>
+      <div style="margin:20px 0;padding:16px;background:#111317;border:1px solid #D6A63D;border-radius:10px;text-align:center;font-family:monospace;font-size:28px;font-weight:700;letter-spacing:0.25em;color:#D6A63D">${code}</div>
+      <p style="font-size:12px;color:#9299A3">If you didn't request this code, you can ignore this email.</p>
+    </div>
+  `;
+
+  try {
+    const resp = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromAddr,
+        to: [rec.email],
+        subject: `${code} is your DPX verification code`,
+        html,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!resp.ok) {
+      return {
+        emailSent: false,
+        requiresEmailProviderOrAdminVerify: true,
+        expiresAt,
+        detail: `Resend returned ${resp.status}. You can retry sending or ask an Admin to verify your email.`,
+      };
+    }
+    return {
+      emailSent: true,
+      requiresEmailProviderOrAdminVerify: false,
+      expiresAt,
+      detail: `6-digit verification code sent to ${rec.email}.`,
+    };
+  } catch {
+    return {
+      emailSent: false,
+      requiresEmailProviderOrAdminVerify: true,
+      expiresAt,
+      detail: "Unable to dispatch verification email right now. Try resending or contact an Admin.",
+    };
+  }
+}
+
+export function verifyEmailCode(userId: string, code: string): UserProfile {
+  const rec = usersById.get(userId);
+  if (!rec) throw new Error("User account not found.");
+  if (rec.emailVerified) return sanitizeUser(rec);
+
+  const clean = code.replace(/\s+/g, "").trim();
+  if (!/^\d{6}$/.test(clean)) {
+    throw new Error("Enter the 6-digit numeric verification code.");
+  }
+  if (!rec.emailVerificationCodeHash || !rec.emailVerificationExpiresAt) {
+    throw new Error("No active verification code found. Request a new code.");
+  }
+  if (Date.parse(rec.emailVerificationExpiresAt) < Date.now()) {
+    throw new Error("Verification code has expired. Please request a new 6-digit code.");
+  }
+  const expectedHash = crypto.createHash("sha256").update(`${rec.id}:${clean}`).digest("hex");
+  const a = Buffer.from(expectedHash);
+  const b = Buffer.from(rec.emailVerificationCodeHash);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw new Error("Incorrect verification code.");
+  }
+
+  rec.emailVerified = true;
+  rec.emailVerificationCodeHash = undefined;
+  rec.emailVerificationExpiresAt = undefined;
+  rec.onboardingStep = Math.max(rec.onboardingStep, 10);
+  rec.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(rec);
+  return sanitizeUser(rec);
+}
+
+export function adminVerifyUserEmail(actingAdminId: string, targetUserId: string): UserProfile {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || !isExecutiveAdminRole(actor.role)) {
+    throw new Error("Executive admin privileges required.");
+  }
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) {
+    throw new Error("Target user account not found.");
+  }
+  target.emailVerified = true;
+  target.emailVerificationCodeHash = undefined;
+  target.emailVerificationExpiresAt = undefined;
+  target.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(target);
+  return sanitizeUser(target);
+}
+
 export function registerUser(params: {
   email: string;
   password: string;
   displayName: string;
+  experienceLevel?: UserProfile["experienceLevel"];
+  learningInterests?: string[];
+  learningGoals?: string[];
+  riskDisclosureAccepted?: boolean;
 }): { user: UserProfile; token: string } {
   const email = params.email.trim().toLowerCase();
   const password = params.password;
-  const displayName = params.displayName.trim() || email.split("@")[0] || "DPX Trader";
+  const displayName = params.displayName.trim() || email.split("@")[0] || "DPX Learner";
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error("Please enter a valid email address.");
@@ -1227,9 +1654,10 @@ export function registerUser(params: {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "")
     .slice(0, 16);
-  const handle = `${rawHandle || "trader"}${Math.floor(100 + Math.random() * 899)}`;
+  const handle = `${rawHandle || "learner"}${Math.floor(100 + Math.random() * 899)}`;
   const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
   const isFirstUser = getRealUsers().length === 0;
+  const assignedRole: UserRole = isFirstUser ? "super_admin" : "free_student";
 
   const userRec: StoredUserRecord = {
     id: userId,
@@ -1237,10 +1665,30 @@ export function registerUser(params: {
     passwordHash: hashPassword(password),
     displayName,
     handle,
-    bio: "Precision market analyst on DPX Trading Signals.",
+    bio: isFirstUser ? "DPX Founder & Platform Administrator." : "Learning structured market analysis on DPX.",
     avatarColor,
-    role: isFirstUser ? "admin" : "member",
-    experienceLevel: "Intermediate",
+    role: assignedRole,
+    emailVerified: isFirstUser,
+    onboardingStep: isFirstUser ? 10 : 9,
+    learningInterests:
+      Array.isArray(params.learningInterests) && params.learningInterests.length > 0
+        ? params.learningInterests.map((s) => String(s).trim()).filter(Boolean).slice(0, 8)
+        : ["Crypto", "Forex"],
+    learningGoals:
+      Array.isArray(params.learningGoals) && params.learningGoals.length > 0
+        ? params.learningGoals.map((s) => String(s).trim()).filter(Boolean).slice(0, 6)
+        : ["Learn trading fundamentals"],
+    riskDisclosureAcceptedAt: params.riskDisclosureAccepted ? now : undefined,
+    teamTitle: isFirstUser ? "Platform Owner" : undefined,
+    teamAvailability: isFirstUser ? "Online" : undefined,
+    membershipTier: isFirstUser ? "premium" : "free",
+    xpPoints: 50,
+    streakDays: 1,
+    followedUserIds: [],
+    remindedClassIds: [],
+    notificationSettings: defaultNotificationSettings(),
+    privacySettings: defaultPrivacySettings(),
+    experienceLevel: params.experienceLevel ?? "Beginner",
     tradingStyle: "Intraday",
     preferredMarkets: ["Crypto", "Forex"],
     preferredPlatform: "TradingView",
@@ -1385,6 +1833,7 @@ export function loginOrRegisterGoogleUser(params: {
 
   if (rec) {
     rec.googleSub = params.googleSub;
+    rec.emailVerified = true;
     if (params.avatarUrl) rec.avatarUrl = params.avatarUrl;
     if (!rec.displayName && params.displayName) rec.displayName = params.displayName;
     rec.authProvider = rec.passwordHash ? "both" : "google";
@@ -1394,14 +1843,15 @@ export function loginOrRegisterGoogleUser(params: {
   } else {
     isNewUser = true;
     const userId = `usr_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const cleanName = params.displayName.trim() || email.split("@")[0] || "DPX Trader";
+    const cleanName = params.displayName.trim() || email.split("@")[0] || "DPX Learner";
     const rawHandle = cleanName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "")
       .slice(0, 16);
-    const handle = `${rawHandle || "trader"}${Math.floor(100 + Math.random() * 899)}`;
+    const handle = `${rawHandle || "learner"}${Math.floor(100 + Math.random() * 899)}`;
     const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
     const isFirstUser = getRealUsers().length === 0;
+    const assignedRole: UserRole = isFirstUser ? "super_admin" : "free_student";
 
     rec = {
       id: userId,
@@ -1413,10 +1863,23 @@ export function loginOrRegisterGoogleUser(params: {
       hasPassword: false,
       displayName: cleanName.slice(0, 60),
       handle,
-      bio: "Precision market analyst on DPX Trading Signals.",
+      bio: isFirstUser ? "DPX Founder & Platform Administrator." : "Learning structured market analysis on DPX.",
       avatarColor,
-      role: isFirstUser ? "admin" : "member",
-      experienceLevel: "Intermediate",
+      role: assignedRole,
+      emailVerified: true,
+      onboardingStep: 10,
+      learningInterests: ["Crypto", "Forex"],
+      learningGoals: ["Learn trading fundamentals"],
+      teamTitle: isFirstUser ? "Platform Owner" : undefined,
+      teamAvailability: isFirstUser ? "Online" : undefined,
+      membershipTier: isFirstUser ? "premium" : "free",
+      xpPoints: 50,
+      streakDays: 1,
+      followedUserIds: [],
+      remindedClassIds: [],
+      notificationSettings: defaultNotificationSettings(),
+      privacySettings: defaultPrivacySettings(),
+      experienceLevel: "Beginner",
       tradingStyle: "Intraday",
       preferredMarkets: ["Crypto", "Forex"],
       preferredPlatform: "TradingView",
@@ -1493,16 +1956,21 @@ export function verifyAuthToken(rawToken: string): UserProfile | null {
 
   if (!user) {
     const now = new Date().toISOString();
-    user = {
+    const isFirstUser = getRealUsers().length === 0;
+    const resolvedRole = isFirstUser ? "super_admin" : claims.role;
+    user = normalizeStoredUser({
       id: claims.userId,
       email: claims.email,
       passwordHash: "",
       displayName: claims.displayName,
       handle: claims.handle,
-      bio: "Precision market analyst on DPX Trading Signals.",
+      bio: "Learning structured market analysis on DPX.",
       avatarColor: AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length],
-      role: claims.role === "admin" || getRealUsers().length === 0 ? "admin" : "member",
-      experienceLevel: "Intermediate",
+      role: resolvedRole,
+      emailVerified: claims.emailVerified,
+      membershipTier: claims.membershipTier,
+      premiumExpiresAt: claims.premiumExpiresAt,
+      experienceLevel: "Beginner",
       tradingStyle: "Intraday",
       preferredMarkets: ["Crypto", "Forex"],
       preferredPlatform: "TradingView",
@@ -1515,7 +1983,7 @@ export function verifyAuthToken(rawToken: string): UserProfile | null {
       hasPassword: false,
       createdAt: now,
       updatedAt: now,
-    };
+    });
     usersById.set(user.id, user);
     userIdByEmail.set(user.email, user.id);
     if (!workspacesByUser.has(user.id)) {
@@ -1552,6 +2020,16 @@ export function updateUserProfile(
       | "handle"
       | "bio"
       | "avatarColor"
+      | "avatarUrl"
+      | "onboardingStep"
+      | "learningInterests"
+      | "learningGoals"
+      | "riskDisclosureAcceptedAt"
+      | "teamTitle"
+      | "teamAvailability"
+      | "teamBio"
+      | "notificationSettings"
+      | "privacySettings"
       | "experienceLevel"
       | "tradingStyle"
       | "preferredMarkets"
@@ -1582,6 +2060,55 @@ export function updateUserProfile(
   }
   if (typeof patch.avatarColor === "string" && patch.avatarColor.trim()) {
     rec.avatarColor = patch.avatarColor.trim();
+  }
+  if (typeof patch.avatarUrl === "string") {
+    const cleanUrl = patch.avatarUrl.trim();
+    if (!cleanUrl) {
+      rec.avatarUrl = undefined;
+    } else if (/^(https:\/\/|http:\/\/|data:image\/)/i.test(cleanUrl)) {
+      rec.avatarUrl = cleanUrl.slice(0, 280_000);
+    }
+  }
+  if (typeof patch.onboardingStep === "number" && Number.isFinite(patch.onboardingStep)) {
+    rec.onboardingStep = Math.max(1, Math.min(11, Math.round(patch.onboardingStep)));
+  }
+  if (Array.isArray(patch.learningInterests)) {
+    rec.learningInterests = patch.learningInterests
+      .map((s) => String(s).trim())
+      .filter(Boolean)
+      .slice(0, 10);
+  }
+  if (Array.isArray(patch.learningGoals)) {
+    rec.learningGoals = patch.learningGoals
+      .map((s) => String(s).trim())
+      .filter(Boolean)
+      .slice(0, 8);
+  }
+  if (typeof patch.riskDisclosureAcceptedAt === "string" && patch.riskDisclosureAcceptedAt.trim()) {
+    rec.riskDisclosureAcceptedAt = patch.riskDisclosureAcceptedAt.trim();
+  }
+  if (isStaffRole(rec.role)) {
+    if (typeof patch.teamTitle === "string") rec.teamTitle = patch.teamTitle.trim().slice(0, 60) || undefined;
+    if (
+      patch.teamAvailability === "Online" ||
+      patch.teamAvailability === "Away" ||
+      patch.teamAvailability === "Offline"
+    ) {
+      rec.teamAvailability = patch.teamAvailability;
+    }
+    if (typeof patch.teamBio === "string") rec.teamBio = patch.teamBio.trim().slice(0, 240) || undefined;
+  }
+  if (patch.notificationSettings && typeof patch.notificationSettings === "object") {
+    rec.notificationSettings = {
+      ...rec.notificationSettings,
+      ...patch.notificationSettings,
+    };
+  }
+  if (patch.privacySettings && typeof patch.privacySettings === "object") {
+    rec.privacySettings = {
+      ...rec.privacySettings,
+      ...patch.privacySettings,
+    };
   }
   if (
     patch.experienceLevel === "Beginner" ||
@@ -1642,6 +2169,7 @@ export function updateUserProfile(
   }
   if (typeof patch.onboardingCompleted === "boolean") {
     rec.onboardingCompleted = patch.onboardingCompleted;
+    if (patch.onboardingCompleted) rec.onboardingStep = 11;
   }
   rec.updatedAt = new Date().toISOString();
 
@@ -1654,39 +2182,52 @@ export function completeUserOnboarding(
   userId: string,
   input: {
     displayName?: string;
+    handle?: string;
+    bio?: string;
+    avatarColor?: string;
+    avatarUrl?: string;
     experienceLevel?: UserProfile["experienceLevel"];
     tradingStyle?: UserProfile["tradingStyle"];
     preferredMarkets?: string[];
+    learningInterests?: string[];
+    learningGoals?: string[];
+    riskDisclosureAccepted?: boolean;
     preferredPlatform?: UserProfile["preferredPlatform"];
     preferredAnalysisMode?: UserProfile["preferredAnalysisMode"];
     defaultRiskPct?: number;
-    startingCapitalUsd: number;
+    startingCapitalUsd?: number;
     accountCurrency?: string;
   }
 ): { user: UserProfile; wallet: PaperWalletState; token?: string } {
-  const capital = Number(input.startingCapitalUsd);
-  if (!Number.isFinite(capital) || capital < 15) {
-    throw new Error("Starting wallet capital must be at least $15.00.");
-  }
+  const rawCapital = Number(input.startingCapitalUsd);
+  const capital = Number.isFinite(rawCapital) && rawCapital >= 15 ? rawCapital : 100;
 
   const user = updateUserProfile(userId, {
     displayName: input.displayName,
+    handle: input.handle,
+    bio: input.bio,
+    avatarColor: input.avatarColor,
+    avatarUrl: input.avatarUrl,
     experienceLevel: input.experienceLevel,
     tradingStyle: input.tradingStyle,
     preferredMarkets: input.preferredMarkets,
+    learningInterests: input.learningInterests,
+    learningGoals: input.learningGoals,
+    riskDisclosureAcceptedAt: input.riskDisclosureAccepted ? new Date().toISOString() : undefined,
     preferredPlatform: input.preferredPlatform,
     preferredAnalysisMode: input.preferredAnalysisMode,
     defaultRiskPct: input.defaultRiskPct ?? 1.0,
     startingCapitalUsd: capital,
     accountCurrency: input.accountCurrency || "USD",
     onboardingCompleted: true,
+    onboardingStep: 11,
   });
 
   const walletOut = runWithUserContext(userId, () =>
     updateWalletBalance({
       action: "reset",
       amountUsd: capital,
-      note: `Funded DPX Signal Wallet with $${capital.toFixed(2)} starting capital`,
+      note: `Funded DPX Paper Wallet with $${capital.toFixed(2)} starting capital`,
       source: "manual",
     })
   );
@@ -1921,6 +2462,7 @@ export function getStorageStatus() {
       twelvedata: Boolean((process.env.TWELVEDATA_API_KEY || "").trim()),
       googleOAuth: Boolean((process.env.GOOGLE_CLIENT_ID || "").trim() && (process.env.GOOGLE_CLIENT_SECRET || "").trim()),
       resendEmail: Boolean((process.env.RESEND_API_KEY || "").trim()),
+      paystack: Boolean((process.env.PAYSTACK_SECRET_KEY || "").trim()),
     },
   };
 }
@@ -3246,29 +3788,69 @@ export function updateAlertPreferences(
   return { ...prefs };
 }
 
-// --- Admin Role Governance & Directory Overview ---
+// --- Admin Role Governance, Membership, Team & Directory Overview ---
 
 function getRealUsers(): StoredUserRecord[] {
   return Array.from(usersById.values()).filter((u) => u.id !== DEFAULT_USER_ID);
 }
 
+export function getPlatformConvexSync(): {
+  dataDir: string;
+  convexClient: ConvexHttpClient | null;
+  fireConvexWrite: (op: () => Promise<unknown>) => void;
+} {
+  return {
+    dataDir: DATA_DIR,
+    convexClient,
+    fireConvexWrite,
+  };
+}
+
+export function getUserByIdUnsafe(userId: string): UserProfile | null {
+  const rec = usersById.get(userId);
+  return rec && rec.id !== DEFAULT_USER_ID ? sanitizeUser(rec) : null;
+}
+
+export function listAllUsersSanitized(): UserProfile[] {
+  return getRealUsers().map((u) => sanitizeUser(u));
+}
+
 export function ensureInitialAdminAssigned(syncChanged = true): StoredUserRecord | null {
   const realUsers = getRealUsers();
   if (realUsers.length === 0) return null;
+
   for (const u of realUsers) {
-    if (u.role !== "admin" && u.role !== "member") {
-      u.role = "member";
-    }
+    u.role = normalizeUserRole(u.role, { hasActivePremium: u.membershipTier === "premium" });
+    syncUserPremiumState(u);
   }
-  const existingAdmin = realUsers.find((u) => u.role === "admin");
-  if (existingAdmin) return existingAdmin;
+
+  const existingSuperOrExec = realUsers.find((u) => u.role === "super_admin")
+    ?? realUsers.find((u) => isExecutiveAdminRole(u.role));
+
+  if (existingSuperOrExec) {
+    if (existingSuperOrExec.role === "admin") {
+      existingSuperOrExec.role = "super_admin";
+      existingSuperOrExec.emailVerified = true;
+      existingSuperOrExec.membershipTier = "premium";
+      existingSuperOrExec.updatedAt = new Date().toISOString();
+      if (syncChanged) {
+        saveLocalState();
+        syncUserToConvex(existingSuperOrExec);
+      }
+    }
+    return existingSuperOrExec;
+  }
 
   const sorted = [...realUsers].sort(
     (a, b) => Date.parse(a.createdAt || "9999") - Date.parse(b.createdAt || "9999")
   );
   const firstUser = sorted[0];
   if (firstUser) {
-    firstUser.role = "admin";
+    firstUser.role = "super_admin";
+    firstUser.emailVerified = true;
+    firstUser.membershipTier = "premium";
+    firstUser.teamTitle = firstUser.teamTitle || "Platform Owner";
+    firstUser.teamAvailability = firstUser.teamAvailability || "Online";
     firstUser.updatedAt = new Date().toISOString();
     if (syncChanged) {
       saveLocalState();
@@ -3278,12 +3860,213 @@ export function ensureInitialAdminAssigned(syncChanged = true): StoredUserRecord
   return firstUser ?? null;
 }
 
+export function awardUserXp(userId: string, delta: number): UserProfile | null {
+  const rec = usersById.get(userId);
+  if (!rec || rec.id === DEFAULT_USER_ID) return null;
+  rec.xpPoints = Math.max(0, Math.round((rec.xpPoints || 0) + delta));
+  rec.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(rec);
+  return sanitizeUser(rec);
+}
+
+export function toggleFollowUser(userId: string, targetUserId: string): { followedUserIds: string[]; following: boolean } {
+  const rec = usersById.get(userId);
+  if (!rec) throw new Error("User not found.");
+  if (userId === targetUserId) throw new Error("You cannot follow yourself.");
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) throw new Error("Target member not found.");
+
+  const exists = rec.followedUserIds.includes(targetUserId);
+  if (exists) {
+    rec.followedUserIds = rec.followedUserIds.filter((id) => id !== targetUserId);
+  } else {
+    rec.followedUserIds = [...rec.followedUserIds, targetUserId];
+  }
+  rec.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(rec);
+  return { followedUserIds: [...rec.followedUserIds], following: !exists };
+}
+
+export function toggleClassReminder(userId: string, classId: string): { remindedClassIds: string[]; reminded: boolean } {
+  const rec = usersById.get(userId);
+  if (!rec) throw new Error("User not found.");
+  const exists = rec.remindedClassIds.includes(classId);
+  if (exists) {
+    rec.remindedClassIds = rec.remindedClassIds.filter((id) => id !== classId);
+  } else {
+    rec.remindedClassIds = [...rec.remindedClassIds, classId];
+  }
+  rec.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(rec);
+  return { remindedClassIds: [...rec.remindedClassIds], reminded: !exists };
+}
+
+export function activatePremiumForUser(
+  userId: string,
+  months = 1,
+  paystackCustomerCode?: string
+): UserProfile {
+  const rec = usersById.get(userId);
+  if (!rec || rec.id === DEFAULT_USER_ID) throw new Error("User account not found.");
+
+  const now = new Date();
+  const baseStartMs =
+    rec.premiumExpiresAt && Number.isFinite(Date.parse(rec.premiumExpiresAt)) && Date.parse(rec.premiumExpiresAt) > now.getTime()
+      ? Date.parse(rec.premiumExpiresAt)
+      : now.getTime();
+  const expires = new Date(baseStartMs + Math.max(1, months) * 30 * 24 * 60 * 60 * 1000);
+
+  if (!isStaffRole(rec.role)) {
+    rec.role = "premium_student";
+  }
+  rec.membershipTier = "premium";
+  if (!rec.premiumStartedAt) rec.premiumStartedAt = now.toISOString();
+  rec.premiumExpiresAt = expires.toISOString();
+  if (paystackCustomerCode) rec.paystackCustomerCode = paystackCustomerCode;
+  rec.updatedAt = now.toISOString();
+  saveLocalState();
+  syncUserToConvex(rec);
+  return sanitizeUser(rec);
+}
+
+export function revokePremiumForUser(actingAdminId: string, targetUserId: string): UserProfile {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || !isExecutiveAdminRole(actor.role)) {
+    throw new Error("Executive admin privileges required.");
+  }
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) {
+    throw new Error("Target user not found.");
+  }
+  if (!isStaffRole(target.role)) {
+    target.role = "free_student";
+    target.membershipTier = "free";
+  }
+  target.premiumExpiresAt = undefined;
+  target.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(target);
+  return sanitizeUser(target);
+}
+
+export interface TeamContactMember {
+  id: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  teamCategory: "CEO" | "Admin" | "Instructor" | "Support";
+  teamTitle: string;
+  availability: "Online" | "Away" | "Offline";
+  bio: string;
+  avatarColor: string;
+  avatarUrl?: string;
+}
+
+export function listTeamMembersPublic(): TeamContactMember[] {
+  const realUsers = getRealUsers();
+  const staff = realUsers.filter((u) => isStaffRole(u.role));
+  return staff
+    .map((u) => {
+      const cat: TeamContactMember["teamCategory"] =
+        u.role === "ceo"
+          ? "CEO"
+          : u.role === "instructor"
+            ? "Instructor"
+            : u.teamTitle?.toLowerCase().includes("support")
+              ? "Support"
+              : "Admin";
+      return {
+        id: u.id,
+        displayName: u.displayName,
+        handle: u.handle,
+        role: u.role,
+        teamCategory: cat,
+        teamTitle:
+          u.teamTitle ||
+          (u.role === "ceo"
+            ? "CEO & Head Strategist"
+            : u.role === "super_admin"
+              ? "Super Admin"
+              : u.role === "instructor"
+                ? "Academy Mentor"
+                : "DPX Admin Team"),
+        availability: u.teamAvailability || "Online",
+        bio: u.teamBio || u.bio,
+        avatarColor: u.avatarColor,
+        avatarUrl: u.avatarUrl,
+      };
+    })
+    .sort((a, b) => {
+      const order = { CEO: 0, Admin: 1, Instructor: 2, Support: 3 };
+      return order[a.teamCategory] - order[b.teamCategory];
+    });
+}
+
+export function getPublicMemberProfile(targetUserId: string, viewerId?: string) {
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) return null;
+  const safe = sanitizeUser(target);
+  const viewer = viewerId ? usersById.get(viewerId) : undefined;
+  const isSelf = viewerId === safe.id;
+  const isViewerStaff = viewer ? isStaffRole(viewer.role) : false;
+
+  if (!safe.privacySettings.showProfilePublicly && !isSelf && !isViewerStaff) {
+    return {
+      id: safe.id,
+      displayName: safe.displayName,
+      handle: safe.handle,
+      role: safe.role,
+      avatarColor: safe.avatarColor,
+      avatarUrl: safe.avatarUrl,
+      isPrivate: true,
+      allowDirectMessages: false,
+      xpPoints: 0,
+      streakDays: 0,
+      learningInterests: [],
+      bio: "This student has set their profile to private.",
+      isFollowing: Boolean(viewer?.followedUserIds.includes(safe.id)),
+      followersCount: 0,
+    };
+  }
+
+  const followersCount = getRealUsers().filter((u) => u.followedUserIds.includes(safe.id)).length;
+  return {
+    id: safe.id,
+    displayName: safe.displayName,
+    handle: safe.handle,
+    role: safe.role,
+    membershipTier: safe.membershipTier,
+    teamTitle: safe.teamTitle,
+    avatarColor: safe.avatarColor,
+    avatarUrl: safe.avatarUrl,
+    bio: safe.bio,
+    experienceLevel: safe.experienceLevel,
+    learningInterests: safe.learningInterests,
+    xpPoints: safe.xpPoints,
+    streakDays: safe.streakDays,
+    isPrivate: false,
+    allowDirectMessages: safe.privacySettings.allowDirectMessages || isStaffRole(safe.role),
+    isFollowing: Boolean(viewer?.followedUserIds.includes(safe.id)),
+    followersCount,
+    createdAt: safe.createdAt,
+  };
+}
+
 export interface AdminUserSummary {
   id: string;
   email: string;
   displayName: string;
   handle: string;
   role: UserRole;
+  emailVerified: boolean;
+  membershipTier: "free" | "premium";
+  premiumExpiresAt?: string;
+  teamTitle?: string;
+  teamAvailability?: "Online" | "Away" | "Offline";
+  xpPoints: number;
   authProvider: "password" | "google" | "both";
   avatarColor: string;
   avatarUrl?: string;
@@ -3306,8 +4089,13 @@ export interface AdminUserSummary {
 export interface AdminOverviewData {
   stats: {
     totalUsers: number;
+    staffCount: number;
     adminCount: number;
-    memberCount: number;
+    ceoCount: number;
+    instructorCount: number;
+    premiumStudentCount: number;
+    freeStudentCount: number;
+    verifiedCount: number;
     onboardedCount: number;
     totalCapitalManagedUsd: number;
     totalJournalTrades: number;
@@ -3319,8 +4107,8 @@ export interface AdminOverviewData {
 
 export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewData {
   const actor = usersById.get(actingAdminId);
-  if (!actor || actor.role !== "admin") {
-    throw new Error("Admin privileges required.");
+  if (!actor || !isStaffRole(actor.role)) {
+    throw new Error("Staff or admin privileges required.");
   }
   ensureInitialAdminAssigned(false);
   const realUsers = getRealUsers().sort(
@@ -3333,10 +4121,11 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
   let activeRadars = 0;
 
   const users: AdminUserSummary[] = realUsers.map((u) => {
+    const safe = sanitizeUser(u);
     const ws = getWorkspace(u.id);
     const walletBalanceUsd = Number((ws.walletState.balance || 0).toFixed(2));
     const startingCapitalUsd = Number(
-      (ws.walletState.startingBalance || u.startingCapitalUsd || 0).toFixed(2)
+      (ws.walletState.startingBalance || safe.startingCapitalUsd || 0).toFixed(2)
     );
     const netPnlUsd = Number(
       (ws.walletState.totalRealizedProfitUsd - ws.walletState.totalRealizedLossUsd).toFixed(2)
@@ -3352,18 +4141,24 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
     if (radarEnabled) activeRadars++;
 
     return {
-      id: u.id,
-      email: u.email,
-      displayName: u.displayName,
-      handle: u.handle,
-      role: u.role === "admin" ? "admin" : "member",
-      authProvider: u.authProvider ?? (u.passwordHash ? "password" : "google"),
-      avatarColor: u.avatarColor,
-      avatarUrl: u.avatarUrl,
-      onboardingCompleted: u.onboardingCompleted,
-      experienceLevel: u.experienceLevel,
-      tradingStyle: u.tradingStyle,
-      preferredPlatform: u.preferredPlatform,
+      id: safe.id,
+      email: safe.email,
+      displayName: safe.displayName,
+      handle: safe.handle,
+      role: safe.role,
+      emailVerified: safe.emailVerified,
+      membershipTier: safe.membershipTier,
+      premiumExpiresAt: safe.premiumExpiresAt,
+      teamTitle: safe.teamTitle,
+      teamAvailability: safe.teamAvailability,
+      xpPoints: safe.xpPoints,
+      authProvider: safe.authProvider ?? (u.passwordHash ? "password" : "google"),
+      avatarColor: safe.avatarColor,
+      avatarUrl: safe.avatarUrl,
+      onboardingCompleted: safe.onboardingCompleted,
+      experienceLevel: safe.experienceLevel,
+      tradingStyle: safe.tradingStyle,
+      preferredPlatform: safe.preferredPlatform,
       walletBalanceUsd,
       startingCapitalUsd,
       netPnlUsd,
@@ -3372,17 +4167,28 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
       notificationCount,
       radarEnabled,
       lastScanAt: ws.alertPreferences?.lastScanAt,
-      createdAt: u.createdAt,
-      updatedAt: u.updatedAt,
+      createdAt: safe.createdAt,
+      updatedAt: safe.updatedAt,
     };
   });
 
-  const adminCount = users.filter((u) => u.role === "admin").length;
+  const adminCount = users.filter((u) => u.role === "super_admin" || u.role === "admin").length;
+  const ceoCount = users.filter((u) => u.role === "ceo").length;
+  const instructorCount = users.filter((u) => u.role === "instructor").length;
+  const staffCount = users.filter((u) => isStaffRole(u.role)).length;
+  const premiumStudentCount = users.filter((u) => u.role === "premium_student").length;
+  const freeStudentCount = users.filter((u) => u.role === "free_student").length;
+
   return {
     stats: {
       totalUsers: users.length,
+      staffCount,
       adminCount,
-      memberCount: users.length - adminCount,
+      ceoCount,
+      instructorCount,
+      premiumStudentCount,
+      freeStudentCount,
+      verifiedCount: users.filter((u) => u.emailVerified).length,
       onboardedCount: users.filter((u) => u.onboardingCompleted).length,
       totalCapitalManagedUsd: Number(totalCapitalManagedUsd.toFixed(2)),
       totalJournalTrades,
@@ -3396,30 +4202,51 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
 export function setUserRoleByAdmin(
   actingAdminId: string,
   targetUserId: string,
-  nextRole: UserRole
+  nextRole: UserRole,
+  teamMeta?: { teamTitle?: string; teamAvailability?: "Online" | "Away" | "Offline"; teamBio?: string }
 ): { user: UserProfile; overview: AdminOverviewData } {
   const actor = usersById.get(actingAdminId);
-  if (!actor || actor.role !== "admin") {
-    throw new Error("Admin privileges required.");
+  if (!actor || !isExecutiveAdminRole(actor.role)) {
+    throw new Error("Executive admin privileges required.");
   }
-  if (nextRole !== "admin" && nextRole !== "member") {
-    throw new Error("Role must be 'admin' or 'member'.");
+  if (!ALL_USER_ROLES.includes(nextRole)) {
+    throw new Error(`Invalid role '${nextRole}'.`);
   }
   const target = usersById.get(targetUserId);
   if (!target || target.id === DEFAULT_USER_ID) {
     throw new Error("Target user account was not found.");
   }
-  if (target.id === actor.id && nextRole !== "admin") {
-    throw new Error("You cannot revoke your own admin privileges while signed in.");
+  if (target.id === actor.id && !isExecutiveAdminRole(nextRole)) {
+    throw new Error("You cannot remove your own executive admin privileges while signed in.");
   }
-  if (target.role === "admin" && nextRole === "member") {
-    const adminCount = getRealUsers().filter((u) => u.role === "admin").length;
-    if (adminCount <= 1) {
-      throw new Error("At least one admin must remain on DPX Trading Signals.");
+  if (target.role === "super_admin" && nextRole !== "super_admin") {
+    const superCount = getRealUsers().filter((u) => u.role === "super_admin").length;
+    if (superCount <= 1) {
+      throw new Error("At least one Super Admin must remain on DPX.");
     }
   }
 
   target.role = nextRole;
+  if (nextRole === "premium_student") {
+    target.membershipTier = "premium";
+    if (!target.premiumStartedAt) target.premiumStartedAt = new Date().toISOString();
+    if (!target.premiumExpiresAt) {
+      target.premiumExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    }
+  } else if (nextRole === "free_student") {
+    target.membershipTier = "free";
+    target.premiumExpiresAt = undefined;
+  } else {
+    target.membershipTier = "premium";
+    if (!target.teamAvailability) target.teamAvailability = "Online";
+  }
+
+  if (teamMeta) {
+    if (typeof teamMeta.teamTitle === "string") target.teamTitle = teamMeta.teamTitle.trim() || undefined;
+    if (teamMeta.teamAvailability) target.teamAvailability = teamMeta.teamAvailability;
+    if (typeof teamMeta.teamBio === "string") target.teamBio = teamMeta.teamBio.trim() || undefined;
+  }
+
   target.updatedAt = new Date().toISOString();
   saveLocalState();
   syncUserToConvex(target);
@@ -3429,5 +4256,6 @@ export function setUserRoleByAdmin(
     overview: getAdminOverviewForAdmin(actingAdminId),
   };
 }
+
 
 

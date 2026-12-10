@@ -1,0 +1,1142 @@
+DPX — COMPLETE PLATFORM UI TRANSFORMATION
+
+PROJECT OBJECTIVE
+
+Transform the existing DPX Trading Signals application into a complete, premium financial education, AI-powered trading intelligence and learning community platform.
+
+The new DPX experience should take inspiration from the attached UI reference image and the overall mobile experience of ForXers.
+
+However, DO NOT copy ForXers' interface directly.
+
+Create a distinctive DPX identity, original layouts, original components, custom navigation, unique visual details and a recognisable design language.
+
+The attached DPX reference image should guide:
+
+- Overall visual direction.
+- Mobile layout.
+- Dark interface.
+- Onboarding presentation.
+- Cards and component styling.
+- Navigation structure.
+- Content hierarchy.
+- Premium membership presentation.
+- Community and messaging experiences.
+
+The objective is to make DPX feel like a professionally designed financial education and community application rather than a traditional trading signals website.
+
+---
+
+PHASE 1: AUDIT THE EXISTING APPLICATION
+
+Before modifying anything:
+
+1. Inspect the entire existing codebase.
+2. Understand the current architecture and framework.
+3. Identify all existing pages and components.
+4. Inspect authentication and account management.
+5. Inspect the database schema.
+6. Identify all existing APIs and external integrations.
+7. Understand how the existing AI analysis engine works.
+8. Identify existing admin functionality.
+9. Inspect existing subscription and payment functionality, if any.
+10. Identify existing features that must be preserved.
+
+CRITICAL:
+
+Do not rebuild DPX from scratch.
+
+Do not delete working features.
+
+Do not replace the existing AI analysis engine with a mock implementation.
+
+Do not remove existing integrations.
+
+Do not overwrite database structures unnecessarily.
+
+Preserve existing functionality and improve the application incrementally.
+
+If an existing feature needs architectural changes, implement them carefully while maintaining backward compatibility.
+
+---
+
+PHASE 2: DPX DESIGN SYSTEM
+
+Use the attached reference image as the visual starting point.
+
+Visual direction
+
+Create a premium, modern, mobile-first interface.
+
+The application should feel like a combination of:
+
+- A premium financial education platform.
+- A modern social community.
+- An AI-powered market intelligence application.
+- A professional learning environment.
+
+Colour direction
+
+Use a distinctive DPX colour system.
+
+Suggested palette:
+
+- Primary background: #08090B
+- Secondary background: #111317
+- Card background: #15181D
+- Elevated surface: #1C2026
+- Primary accent: #D6A63D
+- Secondary accent: #17C6B8
+- Main text: #F5F5F5
+- Secondary text: #9299A3
+- Borders: #292D34
+- Success: #20B879
+- Warning: #E6AD43
+- Error: #E05C65
+
+Gold should establish DPX's premium identity.
+
+Teal can be used for selected interactive elements, AI features and active navigation states.
+
+Avoid excessive gradients, excessive glowing effects, unnecessary animations and generic AI-generated styling.
+
+Support both dark and light themes, with dark mode as the default.
+
+Typography
+
+Use a clean, modern font such as Inter, Manrope or a suitable equivalent.
+
+Establish clear hierarchy between:
+
+- Page headings.
+- Section headings.
+- Card titles.
+- Descriptions.
+- Labels.
+- Financial information.
+
+Component styling
+
+Use:
+
+- Carefully rounded cards.
+- Consistent spacing.
+- Subtle borders.
+- Elegant icons.
+- Clean bottom navigation.
+- Attractive profile pictures.
+- Proper empty states.
+- Loading skeletons.
+- Clear buttons.
+- Smooth but restrained transitions.
+
+The mobile experience must be exceptionally polished.
+
+Do not simply shrink a desktop interface to fit a phone.
+
+---
+
+PHASE 3: COMPLETE ONBOARDING EXPERIENCE
+
+Build a proper onboarding journey for new students.
+
+The onboarding should introduce DPX, collect useful learning preferences, explain important policies and create an account.
+
+Avoid unnecessarily collecting sensitive personal information.
+
+SCREEN 1 — SPLASH SCREEN
+
+Create a branded DPX opening screen.
+
+Include:
+
+- DPX logo.
+- Brand animation.
+- Tagline: Learn. Analyse. Grow.
+- Dark premium background.
+- Subtle market-inspired visual details.
+
+After loading, proceed to the welcome experience.
+
+SCREEN 2 — WELCOME
+
+Headline:
+
+"Your Journey Into Smarter Market Education Starts Here."
+
+Description:
+
+"Learn financial markets, understand trading strategies, access AI-powered market intelligence and grow alongside a community of learners."
+
+Buttons:
+
+- Get Started
+- Already have an account? Sign In
+
+SCREEN 3 — ONBOARDING INTRODUCTION
+
+Use three onboarding slides.
+
+Slide 1:
+Title: Learn With Confidence
+
+Description:
+"Access structured courses, expert insights and practical financial education."
+
+Slide 2:
+Title: Understand Market Intelligence
+
+Description:
+"Explore AI-powered analysis, trading concepts and market insights."
+
+Slide 3:
+Title: Grow With A Community
+
+Description:
+"Connect with learners, access mentorship and develop your knowledge."
+
+Include:
+
+- Illustration or visual artwork.
+- Progress indicators.
+- Next button.
+- Skip option.
+- Get Started button on the final slide.
+
+SCREEN 4 — LEARNING EXPERIENCE
+
+Ask:
+
+"What best describes your experience?"
+
+Options:
+
+- Completely new to trading.
+- Beginner.
+- Intermediate.
+- Advanced.
+
+SCREEN 5 — LEARNING INTERESTS
+
+Ask:
+
+"What would you like to learn?"
+
+Allow multiple selections:
+
+- Forex.
+- Cryptocurrency.
+- Technical Analysis.
+- ICT Concepts.
+- Smart Money Concepts.
+- Risk Management.
+- Trading Psychology.
+- AI Market Analysis.
+
+SCREEN 6 — LEARNING GOALS
+
+Ask:
+
+"What are you hoping to achieve with DPX?"
+
+Options:
+
+- Understand financial markets.
+- Learn trading strategies.
+- Improve my market analysis.
+- Understand AI-powered market insights.
+- Develop better financial decision-making skills.
+
+SCREEN 7 — IMPORTANT INFORMATION
+
+Present clear educational and financial risk disclosures.
+
+Explain that:
+
+- Financial markets involve risk.
+- Market analysis and signals are not guarantees.
+- AI-generated analysis can be incorrect.
+- Educational content should not be treated as guaranteed financial returns.
+- Students should understand the risks before making financial decisions.
+
+Require acknowledgement before continuing.
+
+SCREEN 8 — CREATE ACCOUNT
+
+Include:
+
+- Full name.
+- Email address.
+- Password.
+- Confirm password.
+- Terms and Privacy Policy acknowledgement.
+
+Optional:
+
+- Google sign-in, if already supported or properly integrated.
+
+Buttons:
+
+- Create Account.
+- Sign In.
+
+Include proper password validation and error handling.
+
+SCREEN 9 — EMAIL VERIFICATION
+
+Show a verification screen.
+
+Include:
+
+- Email address.
+- Verification instructions.
+- Resend verification option.
+- Change email option.
+
+Do not grant access to restricted account functionality until the required verification is completed.
+
+SCREEN 10 — PROFILE SETUP
+
+Allow students to:
+
+- Upload a profile picture.
+- Choose a username.
+- Add a short biography.
+- Review their learning interests.
+
+Provide a Skip option for optional profile information.
+
+SCREEN 11 — WELCOME TO DPX
+
+Display:
+
+"Welcome to DPX."
+
+"Your journey to understanding the financial markets starts here."
+
+Button:
+"Explore DPX"
+
+Then take the student to the Home Dashboard.
+
+Persist onboarding progress so students do not have to repeat completed steps.
+
+---
+
+PHASE 4: STUDENT APPLICATION
+
+Create a consistent five-item bottom navigation for mobile.
+
+1. Home
+2. Community
+3. Signals
+4. Academy
+5. Challenges
+
+Keep the navigation visible where appropriate.
+
+Additional features should be accessible through the relevant sections, profile menu or a clearly organised More page.
+
+SCREEN 12 — HOME DASHBOARD
+
+Create a personalised dashboard.
+
+Include:
+
+Header
+
+- Student profile picture.
+- Greeting.
+- Notification icon.
+- Settings icon.
+
+Membership card
+
+Show:
+
+- Current membership.
+- Membership status.
+- Upgrade button for free members.
+- Expiry information for premium members.
+
+Quick access
+
+Create attractive shortcuts to:
+
+- Signals.
+- Academy.
+- Community.
+- DPX AI.
+
+Upcoming classes
+
+Display:
+
+- Instructor.
+- Class title.
+- Date and time.
+- Remind Me button.
+- Details button.
+
+Market education overview
+
+Display selected market information and educational updates.
+
+Featured learning content
+
+Show:
+
+- Recommended lessons.
+- Recently published courses.
+- Educational videos.
+
+Community activity
+
+Show:
+
+- Trending discussions.
+- Recent announcements.
+- Featured student contributions.
+
+DPX announcements
+
+Display important updates from administrators.
+
+Make the dashboard dynamic using real application data.
+
+---
+
+PHASE 5: COMMUNITY
+
+SCREEN 13 — COMMUNITY HOME
+
+Create a modern community interface.
+
+Include categories such as:
+
+- General Community.
+- New Students Lounge.
+- Learning Discussions.
+- Market Education.
+- Admin Announcements.
+- Success Stories.
+- Premium Community.
+
+Each community space should have:
+
+- Name.
+- Description.
+- Member count.
+- Latest activity.
+- Unread messages.
+- Appropriate access permissions.
+
+SCREEN 14 — COMMUNITY CHAT
+
+Build a proper messaging interface.
+
+Include:
+
+- Member avatars.
+- Message bubbles.
+- Sender names.
+- Timestamps.
+- Replies.
+- Reactions.
+- Image attachments where permitted.
+- Message composer.
+- Unread indicators.
+- Pinned announcements.
+
+Support real-time messaging using the existing infrastructure where possible.
+
+Include appropriate moderation and reporting tools.
+
+SCREEN 15 — MEMBER PROFILES
+
+Students should be able to view member profiles.
+
+Include:
+
+- Profile picture.
+- Username.
+- Biography.
+- Membership badge where appropriate.
+- Learning achievements.
+- Published educational posts.
+- Follow or message options where permitted.
+
+Protect private information.
+
+---
+
+PHASE 6: SIGNALS CENTRE
+
+SCREEN 16 — SIGNALS HOME
+
+Create a premium Signals Centre.
+
+Include:
+
+- Latest published signals.
+- Signal categories.
+- Asset/instrument.
+- Publication date.
+- Signal status.
+- Admin-approved analysis.
+
+Allow filtering by available instrument categories.
+
+FREE MEMBERSHIP EXPERIENCE
+
+Free students can access the Signals page.
+
+However, premium signal information must be locked.
+
+Display signal cards with:
+
+- Visible instrument.
+- Publication time.
+- General analysis preview.
+- Blurred or locked premium information.
+- Premium membership badge.
+- Unlock Premium button.
+
+Do not expose locked information through API responses, HTML, client-side state or browser inspection.
+
+Implement access restrictions on the backend.
+
+PREMIUM MEMBERSHIP EXPERIENCE
+
+Premium members can access the full published signal information.
+
+Where applicable, display:
+
+- Instrument.
+- Direction.
+- Entry information.
+- Stop-loss information.
+- Take-profit information.
+- Risk/reward.
+- Relevant timeframe.
+- Market context.
+- ICT evidence.
+- SMC evidence.
+- Publication time.
+- Signal status.
+- Admin's explanation.
+
+Make it clear that published signals are educational market analysis, not guaranteed outcomes.
+
+SCREEN 17 — SIGNAL DETAILS
+
+Build a dedicated signal details page.
+
+Include:
+
+- Complete approved analysis.
+- Relevant chart.
+- Key market levels.
+- Explanation of the setup.
+- Invalidation conditions.
+- Publication timestamp.
+- Signal status.
+- Educational discussion.
+
+Do not allow students to access private AI conversations or unpublished analysis.
+
+---
+
+PHASE 7: DPX ACADEMY
+
+SCREEN 18 — ACADEMY HOME
+
+Create a professional course platform.
+
+Include:
+
+- Featured courses.
+- Continue Learning.
+- Free Courses.
+- Premium Courses.
+- Course categories.
+- Popular lessons.
+- Learning progress.
+
+SCREEN 19 — COURSE DETAILS
+
+Display:
+
+- Course title.
+- Instructor.
+- Course description.
+- Level.
+- Course modules.
+- Lesson count.
+- Course access status.
+- Enrolment button.
+
+SCREEN 20 — VIDEO LESSON PLAYER
+
+Create a polished learning interface.
+
+Include:
+
+- Video player.
+- Lesson title.
+- Lesson description.
+- Course module list.
+- Previous and next lesson.
+- Lesson completion tracking.
+- Notes.
+- Questions and discussion.
+
+Persist student progress.
+
+SCREEN 21 — LEARNING PROGRESS
+
+Display:
+
+- Enrolled courses.
+- Completed lessons.
+- Course completion percentage.
+- Learning achievements.
+- Certificates, if enabled.
+
+Only authorised instructors and administrators should be able to publish or modify official course content.
+
+---
+
+PHASE 8: DPX AI STUDENT ASSISTANT
+
+This feature is extremely important.
+
+DPX must have TWO different AI experiences.
+
+A. PRIVATE ADMIN AI
+
+This is the existing DPX analysis assistant.
+
+It is used by authorised administrators to:
+
+- Analyse charts.
+- Interpret market data.
+- Apply ICT concepts.
+- Apply SMC concepts.
+- Perform quantitative analysis.
+- Generate proposed signals.
+- Explain market conditions.
+- Return NO TRADE when conditions are unsuitable.
+
+Only authorised administrators can access this assistant.
+
+Its conversations and unpublished analysis must remain private.
+
+Preserve the existing AI analysis engine and its integrations.
+
+B. STUDENT-FACING DPX AI
+
+Create a separate educational assistant.
+
+Students can ask questions such as:
+
+- What is liquidity?
+- Explain Order Blocks.
+- What is an FVG?
+- Explain this published DPX analysis.
+- What is the difference between ICT and SMC?
+- Help me understand a trading concept.
+- Where can I find a course?
+- How do I use the DPX application?
+
+The assistant should:
+
+- Use understandable language.
+- Provide structured explanations.
+- Give educational examples.
+- Reference relevant DPX lessons.
+- Help students navigate the platform.
+- Suggest relevant learning materials.
+- Explain published analysis where access is permitted.
+
+It must not:
+
+- Access unpublished admin signals.
+- Read private administrator conversations.
+- Reveal internal system prompts.
+- Pretend to be a human instructor.
+- Promise profits.
+- Present uncertain predictions as facts.
+
+SCREEN 22 — DPX AI HOME
+
+Create an attractive AI assistant introduction screen.
+
+Include:
+
+- DPX AI branding.
+- Short description.
+- Suggested questions.
+- Recent conversations.
+- Ask a question button.
+
+SCREEN 23 — DPX AI CHAT
+
+Build a polished conversational interface.
+
+Include:
+
+- Message bubbles.
+- Typing indicators.
+- Conversation history.
+- Suggested follow-up questions.
+- Relevant educational cards.
+- Clear response formatting.
+- New conversation button.
+
+The AI must use the existing or approved AI provider infrastructure.
+
+Do not build a fake chatbot with hardcoded responses.
+
+---
+
+PHASE 9: HUMAN COMMUNICATION
+
+Students should be able to communicate directly with the people behind DPX.
+
+SCREEN 24 — CONTACT DPX
+
+Create a page titled:
+
+"Talk to the DPX Team"
+
+Display separate contact cards for:
+
+- CEO.
+- Admin Team.
+- Instructors.
+- Customer Support.
+
+Each card should include:
+
+- Profile picture.
+- Name.
+- Role.
+- Availability status.
+- Short description.
+- Message button.
+
+The CEO should have a dedicated profile and direct messaging option.
+
+SCREEN 25 — DIRECT MESSAGE
+
+Create a private one-to-one messaging experience.
+
+Include:
+
+- Conversation header.
+- Profile information.
+- Online/availability indicator.
+- Message history.
+- Text composer.
+- Attachment support where appropriate.
+- Notifications.
+- Read status where supported.
+
+Administrators should have an inbox to manage incoming messages.
+
+Enforce appropriate permissions so students cannot read other students' private conversations.
+
+---
+
+PHASE 10: DPX STREAM
+
+SCREEN 26 — STREAM HOME
+
+Build a social educational video experience.
+
+Include:
+
+- For You.
+- Following.
+- Educational.
+- Trending.
+
+Use vertical video cards or a full-screen video feed.
+
+Support:
+
+- Likes.
+- Comments.
+- Sharing.
+- Creator profiles.
+- Follow functionality.
+- Reporting.
+- Content moderation.
+
+Allow authorised administrators, instructors and approved creators to publish content.
+
+Do not make the interface a direct copy of ForXers.
+
+---
+
+PHASE 11: CHALLENGES
+
+SCREEN 27 — CHALLENGES HOME
+
+Create an engaging challenges section.
+
+Include:
+
+- Active challenges.
+- Upcoming challenges.
+- Completed challenges.
+- Learning tasks.
+- Quiz competitions.
+- Educational leaderboards.
+
+SCREEN 28 — LEADERBOARD
+
+Display categories such as:
+
+- Learning consistency.
+- Lessons completed.
+- Quiz achievements.
+- Community contributions.
+- Most improved students.
+
+Avoid rewarding reckless financial risk-taking or encouraging students to compete by taking larger financial positions.
+
+---
+
+PHASE 12: MEMBERSHIP AND PAYMENTS
+
+SCREEN 29 — PREMIUM MEMBERSHIP
+
+Create a beautiful premium upgrade page.
+
+Explain the benefits of membership.
+
+Include:
+
+- Full published signal access.
+- Premium Academy courses.
+- Exclusive learning materials.
+- Premium community access.
+- Advanced DPX learning tools.
+- Additional mentorship access where included.
+
+Display:
+
+- Monthly subscription.
+- Price.
+- Membership duration.
+- Renewal terms.
+- Payment button.
+
+Use the existing payment infrastructure if available.
+
+Do not invent successful payments.
+
+Membership should only activate after payment has been verified by the backend.
+
+SCREEN 30 — SUBSCRIPTION MANAGEMENT
+
+Students should be able to view:
+
+- Current membership.
+- Payment history.
+- Subscription status.
+- Expiry date.
+- Renewal information.
+- Upgrade or renewal options.
+
+When a subscription expires:
+
+- Remove premium access.
+- Preserve the student's account.
+- Preserve learning progress.
+- Preserve permitted conversation history.
+- Return premium signal details to their locked state.
+
+---
+
+PHASE 13: PROFILE AND SETTINGS
+
+SCREEN 31 — STUDENT PROFILE
+
+Include:
+
+- Profile picture.
+- Name.
+- Username.
+- Membership badge.
+- Biography.
+- Learning progress.
+- Achievements.
+- Enrolled courses.
+- Community activity.
+
+SCREEN 32 — SETTINGS
+
+Include:
+
+- Edit profile.
+- Account security.
+- Notifications.
+- Theme selection.
+- Privacy.
+- Password management.
+- Subscription.
+- Help and support.
+- Terms and policies.
+- Sign out.
+
+---
+
+PHASE 14: ADMIN DASHBOARD
+
+The admin dashboard is a separate experience from the student application.
+
+Create a professional responsive administration interface.
+
+ADMIN MODULES
+
+1. Overview
+
+- Total students.
+- Free members.
+- Premium members.
+- Active subscriptions.
+- Recent registrations.
+- Recent payments.
+- Community activity.
+
+2. Private AI Analysis Workspace
+
+Preserve and integrate the existing DPX AI engine.
+
+Administrators should be able to:
+
+- Enter an instrument.
+- Upload a chart.
+- Request AI analysis.
+- View ICT analysis.
+- View SMC analysis.
+- Review quantitative indicators.
+- View proposed entry and invalidation levels where appropriate.
+- Receive NO TRADE when conditions do not align.
+
+3. Signal Management
+
+Allow authorised administrators to:
+
+- Review proposed AI analysis.
+- Edit educational explanations.
+- Approve signals.
+- Reject signals.
+- Publish signals.
+- Update signal status.
+- Archive signals.
+
+Only approved signals can appear in the student application.
+
+4. Course Management
+
+- Create courses.
+- Upload videos.
+- Create modules.
+- Add lessons.
+- Set free or premium access.
+- Assign instructors.
+- Monitor learning progress.
+
+5. Community Management
+
+- Create discussion spaces.
+- Manage members.
+- Moderate posts.
+- Pin announcements.
+- Remove inappropriate content.
+
+6. Direct Messages
+
+- View incoming student support requests.
+- Reply to students.
+- Assign conversations to authorised staff.
+- Mark conversations as resolved.
+
+7. Membership Management
+
+- View students.
+- View subscriptions.
+- Verify payments.
+- Manage membership access.
+- Review membership history.
+
+8. Content Management
+
+- Manage DPX Stream.
+- Publish announcements.
+- Manage success stories.
+- Manage educational resources.
+
+9. Analytics
+
+- Student engagement.
+- Course completion.
+- Subscription performance.
+- Community activity.
+- Signal publication history.
+
+---
+
+PHASE 15: ROLES AND PERMISSIONS
+
+Implement proper role-based access control.
+
+Required roles:
+
+1. Super Admin.
+2. Admin.
+3. CEO.
+4. Instructor.
+5. Premium Student.
+6. Free Student.
+
+The Super Admin should control role assignment and critical platform permissions.
+
+The AI analysis workspace must only be available to specifically authorised administrative roles.
+
+The student-facing AI must operate independently from the private analysis assistant.
+
+Premium access must be enforced server-side.
+
+Do not rely on frontend visibility restrictions alone.
+
+---
+
+PHASE 16: TECHNICAL REQUIREMENTS
+
+1. Preserve existing application architecture where practical.
+2. Reuse existing authentication.
+3. Reuse existing database tables where appropriate.
+4. Avoid duplicate data structures.
+5. Build reusable components.
+6. Maintain responsive layouts.
+7. Support mobile, tablet and desktop.
+8. Implement proper loading states.
+9. Implement error handling.
+10. Implement empty states.
+11. Implement real-time messaging where supported.
+12. Protect private API endpoints.
+13. Enforce backend membership permissions.
+14. Protect administrative routes.
+15. Maintain secure file uploads.
+16. Implement notification infrastructure.
+17. Avoid hardcoded demonstration data in production.
+18. Use actual database records and API integrations.
+19. Maintain existing integrations.
+20. Test all important user journeys.
+
+---
+
+PHASE 17: IMPLEMENTATION STRATEGY
+
+Do not attempt to implement everything in one uncontrolled update.
+
+Work in these stages:
+
+STAGE 1:
+
+- Existing application audit.
+- Design system.
+- Splash screen.
+- Onboarding.
+- Authentication.
+- Student profile setup.
+
+STAGE 2:
+
+- Student navigation.
+- Home dashboard.
+- Community.
+- Messaging.
+- Notifications.
+
+STAGE 3:
+
+- Signals Centre.
+- Premium access restrictions.
+- Signal details.
+- Existing DPX AI integration.
+
+STAGE 4:
+
+- Academy.
+- Course management.
+- Video lessons.
+- Learning progress.
+
+STAGE 5:
+
+- Student AI assistant.
+- CEO messaging.
+- Admin messaging.
+- Support inbox.
+
+STAGE 6:
+
+- DPX Stream.
+- Challenges.
+- Leaderboards.
+- Achievements.
+
+STAGE 7:
+
+- Membership.
+- Payment integration.
+- Subscription management.
+
+STAGE 8:
+
+- Complete admin dashboard.
+- Analytics.
+- Permission testing.
+- Security testing.
+- Mobile optimisation.
+
+After each stage:
+
+- Test the implementation.
+- Verify existing features still work.
+- Fix regressions.
+- Confirm database operations.
+- Check mobile responsiveness.
+
+Do not proceed blindly if a stage breaks existing functionality.
+
+---
+
+FINAL DESIGN INSTRUCTION
+
+The attached reference image is the primary visual direction.
+
+Use its overall premium dark mobile experience as inspiration.
+
+However, create an original DPX product identity.
+
+DPX must not look like a ForXers reskin.
+
+Do not reproduce their exact cards, layouts, icons, typography, colours or branding.
+
+The finished experience should feel like a distinct, premium application that could stand alongside established financial education platforms.
+
+The most important principle:
+
+DPX is not just a place where students receive trading signals.
+
+It is a place where students can learn about financial markets, understand AI-powered analysis, access educational resources, communicate with experienced people, ask questions, develop their knowledge and grow within a community.
+
+Build a cohesive ecosystem where every feature works together.
+
+First audit the existing codebase, then present the proposed implementation plan before making major changes.

@@ -1,48 +1,59 @@
 import React, { useEffect, useState } from "react";
 import {
   Activity,
+  Award,
   Bell,
+  BookOpen,
   BookOpenCheck,
-  Brain,
-  CandlestickChart,
   Compass,
   Cpu,
-  FlaskConical,
-  History,
+  Crown,
+  GraduationCap,
+  Home,
+  LayoutGrid,
   Loader2,
   LogOut,
-  Menu,
-  MessageSquarePlus,
+  MessageSquare,
   Moon,
+  Play,
   ShieldCheck,
+  Sparkles,
   Sun,
-  Trash2,
-  UserCheck,
-  Wallet,
+  User as UserIcon,
+  Users,
   X,
 } from "lucide-react";
 import {
   clearAuthToken,
   fetchJsonWithWarmup,
+  formatRoleLabel,
   getAuthToken,
+  isClientExecutiveAdmin,
+  isClientPremium,
+  isClientStaffRole,
   setAuthToken,
   setStoredAiRouting,
 } from "./apiClient";
+import { AcademyView } from "./components/AcademyView";
 import { AdminView } from "./components/AdminView";
 import { AiRoutingModal } from "./components/AiRoutingModal";
 import { AuthView } from "./components/AuthView";
 import { BacktestView } from "./components/BacktestView";
+import { ChallengesView } from "./components/ChallengesView";
+import { CommunityView } from "./components/CommunityView";
 import { DpxLogo } from "./components/DpxLogo";
-import { IctAnalysisView } from "./components/IctAnalysisView";
+import { HomeDashboardView } from "./components/HomeDashboardView";
 import { LandingPage } from "./components/LandingPage";
-import { MemoryView } from "./components/MemoryView";
+import { MembershipView } from "./components/MembershipView";
 import { NotificationCenter, NotificationToast } from "./components/NotificationCenter";
 import { OnboardingFlow } from "./components/OnboardingFlow";
 import { PaperJournalView } from "./components/PaperJournalView";
-import { ProfilePortfolioView } from "./components/ProfilePortfolioView";
-import { QuantStudioView } from "./components/QuantStudioView";
-import { ReportsHistoryView } from "./components/ReportsHistoryView";
-import { UnifiedAiStudio } from "./components/UnifiedAiStudio";
+import { PreAuthOnboarding, PreAuthOnboardingData } from "./components/PreAuthOnboarding";
+import { ProfileSettingsView } from "./components/ProfileSettingsView";
+import { SignalsCentreView } from "./components/SignalsCentreView";
+import { StreamView } from "./components/StreamView";
+import { StudentAiView } from "./components/StudentAiView";
+import { TeamAndMessagesView } from "./components/TeamAndMessagesView";
 import {
   AgentSession,
   AiProviderStatusResponse,
@@ -55,6 +66,7 @@ import {
   LiveReadinessReport,
   MemoryStorageStatus,
   PaperWalletState,
+  PlatformViewTab,
   RadarScanSummary,
   RadarStatusSnapshot,
   TradeNotification,
@@ -62,37 +74,57 @@ import {
   UserProfile,
 } from "./types";
 
-type NavSection =
-  | "studio"
-  | "ict"
-  | "backtest"
-  | "reports"
-  | "journal"
-  | "memory"
-  | "quant"
-  | "portfolio"
-  | "admin";
-
 const NAV_ITEMS: Array<{
-  id: NavSection;
+  id: PlatformViewTab;
   label: string;
+  group: "main" | "tools" | "account";
   icon: React.ComponentType<{ className?: string }>;
-  adminOnly?: boolean;
+  staffOnly?: boolean;
 }> = [
-  { id: "studio", label: "DPX Signal Studio", icon: CandlestickChart },
-  { id: "ict", label: "ICT Market & Signals", icon: Compass },
-  { id: "backtest", label: "Backtest Lab", icon: Activity },
-  { id: "reports", label: "Analysis Reports", icon: History },
-  { id: "journal", label: "Paper Journal", icon: BookOpenCheck },
-  { id: "memory", label: "AI Memory", icon: Brain },
-  { id: "quant", label: "Quant Studio", icon: FlaskConical },
-  { id: "portfolio", label: "Profile & Portfolio", icon: UserCheck },
-  { id: "admin", label: "Admin Console", icon: ShieldCheck, adminOnly: true },
+  { id: "home", label: "Home", group: "main", icon: Home },
+  { id: "community", label: "Community", group: "main", icon: Users },
+  { id: "signals", label: "Signals", group: "main", icon: Compass },
+  { id: "academy", label: "DPX Academy", group: "main", icon: GraduationCap },
+  { id: "challenges", label: "Challenges", group: "main", icon: Award },
+  { id: "dpx_ai", label: "DPX AI", group: "main", icon: Sparkles },
+  { id: "stream", label: "DPX Stream", group: "main", icon: Play },
+  { id: "team_dm", label: "DPX Team & DMs", group: "main", icon: MessageSquare },
+  { id: "journal", label: "Paper Journal", group: "tools", icon: BookOpenCheck },
+  { id: "backtest", label: "Backtest Lab", group: "tools", icon: Activity },
+  { id: "membership", label: "Membership", group: "account", icon: Crown },
+  { id: "profile", label: "Profile & Settings", group: "account", icon: UserIcon },
+  { id: "admin", label: "Admin Console", group: "account", icon: ShieldCheck, staffOnly: true },
 ];
 
+const MOBILE_BAR_TABS: Array<{
+  id: "home" | "community" | "signals" | "academy";
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "home", label: "Home", icon: Home },
+  { id: "community", label: "Community", icon: Users },
+  { id: "signals", label: "Signals", icon: Compass },
+  { id: "academy", label: "Academy", icon: BookOpen },
+];
+
+function readPreAuthStorage(): PreAuthOnboardingData | null {
+  try {
+    const raw = sessionStorage.getItem("dpx_pre_onboarding");
+    if (!raw) return null;
+    return JSON.parse(raw) as PreAuthOnboardingData;
+  } catch {
+    return null;
+  }
+}
+
 export const App: React.FC = () => {
-  const [nav, setNav] = useState<NavSection>("studio");
-  const [mobileMenu, setMobileMenu] = useState(false);
+  const [nav, setNav] = useState<PlatformViewTab>("home");
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [navContext, setNavContext] = useState<{
+    spaceId?: string;
+    courseId?: string;
+    threadId?: string;
+  }>({});
 
   const [dark, setDark] = useState<boolean>(() => {
     try {
@@ -109,6 +141,14 @@ export const App: React.FC = () => {
       return "";
     }
   });
+  const [pendingPaystackRef, setPendingPaystackRef] = useState<string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("paystack_ref")?.trim() || "";
+    } catch {
+      return "";
+    }
+  });
+
   const [authBooting, setAuthBooting] = useState<boolean>(() => {
     try {
       if (window.location.hash.startsWith("#dpx_oauth=")) return true;
@@ -118,19 +158,33 @@ export const App: React.FC = () => {
     return Boolean(getAuthToken());
   });
   const [oauthError, setOauthError] = useState<string | null>(null);
-  const [unauthView, setUnauthView] = useState<"landing" | "auth">(() =>
+  const [unauthView, setUnauthView] = useState<"landing" | "onboarding" | "auth">(() =>
     initialResetToken ? "auth" : "landing"
   );
   const [authInitialMode, setAuthInitialMode] = useState<"login" | "register">("register");
+  const [preAuthData, setPreAuthData] = useState<PreAuthOnboardingData | null>(() =>
+    readPreAuthStorage()
+  );
+  const [verificationNotice, setVerificationNotice] = useState<AuthResponse["verification"] | null>(
+    null
+  );
   const [user, setUser] = useState<UserProfile | null>(null);
 
+  // Clean URL query params on mount
   useEffect(() => {
-    if (!initialResetToken) return;
-    setUnauthView("auth");
     try {
       const url = new URL(window.location.href);
+      let changed = false;
       if (url.searchParams.has("reset_token")) {
         url.searchParams.delete("reset_token");
+        setUnauthView("auth");
+        changed = true;
+      }
+      if (url.searchParams.has("paystack_ref")) {
+        url.searchParams.delete("paystack_ref");
+        changed = true;
+      }
+      if (changed) {
         window.history.replaceState({}, "", url.pathname + url.search + url.hash);
       }
     } catch {
@@ -138,17 +192,37 @@ export const App: React.FC = () => {
     }
   }, [initialResetToken]);
 
+  useEffect(() => {
+    if (pendingPaystackRef && user?.onboardingCompleted) {
+      setNav("membership");
+    }
+  }, [pendingPaystackRef, user?.onboardingCompleted]);
+
+  // Student + Executive Admin shared/private state
   const [accountBalance, setAccountBalance] = useState<number>(100);
   const [wallet, setWallet] = useState<PaperWalletState | null>(null);
   const [liveReadiness, setLiveReadiness] = useState<LiveReadinessReport | null>(null);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [journalStats, setJournalStats] = useState<JournalStats>({
+    totalLogged: 0,
+    openTrades: 0,
+    closedTrades: 0,
+    winRate: 0,
+    expectancyPct: 0,
+    alignedWinRate: 0,
+    totalWaits: 0,
+    savedByWait: 0,
+  });
 
+  // Executive Admin Private AI Studio state
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
-  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [memories, setMemories] = useState<TradingMemory[]>([]);
   const [storageStatus, setStorageStatus] = useState<MemoryStorageStatus | null>(null);
   const [aiProvidersStatus, setAiProvidersStatus] = useState<AiProviderStatusResponse | null>(null);
   const [aiModalOpen, setAiModalOpen] = useState(false);
+
+  // Notifications & Trade Radar
   const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
   const [notifications, setNotifications] = useState<TradeNotification[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
@@ -163,16 +237,6 @@ export const App: React.FC = () => {
     timeframe: string;
     key: number;
   } | null>(null);
-  const [journalStats, setJournalStats] = useState<JournalStats>({
-    totalLogged: 0,
-    openTrades: 0,
-    closedTrades: 0,
-    winRate: 0,
-    expectancyPct: 0,
-    alignedWinRate: 0,
-    totalWaits: 0,
-    savedByWait: 0,
-  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -191,16 +255,12 @@ export const App: React.FC = () => {
       ? NAV_ITEMS.find((n) => n.id === nav)?.label
       : undefined;
     document.title = activeLabel
-      ? `${activeLabel} — DPX Trading Signals`
-      : "DPX Trading Signals — Institutional AI & ICT Signal Studio";
-    const currentUrl = window.location.origin + window.location.pathname;
-    const canonical = document.querySelector('link[rel="canonical"]');
-    if (canonical) canonical.setAttribute("href", currentUrl);
-    const ogUrl = document.querySelector('meta[property="og:url"]');
-    if (ogUrl) ogUrl.setAttribute("content", currentUrl);
+      ? `${activeLabel} — DPX`
+      : "DPX — Trading, Learning & Growth";
   }, [nav, user?.onboardingCompleted]);
 
-  const loadMemories = async () => {
+  const loadMemories = async (roleOverride?: UserProfile["role"]) => {
+    if (!isClientExecutiveAdmin(roleOverride ?? user?.role)) return;
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/memories");
       if (!ok) return;
@@ -225,13 +285,16 @@ export const App: React.FC = () => {
     }
   };
 
-  const loadJournal = async () => {
+  const loadJournal = async (roleOverride?: UserProfile["role"]) => {
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/journal");
       if (!ok) return;
       setJournalEntries(data.entries || []);
       if (data.stats) setJournalStats(data.stats);
-      await Promise.all([loadMemories(), loadWallet()]);
+      await Promise.all([
+        isClientExecutiveAdmin(roleOverride ?? user?.role) ? loadMemories(roleOverride) : Promise.resolve(),
+        loadWallet(),
+      ]);
     } catch {
       // ignore transient failure
     }
@@ -251,57 +314,22 @@ export const App: React.FC = () => {
     await loadJournal();
   };
 
-  const commitSidebarBalance = async (newBalance: number) => {
-    const safeBalance = Math.max(15, newBalance);
-    if (!Number.isFinite(safeBalance)) return;
-    setAccountBalance(safeBalance);
+  const reloadAllState = async (roleOverride?: UserProfile["role"]) => {
+    const isExec = isClientExecutiveAdmin(roleOverride ?? user?.role);
     try {
-      const { ok, data } = await fetchJsonWithWarmup("/api/wallet/balance", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "set_balance",
-          amountUsd: safeBalance,
-          note: "Updated wallet capital from sidebar",
-        }),
-      });
-      if (ok && data.wallet) {
-        setWallet(data.wallet);
-        setAccountBalance(data.wallet.balance);
-        if (data.liveReadiness) setLiveReadiness(data.liveReadiness);
-      }
-    } catch {
-      // non-fatal
-    }
-  };
-
-  const reloadAllState = async () => {
-    try {
-      const [sRes, jRes, mRes, wRes, aiRes, nRes, cRes] = await Promise.all([
-        fetchJsonWithWarmup("/api/agent-sessions"),
+      const [jRes, wRes, nRes, cRes, sRes, mRes, aiRes] = await Promise.all([
         fetchJsonWithWarmup("/api/journal"),
-        fetchJsonWithWarmup("/api/memories"),
         fetchJsonWithWarmup("/api/wallet"),
-        fetchJsonWithWarmup("/api/ai-providers"),
         fetchJsonWithWarmup("/api/notifications"),
         fetchJsonWithWarmup("/api/connections"),
+        isExec ? fetchJsonWithWarmup("/api/agent-sessions") : Promise.resolve(null),
+        isExec ? fetchJsonWithWarmup("/api/memories") : Promise.resolve(null),
+        isExec ? fetchJsonWithWarmup("/api/ai-providers") : Promise.resolve(null),
       ]);
-      if (sRes.ok) {
-        const list: AgentSession[] = sRes.data.sessions || [];
-        setSessions(list);
-        if (list.length > 0) {
-          setActiveSessionId((prev) => (prev && list.some((s) => s.id === prev) ? prev : list[0].id));
-        } else {
-          setActiveSessionId("");
-        }
-      }
+
       if (jRes.ok) {
         setJournalEntries(jRes.data.entries || []);
         if (jRes.data.stats) setJournalStats(jRes.data.stats);
-      }
-      if (mRes.ok) {
-        setMemories(mRes.data.memories || []);
-        if (mRes.data.status) setStorageStatus(mRes.data.status);
       }
       if (wRes.ok) {
         if (wRes.data.wallet) {
@@ -309,13 +337,6 @@ export const App: React.FC = () => {
           setAccountBalance(wRes.data.wallet.balance);
         }
         if (wRes.data.liveReadiness) setLiveReadiness(wRes.data.liveReadiness);
-      }
-      if (aiRes.ok && aiRes.data?.providers) {
-        const aiData = aiRes.data as AiProviderStatusResponse;
-        setAiProvidersStatus(aiData);
-        if (aiData.routing) {
-          setStoredAiRouting(aiData.routing);
-        }
       }
       if (nRes.ok) {
         setNotifications(nRes.data.notifications || []);
@@ -325,6 +346,26 @@ export const App: React.FC = () => {
       }
       if (cRes.ok && cRes.data?.integrations) {
         setHasResendEmail(Boolean(cRes.data.integrations.resendEmail));
+      }
+      if (sRes?.ok) {
+        const list: AgentSession[] = sRes.data.sessions || [];
+        setSessions(list);
+        if (list.length > 0) {
+          setActiveSessionId((prev) => (prev && list.some((s) => s.id === prev) ? prev : list[0].id));
+        } else {
+          setActiveSessionId("");
+        }
+      }
+      if (mRes?.ok) {
+        setMemories(mRes.data.memories || []);
+        if (mRes.data.status) setStorageStatus(mRes.data.status);
+      }
+      if (aiRes?.ok && aiRes.data?.providers) {
+        const aiData = aiRes.data as AiProviderStatusResponse;
+        setAiProvidersStatus(aiData);
+        if (aiData.routing) {
+          setStoredAiRouting(aiData.routing);
+        }
       }
     } catch {
       // ignore transient failure
@@ -396,7 +437,7 @@ export const App: React.FC = () => {
         }
         if (data.liveReadiness) setLiveReadiness(data.liveReadiness);
         if (data.user.onboardingCompleted) {
-          await reloadAllState();
+          await reloadAllState(data.user.role);
         }
       } catch {
         if (!cancelled) {
@@ -414,28 +455,49 @@ export const App: React.FC = () => {
 
   const handleAuthenticated = async (payload: AuthResponse) => {
     setUser(payload.user);
+    setVerificationNotice(payload.verification ?? null);
     if (payload.wallet) {
       setWallet(payload.wallet);
       setAccountBalance(payload.wallet.balance);
     }
     if (payload.liveReadiness) setLiveReadiness(payload.liveReadiness);
-    setNav("studio");
+    setNav(pendingPaystackRef ? "membership" : "home");
     if (payload.user.onboardingCompleted) {
-      await reloadAllState();
+      await reloadAllState(payload.user.role);
     }
   };
 
   const handleOnboardingCompleted = async (payload: AuthResponse) => {
     setUser(payload.user);
+    setVerificationNotice(null);
     if (payload.wallet) {
       setWallet(payload.wallet);
       setAccountBalance(payload.wallet.balance);
     }
     if (payload.liveReadiness) setLiveReadiness(payload.liveReadiness);
-    setNav("studio");
-    await reloadAllState();
+    setNav(pendingPaystackRef ? "membership" : "home");
+    await reloadAllState(payload.user.role);
   };
 
+  // Real-time Platform SSE (Signals, Community, DMs, Stream, Announcements)
+  useEffect(() => {
+    if (!user || !user.onboardingCompleted) return;
+    const token = getAuthToken();
+    if (!token || typeof EventSource === "undefined") return;
+
+    const es = new EventSource(`/api/platform/stream?token=${encodeURIComponent(token)}`);
+    es.onmessage = (evt) => {
+      try {
+        const payload = JSON.parse(evt.data);
+        window.dispatchEvent(new CustomEvent("dpx:platform-event", { detail: payload }));
+      } catch {
+        // ignore keepalive payloads
+      }
+    };
+    return () => es.close();
+  }, [user?.id, user?.onboardingCompleted]);
+
+  // Notifications & Radar SSE
   useEffect(() => {
     if (!user || !user.onboardingCompleted) return;
     const token = getAuthToken();
@@ -469,24 +531,9 @@ export const App: React.FC = () => {
           toastTimer = setTimeout(() => {
             setToastNotif((curr) => (curr?.id === incoming.id ? null : curr));
           }, 8000);
-
-          if (
-            alertPrefs?.browserPushEnabled &&
-            typeof window !== "undefined" &&
-            "Notification" in window &&
-            Notification.permission === "granted"
-          ) {
-            try {
-              new Notification(`DPX ${incoming.bias} Signal: ${incoming.symbol}`, {
-                body: `${incoming.action} (${incoming.timeframe.toUpperCase()} · ${incoming.confidenceScore}%) — ${incoming.message}`,
-              });
-            } catch {
-              // ignore desktop notification failure in sandboxed iframes
-            }
-          }
         }
       } catch {
-        // ignore malformed keepalive payloads
+        // ignore keepalive payloads
       }
     };
 
@@ -494,16 +541,17 @@ export const App: React.FC = () => {
       if (toastTimer) clearTimeout(toastTimer);
       es.close();
     };
-  }, [user?.id, user?.onboardingCompleted, alertPrefs?.browserPushEnabled]);
+  }, [user?.id, user?.onboardingCompleted]);
 
   const handleLogout = async () => {
     try {
       await fetchJsonWithWarmup("/api/auth/logout", { method: "POST" });
     } catch {
-      // ignore network errors on signout
+      // ignore signout network errors
     }
     clearAuthToken();
     setUser(null);
+    setVerificationNotice(null);
     setWallet(null);
     setLiveReadiness(null);
     setSessions([]);
@@ -517,13 +565,29 @@ export const App: React.FC = () => {
     setLastScanSummary(null);
     setToastNotif(null);
     setNotifDrawerOpen(false);
+    setMoreSheetOpen(false);
     setUnauthView("landing");
-    setMobileMenu(false);
   };
 
+  const handleNavigate = (
+    tab: PlatformViewTab,
+    context?: { spaceId?: string; courseId?: string; threadId?: string }
+  ) => {
+    if (tab === "admin" && !isClientStaffRole(user?.role)) {
+      setNav("home");
+      setMoreSheetOpen(false);
+      return;
+    }
+    setNav(tab);
+    setNavContext(context || {});
+    setMoreSheetOpen(false);
+  };
+
+  // --- Executive Admin Private AI Studio Helpers ---
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? null;
 
   const handleCreateSession = async () => {
+    if (!isClientExecutiveAdmin(user?.role)) return;
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/agent-sessions", {
         method: "POST",
@@ -534,8 +598,6 @@ export const App: React.FC = () => {
       const created: AgentSession = data.session;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
-      setNav("studio");
-      setMobileMenu(false);
     } catch {
       // ignore transient failure
     }
@@ -543,6 +605,7 @@ export const App: React.FC = () => {
 
   const handleDeleteSession = async (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!isClientExecutiveAdmin(user?.role)) return;
     try {
       const { ok } = await fetchJsonWithWarmup(`/api/agent-sessions/${sessionId}`, {
         method: "DELETE",
@@ -605,7 +668,9 @@ export const App: React.FC = () => {
     await loadJournal();
   };
 
+  // Notification handlers
   const handleScanMarketsNow = async () => {
+    if (!isClientExecutiveAdmin(user?.role)) return;
     setRadarScanning(true);
     try {
       const { ok, data } = await fetchJsonWithWarmup("/api/notifications/scan-now", {
@@ -673,8 +738,12 @@ export const App: React.FC = () => {
 
   const handleInspectNotifChart = (symbol: string, timeframe: string) => {
     setNotifDrawerOpen(false);
-    setIctFocusTarget({ symbol, timeframe, key: Date.now() });
-    setNav("ict");
+    if (isClientExecutiveAdmin(user?.role)) {
+      setIctFocusTarget({ symbol, timeframe, key: Date.now() });
+      setNav("admin");
+    } else {
+      setNav("signals");
+    }
   };
 
   const handleLogAlertToJournal = async (n: TradeNotification) => {
@@ -694,7 +763,7 @@ export const App: React.FC = () => {
         entryZone: n.entryZone || "Live market trigger",
         stopLoss: n.stopLoss || "See chart invalidation",
         takeProfit: n.takeProfit || "See liquidity target",
-        holdingPeriod: `${n.timeframe.toUpperCase()} Autonomous Radar`,
+        holdingPeriod: `${n.timeframe.toUpperCase()} Alert`,
         riskUsd: Number(((accountBalance * riskPctVal) / 100).toFixed(2)),
         outcome: "OPEN",
         pnlPct: 0,
@@ -702,32 +771,51 @@ export const App: React.FC = () => {
       }),
     });
     if (!ok) {
-      throw new Error(data.detail || "Failed to log radar signal to Paper Journal");
+      throw new Error(data.detail || "Failed to log signal to Paper Journal");
     }
     await loadJournal();
   };
 
-  // Auth loading state
+  // Boot spinner
   if (authBooting) {
     return (
-      <div className="min-h-[100dvh] bg-white text-neutral-950 dark:bg-black dark:text-neutral-100 flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-neutral-50 text-neutral-950 dark:bg-dpx-bg dark:text-neutral-100 flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-4">
-          <DpxLogo size="lg" />
-          <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
-            Restoring your encrypted DPX workspace...
+          <DpxLogo size="lg" stacked />
+          <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-dpx-muted">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-gold" />
+            Restoring your DPX workspace...
           </div>
         </div>
       </div>
     );
   }
 
-  // Unauthenticated Landing / Auth views
+  // Unauthenticated Funnel: Landing -> Pre-Auth Onboarding (Screens 1-7) -> Auth (Screen 8)
   if (!user) {
+    if (unauthView === "onboarding") {
+      return (
+        <PreAuthOnboarding
+          dark={dark}
+          onToggleTheme={() => setDark((d) => !d)}
+          onBackToLanding={() => setUnauthView("landing")}
+          onSignIn={() => {
+            setAuthInitialMode("login");
+            setUnauthView("auth");
+          }}
+          onCompletePreAuth={(data) => {
+            setPreAuthData(data);
+            setAuthInitialMode("register");
+            setUnauthView("auth");
+          }}
+        />
+      );
+    }
     if (unauthView === "auth") {
       return (
         <AuthView
           initialMode={authInitialMode}
+          preAuthData={preAuthData}
           initialResetToken={initialResetToken}
           onConsumeResetToken={() => setInitialResetToken("")}
           initialOAuthError={oauthError}
@@ -743,6 +831,7 @@ export const App: React.FC = () => {
       <LandingPage
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
+        onStartOnboarding={() => setUnauthView("onboarding")}
         onOpenAuth={(mode) => {
           setAuthInitialMode(mode);
           setUnauthView("auth");
@@ -751,20 +840,25 @@ export const App: React.FC = () => {
     );
   }
 
-  // Multi-step onboarding gate
+  // Post-Auth Gate (Screens 9-11: Email Verification, Profile Setup, Welcome)
   if (!user.onboardingCompleted) {
     return (
       <OnboardingFlow
         user={user}
+        verificationNotice={verificationNotice}
+        onUserUpdated={(updated) => setUser(updated)}
         onCompleted={handleOnboardingCompleted}
         onLogout={handleLogout}
       />
     );
   }
 
-  const currentTitle = NAV_ITEMS.find((n) => n.id === nav)?.label ?? "DPX Signal Studio";
-  const riskPct = user.defaultRiskPct || 1;
-  const riskDollarValue = ((accountBalance * riskPct) / 100).toFixed(2);
+  const isStaff = isClientStaffRole(user.role);
+  const isExec = isClientExecutiveAdmin(user.role);
+  const isPremium = isClientPremium(user);
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.staffOnly || isStaff);
+  const currentTitle = visibleNavItems.find((n) => n.id === nav)?.label ?? "Home";
+
   const initials = (user.displayName || user.email || "DP")
     .split(/\s+/)
     .map((p) => p[0])
@@ -772,335 +866,192 @@ export const App: React.FC = () => {
     .join("")
     .toUpperCase();
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full">
-      <div className="px-4 py-3.5 border-b border-neutral-200 dark:border-neutral-900 flex items-center justify-between">
-        <DpxLogo size="sm" showSubtitle subtitle="Signal Terminal" />
-        <button
-          type="button"
-          onClick={() => setMobileMenu(false)}
-          className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer"
-          aria-label="Close navigation"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Prominent New Analysis Button */}
-      <div className="p-3 pb-1">
-        <button
-          type="button"
-          onClick={handleCreateSession}
-          className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-neutral-950 hover:bg-neutral-800 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/20 dark:border dark:border-emerald-500/30 text-sm font-medium text-white dark:text-emerald-300 transition cursor-pointer"
-        >
-          <MessageSquarePlus className="w-4 h-4 text-emerald-400" />
-          New Analysis
-        </button>
-      </div>
-
-      <div className="p-3 space-y-1">
-        {NAV_ITEMS.filter((item) => !item.adminOnly || user.role === "admin").map((item) => {
+  const renderNavGroup = (group: "main" | "tools" | "account", title?: string) => {
+    const items = visibleNavItems.filter((i) => i.group === group);
+    if (items.length === 0) return null;
+    return (
+      <div className="space-y-1">
+        {title && (
+          <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-dpx-muted">
+            {title}
+          </div>
+        )}
+        {items.map((item) => {
           const Icon = item.icon;
           const active = nav === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                setNav(item.id);
-                setMobileMenu(false);
-              }}
-              className={`w-full min-h-[40px] flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition cursor-pointer ${
+              onClick={() => handleNavigate(item.id)}
+              className={`w-full min-h-[40px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap ${
                 active
-                  ? "bg-neutral-950 text-white dark:bg-neutral-900 dark:text-emerald-400 dark:border dark:border-neutral-800"
-                  : "text-neutral-700 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900/70 dark:hover:text-neutral-100"
+                  ? "bg-dpx-gold text-black font-semibold"
+                  : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
               }`}
             >
               <span className="flex items-center gap-2.5 truncate">
-                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-emerald-400" : ""}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-gold"}`} />
                 <span className="truncate">{item.label}</span>
               </span>
               {item.id === "journal" && journalStats.totalLogged > 0 && (
-                <span className="text-xs font-mono tabular-nums opacity-75">
+                <span className={`text-xs font-mono tabular-nums ${active ? "text-black/80" : "text-neutral-400"}`}>
                   {journalStats.totalLogged}
                 </span>
               )}
-              {item.id === "memory" && memories.length > 0 && (
-                <span className="text-xs font-mono tabular-nums opacity-75">
-                  {memories.length}
+              {item.id === "membership" && !isPremium && (
+                <span className={`text-[10px] font-mono font-bold ${active ? "text-black" : "text-dpx-gold"}`}>
+                  ₦5k
                 </span>
               )}
             </button>
           );
         })}
       </div>
-
-      {/* Recent Chats */}
-      <div className="px-4 pt-3 pb-1.5 border-t border-neutral-200 dark:border-neutral-900 flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-500">
-          Your History
-        </span>
-        <span className="text-[11px] font-mono tabular-nums text-neutral-400 dark:text-neutral-600">
-          {sessions.length}
-        </span>
-      </div>
-      <div className="flex-1 overflow-y-auto px-3 space-y-1">
-        {sessions.map((s) => {
-          const isSelected = activeSession?.id === s.id && nav === "studio";
-          return (
-            <div
-              key={s.id}
-              onClick={() => {
-                setActiveSessionId(s.id);
-                setNav("studio");
-                setMobileMenu(false);
-              }}
-              className={`group w-full min-h-[36px] flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition ${
-                isSelected
-                  ? "bg-neutral-200/80 dark:bg-neutral-900 text-neutral-950 dark:text-white font-semibold"
-                  : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900/60"
-              }`}
-            >
-              <span className="truncate">{s.title}</span>
-              <button
-                type="button"
-                onClick={(e) => handleDeleteSession(s.id, e)}
-                aria-label={`Delete ${s.title}`}
-                className="opacity-75 lg:opacity-0 lg:group-hover:opacity-100 p-1.5 rounded hover:bg-neutral-300 dark:hover:bg-neutral-800 text-neutral-500 hover:text-rose-500 transition cursor-pointer shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Wallet & Capital Footer */}
-      <div className="p-3 border-t border-neutral-200 dark:border-neutral-900 space-y-2 text-xs">
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => {
-              setNav("portfolio");
-              setMobileMenu(false);
-            }}
-            className="inline-flex items-center gap-1.5 text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white font-medium cursor-pointer"
-          >
-            <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            Capital (USD)
-          </button>
-          {wallet && (
-            <span
-              className={`font-mono tabular-nums font-semibold ${
-                wallet.netPnlUsd >= 0
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-rose-600 dark:text-rose-400"
-              }`}
-            >
-              {wallet.netPnlUsd >= 0 ? "+" : ""}${wallet.netPnlUsd.toFixed(2)}
-            </span>
-          )}
-        </div>
-        <input
-          type="number"
-          min={15}
-          step={5}
-          value={accountBalance}
-          onChange={(e) => {
-            const val = Number(e.target.value);
-            if (Number.isFinite(val)) {
-              setAccountBalance(val);
-            }
-          }}
-          onBlur={(e) => {
-            const val = Number(e.target.value);
-            if (Number.isFinite(val) && (!wallet || Math.max(15, val) !== wallet.balance)) {
-              void commitSidebarBalance(val);
-            }
-          }}
-          className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-800 bg-white dark:bg-black text-sm sm:text-xs font-mono tabular-nums text-neutral-950 dark:text-neutral-100 focus:outline-none focus:border-emerald-500"
-        />
-        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-          <span>
-            {riskPct}% Risk = ${riskDollarValue}
-          </span>
-          {liveReadiness && (
-            <button
-              type="button"
-              onClick={() => {
-                setNav("portfolio");
-                setMobileMenu(false);
-              }}
-              className={`font-semibold hover:underline cursor-pointer ${
-                liveReadiness.verdict === "READY_FOR_SMALL_LIVE"
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : liveReadiness.verdict === "CAUTION"
-                    ? "text-amber-600 dark:text-amber-400"
-                    : "text-neutral-600 dark:text-neutral-400"
-              }`}
-            >
-              Live: {liveReadiness.score}/100
-            </button>
-          )}
-        </div>
-
-        {/* User Profile Strip */}
-        <button
-          type="button"
-          onClick={() => {
-            setNav("portfolio");
-            setMobileMenu(false);
-          }}
-          className="w-full pt-2 mt-1 border-t border-neutral-200 dark:border-neutral-900 flex items-center gap-2.5 text-left hover:opacity-90 transition cursor-pointer"
-        >
-          {user.avatarUrl ? (
-            <img
-              src={user.avatarUrl}
-              alt={user.displayName}
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-full object-cover shrink-0 border border-white/10"
-            />
-          ) : (
-            <div
-              className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 border border-white/10"
-              style={{ backgroundColor: user.avatarColor || "#10b981" }}
-            >
-              {initials}
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-neutral-950 dark:text-neutral-100 truncate flex items-center gap-1.5">
-              <span className="truncate">{user.displayName}</span>
-              {user.role === "admin" && (
-                <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-mono text-[9px] font-bold uppercase shrink-0">
-                  Admin
-                </span>
-              )}
-            </div>
-            <div className="text-[11px] text-neutral-500 dark:text-neutral-500 truncate">
-              @{user.handle}
-            </div>
-          </div>
-        </button>
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
-    <div className="min-h-[100dvh] flex bg-white dark:bg-black text-neutral-950 dark:text-neutral-100 overflow-x-clip">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[260px] shrink-0 border-r border-neutral-200 dark:border-neutral-900 bg-neutral-50 dark:bg-[#0A0A0A] sticky top-0 h-[100dvh]">
-        {sidebarContent}
+    <div className="min-h-[100dvh] flex bg-neutral-50 dark:bg-dpx-bg text-neutral-950 dark:text-neutral-100 overflow-x-clip">
+      {/* Desktop Left Navigation */}
+      <aside className="hidden lg:flex flex-col w-[264px] shrink-0 border-r border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface sticky top-0 h-[100dvh]">
+        <div className="px-4 py-4 border-b border-neutral-200 dark:border-dpx-border">
+          <DpxLogo size="sm" showSubtitle subtitle="Trading · Learning · Growth" />
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3 space-y-4">
+          {renderNavGroup("main")}
+          {renderNavGroup("tools", "Practice & Analysis")}
+          {renderNavGroup("account", "Account & Access")}
+        </div>
+
+        {/* User Footer Card */}
+        <div className="p-3 border-t border-neutral-200 dark:border-dpx-border">
+          <button
+            type="button"
+            onClick={() => handleNavigate("profile")}
+            className="w-full p-2.5 rounded-xl bg-neutral-50 dark:bg-dpx-elevated flex items-center gap-2.5 text-left hover:border-dpx-gold border border-transparent transition cursor-pointer"
+          >
+            {user.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.displayName}
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-full object-cover shrink-0 border border-white/10"
+              />
+            ) : (
+              <div
+                className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-black shrink-0"
+                style={{ backgroundColor: user.avatarColor || "#D6A63D" }}
+              >
+                {initials}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
+                {user.displayName}
+              </div>
+              <div className="text-[11px] text-neutral-500 dark:text-dpx-muted truncate tabular-nums">
+                {formatRoleLabel(user.role)} · {user.xpPoints ?? 0} XP
+              </div>
+            </div>
+          </button>
+        </div>
       </aside>
 
-      {/* Mobile Drawer */}
-      {mobileMenu && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-[min(82vw,280px)] bg-white dark:bg-[#0A0A0A] h-full border-r border-neutral-200 dark:border-neutral-900">
-            {sidebarContent}
-          </div>
-          <div className="flex-1 bg-black/60" onClick={() => setMobileMenu(false)} />
-        </div>
-      )}
-
-      {/* Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col bg-white dark:bg-black">
-        <header className="sticky top-0 z-30 h-14 sm:h-12 border-b border-neutral-200 dark:border-neutral-900 bg-white/95 dark:bg-black/95 backdrop-blur px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenu(true)}
-              className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-800 cursor-pointer shrink-0"
-              aria-label="Open menu"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="text-sm font-medium text-neutral-500 dark:text-neutral-500 truncate min-w-0">
-              <span className="hidden sm:inline">DPX Trading Signals / </span>
-              <span className="text-neutral-950 dark:text-white font-semibold truncate">{currentTitle}</span>
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 h-14 border-b border-neutral-200 dark:border-dpx-border bg-white/95 dark:bg-dpx-bg/95 backdrop-blur px-3 sm:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="lg:hidden shrink-0">
+              <DpxLogo size="sm" />
+            </div>
+            <div className="text-sm font-display font-bold text-neutral-950 dark:text-white truncate">
+              {currentTitle}
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isPremium && (
+              <button
+                type="button"
+                onClick={() => handleNavigate("membership")}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-dpx-gold text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Go Premium</span>
+                <span className="sm:hidden">₦5k</span>
+              </button>
+            )}
+
+            {isExec && (
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(true)}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold whitespace-nowrap shrink-0 cursor-pointer"
+                title="Admin AI Provider Routing"
+              >
+                <Cpu className="w-3.5 h-3.5 text-dpx-gold" />
+                <span className="hidden md:inline">AI Routing</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="relative min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
-              aria-label="Open AI Trade Radar and Notifications"
-              title="AI Trade Radar & Live Signal Alerts"
+              className="relative min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Notifications"
             >
-              <Bell
-                className={`w-3.5 h-3.5 ${
-                  unreadNotifCount > 0 ? "text-emerald-500" : ""
-                }`}
-              />
-              <span className="hidden md:inline">Radar</span>
+              <Bell className={`w-3.5 h-3.5 ${unreadNotifCount > 0 ? "text-dpx-gold" : ""}`} />
               {unreadNotifCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-black text-[10px] font-mono font-bold tabular-nums leading-4">
+                <span className="px-1.5 py-0.2 rounded-md bg-dpx-gold text-black text-[10px] font-mono font-bold tabular-nums leading-4">
                   {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
                 </span>
               )}
             </button>
 
-            {(() => {
-              const activeAi =
-                aiProvidersStatus?.providers.find((p) => p.enabled && p.configured) ||
-                aiProvidersStatus?.providers.find((p) => p.enabled);
-              const shortLabel =
-                activeAi?.label
-                  .replace("Google ", "")
-                  .replace(" (Grok)", "")
-                  .replace(" (Claude)", "") || "Gemini";
-              return (
-                <button
-                  type="button"
-                  onClick={() => setAiModalOpen(true)}
-                  className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
-                  aria-label="Configure AI provider priority"
-                  title={
-                    activeAi
-                      ? `Active AI: ${activeAi.label} (${activeAi.selectedModel})`
-                      : "Configure AI provider priority"
-                  }
-                >
-                  <Cpu className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span className="hidden sm:inline">AI:</span>
-                  <span className="max-w-[56px] sm:max-w-none truncate">{shortLabel}</span>
-                </button>
-              );
-            })()}
-
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
-              className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Toggle color theme"
             >
               {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{dark ? "Light" : "Dark"}</span>
             </button>
 
             <button
               type="button"
-              onClick={handleLogout}
-              title="Sign Out"
-              aria-label="Sign Out"
-              className="min-h-[38px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => handleNavigate("profile")}
+              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full overflow-hidden border border-neutral-200 dark:border-dpx-border cursor-pointer shrink-0"
+              aria-label="Profile & Settings"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              {user.avatarUrl ? (
+                <img src={user.avatarUrl} alt={user.displayName} className="w-full h-full object-cover" />
+              ) : (
+                <span
+                  className="w-full h-full flex items-center justify-center text-[11px] font-bold text-black"
+                  style={{ backgroundColor: user.avatarColor || "#D6A63D" }}
+                >
+                  {initials}
+                </span>
+              )}
             </button>
           </div>
         </header>
 
-        <AiRoutingModal
-          open={aiModalOpen}
-          status={aiProvidersStatus}
-          onClose={() => setAiModalOpen(false)}
-          onUpdated={(next) => {
-            setAiProvidersStatus(next);
-            if (next.routing) setStoredAiRouting(next.routing);
-          }}
-        />
+        {/* Modals & Drawers */}
+        {isExec && (
+          <AiRoutingModal
+            open={aiModalOpen}
+            status={aiProvidersStatus}
+            onClose={() => setAiModalOpen(false)}
+            onUpdated={(next) => {
+              setAiProvidersStatus(next);
+              if (next.routing) setStoredAiRouting(next.routing);
+            }}
+          />
+        )}
 
         <NotificationCenter
           open={notifDrawerOpen}
@@ -1128,87 +1079,222 @@ export const App: React.FC = () => {
           onInspect={handleInspectNotifChart}
         />
 
-        <main className="flex-1 w-full min-w-0 px-3 sm:px-4 lg:px-8 py-3 sm:py-4 overflow-x-clip">
-          {nav === "studio" && (
-            <UnifiedAiStudio
+        {/* Active View Content */}
+        <main className="flex-1 w-full min-w-0 px-3 sm:px-5 lg:px-8 pt-4 pb-24 lg:pb-8 max-w-7xl mx-auto">
+          {nav === "home" && (
+            <HomeDashboardView
               user={user}
-              session={activeSession}
-              accountBalance={accountBalance}
-              onSessionUpdated={handleSessionUpdated}
-              onLogToJournal={handleLogToJournal}
-              onJournalChanged={loadJournal}
-              onWalletUpdated={handleWalletUpdated}
-              onOpenPortfolio={() => setNav("portfolio")}
+              unreadNotifications={unreadNotifCount}
+              onOpenNotifications={() => setNotifDrawerOpen(true)}
+              onNavigate={handleNavigate}
             />
           )}
-          {nav === "ict" && (
-            <div className="max-w-7xl mx-auto py-2">
-              <IctAnalysisView
-                accountBalance={accountBalance}
-                focusTarget={ictFocusTarget}
-                onJournalLogged={loadJournal}
-              />
-            </div>
-          )}
-          {nav === "reports" && (
-            <div className="max-w-6xl mx-auto py-2">
-              <ReportsHistoryView />
-            </div>
-          )}
-          {nav === "journal" && (
-            <div className="max-w-6xl mx-auto py-2">
-              <PaperJournalView
-                entries={journalEntries}
-                stats={journalStats}
-                accountBalance={accountBalance}
-                wallet={wallet}
-                liveReadiness={liveReadiness}
-                onRefresh={loadJournal}
-                onWalletUpdated={handleWalletUpdated}
-              />
-            </div>
-          )}
-          {nav === "memory" && (
-            <div className="max-w-6xl mx-auto py-2">
-              <MemoryView
-                memories={memories}
-                storageStatus={storageStatus}
-                onRefresh={loadMemories}
-                onFullRestore={reloadAllState}
-              />
-            </div>
-          )}
-          {nav === "backtest" && (
-            <div className="max-w-6xl mx-auto py-2">
-              <BacktestView />
-            </div>
-          )}
-          {nav === "quant" && (
-            <div className="max-w-6xl mx-auto py-2">
-              <QuantStudioView />
-            </div>
-          )}
-          {nav === "portfolio" && (
-            <ProfilePortfolioView
+
+          {nav === "community" && (
+            <CommunityView
               user={user}
-              wallet={wallet}
-              liveReadiness={liveReadiness}
+              initialSpaceId={navContext.spaceId}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {nav === "signals" && (
+            <SignalsCentreView user={user} onNavigate={handleNavigate} />
+          )}
+
+          {nav === "academy" && (
+            <AcademyView
+              user={user}
+              initialCourseId={navContext.courseId}
               onUserUpdated={(updated) => setUser(updated)}
-              onWalletUpdated={handleWalletUpdated}
-              onWorkspaceImported={reloadAllState}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {nav === "challenges" && (
+            <ChallengesView
+              user={user}
+              onUserUpdated={(updated) => setUser(updated)}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {nav === "dpx_ai" && (
+            <StudentAiView user={user} onNavigate={handleNavigate} />
+          )}
+
+          {nav === "stream" && (
+            <StreamView user={user} onNavigate={handleNavigate} />
+          )}
+
+          {nav === "team_dm" && (
+            <TeamAndMessagesView user={user} initialThreadId={navContext.threadId} />
+          )}
+
+          {nav === "membership" && (
+            <MembershipView
+              user={user}
+              pendingPaystackRef={pendingPaystackRef}
+              onConsumePaystackRef={() => setPendingPaystackRef("")}
+              onUserUpdated={(updated) => setUser(updated)}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {nav === "profile" && (
+            <ProfileSettingsView
+              user={user}
+              dark={dark}
+              onToggleTheme={() => setDark((d) => !d)}
+              onUserUpdated={(updated) => setUser(updated)}
+              onNavigate={handleNavigate}
               onLogout={handleLogout}
             />
           )}
-          {nav === "admin" && user.role === "admin" && (
-            <div className="max-w-6xl mx-auto py-2">
-              <AdminView
-                currentUser={user}
-                onCurrentUserRoleSync={(updated) => setUser(updated)}
-              />
-            </div>
+
+          {nav === "journal" && (
+            <PaperJournalView
+              entries={journalEntries}
+              stats={journalStats}
+              accountBalance={accountBalance}
+              wallet={wallet}
+              liveReadiness={liveReadiness}
+              onRefresh={() => loadJournal()}
+              onWalletUpdated={handleWalletUpdated}
+            />
+          )}
+
+          {nav === "backtest" && <BacktestView />}
+
+          {nav === "admin" && isStaff && (
+            <AdminView
+              currentUser={user}
+              onCurrentUserRoleSync={(updated) => setUser(updated)}
+              sessions={sessions}
+              activeSession={activeSession}
+              accountBalance={accountBalance}
+              memories={memories}
+              storageStatus={storageStatus}
+              aiProvidersStatus={aiProvidersStatus}
+              ictFocusTarget={ictFocusTarget}
+              onCreateSession={handleCreateSession}
+              onSelectSession={setActiveSessionId}
+              onDeleteSession={handleDeleteSession}
+              onSessionUpdated={handleSessionUpdated}
+              onLogToJournal={handleLogToJournal}
+              onJournalChanged={() => loadJournal()}
+              onWalletUpdated={handleWalletUpdated}
+              onRefreshMemories={() => loadMemories()}
+              onFullRestore={() => reloadAllState()}
+              onOpenAiModal={() => setAiModalOpen(true)}
+              onOpenNotifDrawer={() => setNotifDrawerOpen(true)}
+              onNavigate={handleNavigate}
+            />
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation (5 Tabs matching reference) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 border-t border-neutral-200 dark:border-dpx-border bg-white/95 dark:bg-dpx-surface/95 backdrop-blur px-2 grid grid-cols-5 items-center"
+      >
+        {MOBILE_BAR_TABS.map((t) => {
+          const Icon = t.icon;
+          const active = nav === t.id && !moreSheetOpen;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => handleNavigate(t.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                active ? "text-dpx-gold" : "text-neutral-500 dark:text-dpx-muted"
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => setMoreSheetOpen((v) => !v)}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+            moreSheetOpen || !["home", "community", "signals", "academy"].includes(nav)
+              ? "text-dpx-gold"
+              : "text-neutral-500 dark:text-dpx-muted"
+          }`}
+        >
+          <LayoutGrid className="w-5 h-5" />
+          <span>More</span>
+        </button>
+      </nav>
+
+      {/* Mobile "More" Drawer Sheet */}
+      {moreSheetOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end">
+          <div className="flex-1 bg-black/60" onClick={() => setMoreSheetOpen(false)} />
+          <div className="rounded-t-3xl border-t border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 pb-8 space-y-4 max-h-[82dvh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                Explore DPX
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen(false)}
+                className="p-1.5 rounded-lg text-neutral-500 cursor-pointer"
+                aria-label="Close menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {visibleNavItems
+                .filter((item) => !["home", "community", "signals", "academy"].includes(item.id))
+                .map((item) => {
+                  const Icon = item.icon;
+                  const active = nav === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNavigate(item.id)}
+                      className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 text-xs font-semibold cursor-pointer ${
+                        active
+                          ? "bg-dpx-gold text-black border-dpx-gold"
+                          : "border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-neutral-900 dark:text-white"
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-gold"}`} />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="pt-2 border-t border-neutral-200 dark:border-dpx-border flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setDark((d) => !d)}
+                className="min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                {dark ? "Light Mode" : "Dark Mode"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="min-h-[38px] px-3 rounded-xl border border-rose-500/30 text-rose-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

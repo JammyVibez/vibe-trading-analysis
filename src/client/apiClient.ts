@@ -152,3 +152,61 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
 
   throw new Error("The app server is still finishing startup. Please wait a few seconds and try again.");
 }
+
+export async function apiRequest<T = Record<string, any>>(
+  url: string,
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
+  body?: unknown
+): Promise<T> {
+  const init: FetchJsonOptions = {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  };
+  const { ok, data } = await fetchJsonWithWarmup<T & { detail?: string }>(url, init);
+  if (!ok) {
+    throw new Error(data?.detail || `Request failed (${method} ${url})`);
+  }
+  return data;
+}
+
+export function isClientStaffRole(role?: string): boolean {
+  return role === "super_admin" || role === "admin" || role === "ceo" || role === "instructor";
+}
+
+export function isClientExecutiveAdmin(role?: string): boolean {
+  return role === "super_admin" || role === "admin" || role === "ceo";
+}
+
+export function isClientPremium(user?: {
+  role?: string;
+  membershipTier?: string;
+  premiumExpiresAt?: string;
+} | null): boolean {
+  if (!user) return false;
+  if (isClientStaffRole(user.role)) return true;
+  if (user.role === "premium_student" || user.membershipTier === "premium") {
+    if (!user.premiumExpiresAt) return user.role === "premium_student";
+    const exp = Date.parse(user.premiumExpiresAt);
+    return Number.isFinite(exp) ? exp > Date.now() : false;
+  }
+  return false;
+}
+
+export function formatRoleLabel(role?: string): string {
+  switch (role) {
+    case "super_admin":
+      return "Super Admin";
+    case "admin":
+      return "Admin";
+    case "ceo":
+      return "CEO";
+    case "instructor":
+      return "Instructor";
+    case "premium_student":
+      return "Premium";
+    default:
+      return "Free Student";
+  }
+}
+

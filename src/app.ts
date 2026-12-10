@@ -5,6 +5,7 @@ import express, { Express, NextFunction, Request, Response } from "express";
 
 import { alphaRouter } from "./routes/alpha.js";
 import { optionsRouter } from "./routes/options.js";
+import { platformRouter } from "./routes/platform.js";
 import { portfolioAndPaperRouter } from "./routes/portfolioAndPaper.js";
 import { runsRouter } from "./routes/runs.js";
 import { sessionsRouter } from "./routes/sessions.js";
@@ -76,6 +77,7 @@ import {
   getWalletSummary,
   importFullState,
   initMemoryStore,
+  issueEmailVerificationCode,
   JournalOutcome,
   listAgentSessions,
   listAnalysisReports,
@@ -122,6 +124,13 @@ import {
 import { AssetWatchlistCategory, scanMarketWatchlist } from "./server/marketScanner.js";
 import { marketStreamManager } from "./server/marketStream.js";
 import { checkAllOpenJournalSetups } from "./server/outcomeTracker.js";
+import { initPlatformStore } from "./server/platformStore.js";
+import {
+  ALL_USER_ROLES,
+  canUsePrivateAdminAi,
+  isExecutiveAdminRole,
+  isStaffRole,
+} from "./server/rbac.js";
 import {
   analyzeChartScreenshot,
   ChartPlatform,
@@ -215,9 +224,11 @@ export function attachFinalErrorHandler(app: Express): void {
 }
 
 export async function createApiApp(options?: { attachErrorHandler?: boolean }): Promise<Express> {
-  const memoryInitPromise = initMemoryStore().catch((err) => {
-    console.warn("[Convex] Startup init warning:", err instanceof Error ? err.message : String(err));
-  });
+  const memoryInitPromise = initMemoryStore()
+    .then(() => initPlatformStore())
+    .catch((err) => {
+      console.warn("[Convex] Startup init warning:", err instanceof Error ? err.message : String(err));
+    });
   let memoryInitSettled = false;
   void memoryInitPromise.finally(() => {
     memoryInitSettled = true;
@@ -242,7 +253,16 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   app.set("trust proxy", 1);
 
   app.use(cors({ origin: true, credentials: true }));
-  app.use(express.json({ limit: "15mb" }));
+  app.use(
+    express.json({
+      limit: "15mb",
+      verify: (req, _res, buf) => {
+        if ((req as Request).originalUrl?.includes("/api/billing/paystack/webhook")) {
+          (req as Request & { rawBody?: string }).rawBody = buf.toString("utf-8");
+        }
+      },
+    })
+  );
 
   // Ensure initial Convex load completes before /api/* or /auth/google/* handlers inspect users or sessions
   app.use(["/api", "/auth/google"], async (req: Request, _res: Response, next: NextFunction) => {
@@ -309,6 +329,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     "/api/auth/forgot-password",
     "/api/auth/reset-password",
     "/api/auth/google",
+    "/api/billing/paystack/webhook",
     "/api/ai-providers",
     "/api/market-scan",
     "/api/market-data",
@@ -323,7 +344,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       return authHeader.slice(7).trim();
     }
     if (
-      req.path === "/notifications/stream" &&
+      (req.path === "/notifications/stream" || req.path === "/platform/stream") &&
       typeof req.query.token === "string" &&
       req.query.token.trim()
     ) {
@@ -350,6 +371,28 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     res.status(401).json({ detail: "Please sign in to access your DPX Trading Signals workspace." });
   });
 
+  // Strict RBAC guard isolating Admin Private AI Signal Generator from students
+  const PRIVATE_ADMIN_AI_PREFIXES = [
+    "/api/agent-sessions",
+    "/api/hybrid",
+    "/api/ict/analyze",
+    "/api/ict/mtf",
+    "/api/screenshot/analyze",
+    "/api/reports",
+    "/api/memories",
+    "/api/notifications/scan-now",
+  ];
+  app.use(PRIVATE_ADMIN_AI_PREFIXES, (_req: Request, res: Response, next: NextFunction) => {
+    const user = getCurrentUserProfile();
+    if (!user || !canUsePrivateAdminAi(user.role)) {
+      res.status(403).json({
+        detail: "Private AI Signal Studio is restricted to DPX Administrators. Use DPX AI Assistant for educational Q&A.",
+      });
+      return;
+    }
+    next();
+  });
+
   // --- Auth, Onboarding & Profile ---
   app.post("/api/auth/register", async (req: Request, res: Response) => {
     try {
@@ -358,10 +401,19 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         email: String(body.email || ""),
         password: String(body.password || ""),
         displayName: String(body.displayName || ""),
+        experienceLevel: body.experienceLevel,
+        learningInterests: Array.isArray(body.learningInterests) ? body.learningInterests : undefined,
+        learningGoals: Array.isArray(body.learningGoals) ? body.learningGoals : undefined,
+        riskDisclosureAccepted: Boolean(body.riskDisclosureAccepted),
       });
+      let verification: Awaited<ReturnType<typeof issueEmailVerificationCode>> | null = null;
+      if (!user.emailVerified) {
+        verification = await issueEmailVerificationCode(user.id).catch(() => null);
+      }
       const out = runWithUserContext(user.id, () => ({
         user,
         token,
+        verification,
         wallet: getWalletSummary(),
         liveReadiness: computeLiveReadiness(),
       }));
@@ -420,16 +472,20 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         return;
       }
       const body = req.body ?? {};
-      const startingCapitalUsd = Number(body.startingCapitalUsd);
-      if (!Number.isFinite(startingCapitalUsd) || startingCapitalUsd < 15) {
-        res.status(400).json({ detail: "Minimum starting wallet capital is $15.00." });
-        return;
-      }
+      const rawCap = Number(body.startingCapitalUsd);
+      const startingCapitalUsd = Number.isFinite(rawCap) && rawCap >= 15 ? rawCap : 100;
       const result = completeUserOnboarding(user.id, {
         displayName: typeof body.displayName === "string" ? body.displayName : undefined,
+        handle: typeof body.handle === "string" ? body.handle : undefined,
+        bio: typeof body.bio === "string" ? body.bio : undefined,
+        avatarColor: typeof body.avatarColor === "string" ? body.avatarColor : undefined,
+        avatarUrl: typeof body.avatarUrl === "string" ? body.avatarUrl : undefined,
         experienceLevel: body.experienceLevel,
         tradingStyle: body.tradingStyle,
         preferredMarkets: Array.isArray(body.preferredMarkets) ? body.preferredMarkets : undefined,
+        learningInterests: Array.isArray(body.learningInterests) ? body.learningInterests : undefined,
+        learningGoals: Array.isArray(body.learningGoals) ? body.learningGoals : undefined,
+        riskDisclosureAccepted: Boolean(body.riskDisclosureAccepted),
         preferredPlatform: body.preferredPlatform,
         preferredAnalysisMode: body.preferredAnalysisMode,
         defaultRiskPct: Number.isFinite(Number(body.defaultRiskPct)) ? Number(body.defaultRiskPct) : undefined,
@@ -483,7 +539,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     }
   });
 
-  // --- Admin Governance (First User = Admin, Can Grant/Revoke Admin) ---
+  // --- Admin Governance (6-Role RBAC) ---
   app.get("/api/admin/overview", (_req: Request, res: Response) => {
     try {
       const current = getCurrentUserProfile();
@@ -491,8 +547,8 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         res.status(401).json({ detail: "Authentication required" });
         return;
       }
-      if (current.role !== "admin") {
-        res.status(403).json({ detail: "Admin privileges required." });
+      if (!isStaffRole(current.role)) {
+        res.status(403).json({ detail: "Staff or Admin privileges required." });
         return;
       }
       const overview = getAdminOverviewForAdmin(current.id);
@@ -509,17 +565,23 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         res.status(401).json({ detail: "Authentication required" });
         return;
       }
-      if (current.role !== "admin") {
-        res.status(403).json({ detail: "Admin privileges required." });
+      if (!isExecutiveAdminRole(current.role)) {
+        res.status(403).json({ detail: "Executive Admin privileges required." });
         return;
       }
       const targetUserId = String(req.params.id || "").trim();
-      const rawRole = String(req.body?.role || "").trim().toLowerCase();
-      if (!targetUserId || (rawRole !== "admin" && rawRole !== "member")) {
-        res.status(400).json({ detail: "Valid target user id and role ('admin' or 'member') are required." });
+      const rawRole = String(req.body?.role || "").trim().toLowerCase() as UserRole;
+      if (!targetUserId || !ALL_USER_ROLES.includes(rawRole)) {
+        res.status(400).json({
+          detail: `Valid target user id and role (${ALL_USER_ROLES.join(", ")}) are required.`,
+        });
         return;
       }
-      const result = setUserRoleByAdmin(current.id, targetUserId, rawRole as UserRole);
+      const result = setUserRoleByAdmin(current.id, targetUserId, rawRole, {
+        teamTitle: typeof req.body?.teamTitle === "string" ? req.body.teamTitle : undefined,
+        teamAvailability: req.body?.teamAvailability,
+        teamBio: typeof req.body?.teamBio === "string" ? req.body.teamBio : undefined,
+      });
       await flushIfServerless();
       res.json(result);
     } catch (err) {
@@ -1944,6 +2006,11 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
   app.put("/api/ai-providers", async (req: Request, res: Response) => {
     try {
+      const current = getCurrentUserProfile();
+      if (!current || !isExecutiveAdminRole(current.role)) {
+        res.status(403).json({ detail: "Admin privileges required to update global AI routing." });
+        return;
+      }
       const body = req.body ?? {};
       const validIds = new Set<AiProviderId>([
         "gemini",
@@ -2140,6 +2207,9 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       unsubscribe();
     });
   });
+
+  // --- DPX Financial Education & Community Platform Router ---
+  app.use(platformRouter);
 
   // --- Existing Vibe-Trading Core Routers ---
   app.use(systemRouter);

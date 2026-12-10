@@ -1,0 +1,1170 @@
+import crypto from "node:crypto";
+import { Request, Response, Router } from "express";
+import { formatProviderErrorMessage } from "../server/aiProviders.js";
+import {
+  activatePremiumForUser,
+  adminVerifyUserEmail,
+  flushConvexWrites,
+  getCurrentUserProfile,
+  getPublicMemberProfile,
+  issueEmailVerificationCode,
+  listTeamMembersPublic,
+  revokePremiumForUser,
+  toggleClassReminder,
+  toggleFollowUser,
+  UserProfile,
+  verifyEmailCode,
+} from "../server/journalStore.js";
+import {
+  addSignalComment,
+  addStreamComment,
+  addLessonQuestion,
+  answerLessonQuestion,
+  appendStudentAiTurn,
+  completePaystackTransaction,
+  createAnnouncement,
+  createCommunitySpace,
+  createContentReport,
+  createOrDraftAdminSignal,
+  createPendingPaystackTransaction,
+  createStudentAiSession,
+  deleteAcademyCourse,
+  deleteAdminSignal,
+  deleteAnnouncement,
+  deleteChallenge,
+  deleteCommunityMessage,
+  deleteStreamVideo,
+  deleteStudentAiSession,
+  deleteUpcomingClass,
+  enrollInCourse,
+  getCourseDetailForUser,
+  getEducationalLeaderboard,
+  getOrCreateDirectThread,
+  getPlatformAnalyticsForAdmin,
+  getPublishedSignalDetailForUser,
+  getStudentAiSession,
+  listAdminSignals,
+  listAllPaystackTransactionsForAdmin,
+  listAnnouncements,
+  listChallengesForUser,
+  listCommunityMessages,
+  listCommunitySpacesForUser,
+  listContentReports,
+  listCoursesForUser,
+  listDirectMessages,
+  listDirectThreadsForUser,
+  listPaystackTransactionsForUser,
+  listPublishedSignalsForUser,
+  listStreamVideos,
+  listStudentAiSessions,
+  listUpcomingClasses,
+  markCommunitySpaceRead,
+  postCommunityMessage,
+  PREMIUM_MONTHLY_KOBO,
+  PREMIUM_MONTHLY_NGN,
+  publishStreamVideo,
+  resolveContentReport,
+  saveLessonNote,
+  sendDirectMessage,
+  submitChallengeAttempt,
+  subscribePlatformEvents,
+  toggleCommunityMessagePin,
+  toggleCommunityReaction,
+  toggleLessonCompletion,
+  toggleStreamLike,
+  trackStreamEngagement,
+  updateAdminSignal,
+  upsertAcademyCourse,
+  upsertAcademyLesson,
+  upsertAcademyModule,
+  upsertChallenge,
+  upsertUpcomingClass,
+} from "../server/platformStore.js";
+import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "../server/rbac.js";
+import { runStudentAiAssistant } from "../server/studentAi.js";
+
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
+async function flushIfServerless() {
+  if (IS_SERVERLESS) {
+    await flushConvexWrites(1800);
+  }
+}
+
+function requireAuth(req: Request, res: Response): UserProfile | null {
+  const user = getCurrentUserProfile();
+  if (!user) {
+    res.status(401).json({ detail: "Please sign in to continue." });
+    return null;
+  }
+  return user;
+}
+
+function requireStaff(res: Response): UserProfile | null {
+  const user = getCurrentUserProfile();
+  if (!user) {
+    res.status(401).json({ detail: "Please sign in to continue." });
+    return null;
+  }
+  if (!isStaffRole(user.role)) {
+    res.status(403).json({ detail: "DPX Staff or Admin privileges required." });
+    return null;
+  }
+  return user;
+}
+
+function requireExecutiveAdmin(res: Response): UserProfile | null {
+  const user = getCurrentUserProfile();
+  if (!user) {
+    res.status(401).json({ detail: "Please sign in to continue." });
+    return null;
+  }
+  if (!isExecutiveAdminRole(user.role)) {
+    res.status(403).json({ detail: "Executive Admin privileges required." });
+    return null;
+  }
+  return user;
+}
+
+function resolveOrigin(req: Request, bodyOrigin?: string): string {
+  const clean = (v: string) => v.trim().replace(/\/+$/, "");
+  if (bodyOrigin) {
+    try {
+      const u = new URL(bodyOrigin);
+      if (u.protocol === "https:" || u.protocol === "http:") return u.origin;
+    } catch {
+      // fallback
+    }
+  }
+  if (process.env.APP_URL?.trim()) return clean(process.env.APP_URL);
+  const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0]?.trim() || req.protocol || "https";
+  const host = (req.headers["x-forwarded-host"] as string)?.split(",")[0]?.trim() || req.get("host") || "localhost:3000";
+  return `${proto}://${host}`;
+}
+
+export const platformRouter = Router();
+
+// --- Email Verification ---
+platformRouter.post("/api/auth/verify-email", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const updated = verifyEmailCode(user.id, String(req.body?.code || ""));
+    await flushIfServerless();
+    res.json({ user: updated });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/auth/resend-verification", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const result = await issueEmailVerificationCode(user.id);
+    await flushIfServerless();
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- Signals Centre (Student Paywall-Sanitized) ---
+platformRouter.get("/api/signals", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const category = typeof req.query.category === "string" ? req.query.category : undefined;
+  const tier = req.query.tier === "free" || req.query.tier === "premium" ? req.query.tier : undefined;
+  res.json({
+    signals: listPublishedSignalsForUser(user, { category, tier }),
+    hasPremiumAccess: canAccessPremiumContent(user),
+  });
+});
+
+platformRouter.get("/api/signals/:id", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const sig = getPublishedSignalDetailForUser(user, String(req.params.id));
+  if (!sig) {
+    res.status(404).json({ detail: "Signal not found." });
+    return;
+  }
+  res.json({ signal: sig });
+});
+
+platformRouter.post("/api/signals/:id/comments", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const signal = addSignalComment(user, String(req.params.id), String(req.body?.text || ""));
+    await flushIfServerless();
+    res.status(201).json({ signal });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("Upgrade") ? 403 : 400).json({ detail: msg });
+  }
+});
+
+// --- Community Spaces & Real-Time Channels ---
+platformRouter.get("/api/community/spaces", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ spaces: listCommunitySpacesForUser(user) });
+});
+
+platformRouter.post("/api/community/spaces", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const space = createCommunitySpace(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ space });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/community/spaces/:id/messages", (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const spaceId = String(req.params.id);
+    const messages = listCommunityMessages(user, spaceId);
+    markCommunitySpaceRead(user.id, spaceId);
+    res.json({ messages });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("Upgrade") ? 403 : 404).json({ detail: msg });
+  }
+});
+
+platformRouter.post("/api/community/spaces/:id/read", async (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  markCommunitySpaceRead(user.id, String(req.params.id));
+  await flushIfServerless();
+  res.json({ ok: true });
+});
+
+platformRouter.post("/api/community/spaces/:id/messages", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = postCommunityMessage(user, String(req.params.id), {
+      text: String(req.body?.text || ""),
+      imageUrl: typeof req.body?.imageUrl === "string" ? req.body.imageUrl : undefined,
+      replyToId: typeof req.body?.replyToId === "string" ? req.body.replyToId : undefined,
+    });
+    await flushIfServerless();
+    res.status(201).json({ message });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("Only") || msg.includes("Upgrade") ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.post("/api/community/spaces/:id/messages/:msgId/react", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = toggleCommunityReaction(
+      user,
+      String(req.params.id),
+      String(req.params.msgId),
+      String(req.body?.emoji || "")
+    );
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/community/spaces/:id/messages/:msgId/pin", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const message = toggleCommunityMessagePin(staff, String(req.params.id), String(req.params.msgId));
+    await flushIfServerless();
+    res.json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/community/spaces/:id/messages/:msgId", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const deleted = deleteCommunityMessage(user, String(req.params.id), String(req.params.msgId));
+    if (!deleted) {
+      res.status(404).json({ detail: "Message not found." });
+      return;
+    }
+    await flushIfServerless();
+    res.json({ deleted: true });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("permission") ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.post("/api/reports/content", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const report = createContentReport(user, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ report });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- DPX Team, Member Profiles & Follow ---
+platformRouter.get("/api/team", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ team: listTeamMembersPublic() });
+});
+
+platformRouter.get("/api/members/:id", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const profile = getPublicMemberProfile(String(req.params.id), user.id);
+  if (!profile) {
+    res.status(404).json({ detail: "Member not found." });
+    return;
+  }
+  res.json({ member: profile });
+});
+
+platformRouter.post("/api/members/:id/follow", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const out = toggleFollowUser(user.id, String(req.params.id));
+    await flushIfServerless();
+    res.json(out);
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- Direct Messaging ---
+platformRouter.get("/api/dm/threads", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const scope = req.query.scope === "staff_inbox" ? "staff_inbox" : "personal";
+  res.json({ threads: listDirectThreadsForUser(user, scope) });
+});
+
+platformRouter.post("/api/dm/threads", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const thread = getOrCreateDirectThread(user, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ thread });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/dm/threads/:id/messages", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const messages = listDirectMessages(user, String(req.params.id));
+    await flushIfServerless();
+    res.json({ messages });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/dm/threads/:id/messages", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = sendDirectMessage(user, String(req.params.id), req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ message });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- DPX Academy LMS & Upcoming Classes ---
+platformRouter.get("/api/academy/courses", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ courses: listCoursesForUser(user, false) });
+});
+
+platformRouter.get("/api/academy/courses/:id", (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.json(getCourseDetailForUser(user, String(req.params.id)));
+  } catch (err) {
+    res.status(404).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/academy/courses/:id/enroll", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const enrollment = enrollInCourse(user, String(req.params.id));
+    await flushIfServerless();
+    res.status(201).json({ enrollment });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("Upgrade") ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.post("/api/academy/courses/:id/lessons/:lessonId/toggle", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const detail = toggleLessonCompletion(user, String(req.params.id), String(req.params.lessonId));
+    await flushIfServerless();
+    res.json({ ...detail, user: getCurrentUserProfile() });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.put("/api/academy/lessons/:lessonId/note", async (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const note = saveLessonNote(user, String(req.params.lessonId), String(req.body?.note || ""));
+  await flushIfServerless();
+  res.json({ note });
+});
+
+platformRouter.post("/api/academy/courses/:id/lessons/:lessonId/questions", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const question = addLessonQuestion(
+      user,
+      String(req.params.id),
+      String(req.params.lessonId),
+      String(req.body?.question || "")
+    );
+    await flushIfServerless();
+    res.status(201).json({ question });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/academy/classes", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ classes: listUpcomingClasses(user) });
+});
+
+platformRouter.post("/api/academy/classes/:id/remind", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const out = toggleClassReminder(user.id, String(req.params.id));
+    await flushIfServerless();
+    res.json(out);
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- DPX Stream ---
+platformRouter.get("/api/stream/videos", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const rawTab = String(req.query.tab || "for_you").toLowerCase();
+  const tab = (
+    ["for_you", "following", "educational", "trending"].includes(rawTab) ? rawTab : "for_you"
+  ) as "for_you" | "following" | "educational" | "trending";
+  res.json({ videos: listStreamVideos(user, tab) });
+});
+
+platformRouter.post("/api/stream/videos", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const video = publishStreamVideo(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ video });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/stream/videos/:id", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const ok = deleteStreamVideo(staff, String(req.params.id));
+  if (!ok) {
+    res.status(404).json({ detail: "Video not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true });
+});
+
+platformRouter.post("/api/stream/videos/:id/like", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const out = toggleStreamLike(user, String(req.params.id));
+    await flushIfServerless();
+    res.json(out);
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/stream/videos/:id/comments", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const comments = addStreamComment(user, String(req.params.id), String(req.body?.text || ""));
+    await flushIfServerless();
+    res.status(201).json({ comments });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/stream/videos/:id/track", async (req: Request, res: Response) => {
+  const action = req.body?.action === "share" ? "share" : "view";
+  const out = trackStreamEngagement(String(req.params.id), action);
+  await flushIfServerless();
+  res.json(out ?? { ok: false });
+});
+
+// --- Challenges & Educational Leaderboard ---
+platformRouter.get("/api/challenges", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ challenges: listChallengesForUser(user) });
+});
+
+platformRouter.post("/api/challenges/:id/submit", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const out = submitChallengeAttempt(user, String(req.params.id), {
+      answers: Array.isArray(req.body?.answers) ? req.body.answers : undefined,
+      reflectionNote: typeof req.body?.reflectionNote === "string" ? req.body.reflectionNote : undefined,
+    });
+    await flushIfServerless();
+    res.status(201).json({ ...out, user: getCurrentUserProfile() });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg.includes("Upgrade") ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.get("/api/leaderboard", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ leaderboard: getEducationalLeaderboard(user) });
+});
+
+// --- Announcements ---
+platformRouter.get("/api/announcements", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ announcements: listAnnouncements(12) });
+});
+
+// --- Student DPX AI Assistant (Isolated from Admin AI) ---
+platformRouter.get("/api/student-ai/sessions", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({ sessions: listStudentAiSessions(user.id) });
+});
+
+platformRouter.post("/api/student-ai/sessions", async (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const session = createStudentAiSession(
+    user.id,
+    typeof req.body?.title === "string" ? req.body.title : undefined
+  );
+  await flushIfServerless();
+  res.status(201).json({ session });
+});
+
+platformRouter.delete("/api/student-ai/sessions/:id", async (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const deleted = deleteStudentAiSession(user.id, String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ detail: "Session not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true, sessions: listStudentAiSessions(user.id) });
+});
+
+platformRouter.post("/api/student-ai/chat", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const message = String(req.body?.message || "").trim();
+    if (!message) {
+      res.status(400).json({ detail: "Ask a question to start chatting with DPX AI." });
+      return;
+    }
+    const reqSessionId = typeof req.body?.sessionId === "string" ? req.body.sessionId.trim() : "";
+    const existingSession =
+      (reqSessionId ? getStudentAiSession(user.id, reqSessionId) : null) ||
+      listStudentAiSessions(user.id)[0] ||
+      createStudentAiSession(user.id, message.slice(0, 42));
+
+    const history = existingSession.turns.map((t) => ({ role: t.role, content: t.content }));
+    const result = await runStudentAiAssistant({ user, message, history });
+
+    appendStudentAiTurn(
+      user.id,
+      existingSession.id,
+      { role: "user", content: message },
+      message.slice(0, 42)
+    );
+    const updatedSession = appendStudentAiTurn(user.id, existingSession.id, {
+      role: "assistant",
+      content: result.reply,
+      recommendedCourseIds: result.recommendedCourses.map((c) => c.id),
+      providerLabel: `${result.providerMeta.providerLabel} · ${result.providerMeta.model}`,
+    });
+
+    await flushIfServerless();
+    res.json({
+      session: updatedSession,
+      reply: result.reply,
+      recommendedCourses: result.recommendedCourses,
+      providerMeta: result.providerMeta,
+    });
+  } catch (err) {
+    const msg = formatProviderErrorMessage(err);
+    const status = /\b429\b|quota|rate|cooldown/i.test(msg) ? 429 : 500;
+    res.status(status).json({ detail: msg });
+  }
+});
+
+// --- Paystack Billing & Membership (NGN 5,000 / month) ---
+platformRouter.get("/api/billing/subscription", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const paystackSecret = (process.env.PAYSTACK_SECRET_KEY || "").trim();
+  const paystackPublicKey = (process.env.PAYSTACK_PUBLIC_KEY || "").trim();
+  res.json({
+    plan: {
+      code: "dpx_premium_monthly",
+      name: "DPX Premium",
+      priceNgn: PREMIUM_MONTHLY_NGN,
+      interval: "monthly",
+    },
+    paystackConfigured: Boolean(paystackSecret),
+    paystackPublicKey: paystackPublicKey || undefined,
+    membershipTier: user.membershipTier,
+    hasPremiumAccess: canAccessPremiumContent(user),
+    premiumStartedAt: user.premiumStartedAt,
+    premiumExpiresAt: user.premiumExpiresAt,
+    transactions: listPaystackTransactionsForUser(user.id),
+  });
+});
+
+platformRouter.post("/api/billing/paystack/initialize", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const paystackSecret = (process.env.PAYSTACK_SECRET_KEY || "").trim();
+    if (!paystackSecret) {
+      res.status(503).json({
+        detail:
+          "Paystack billing requires PAYSTACK_SECRET_KEY in Settings > Secrets. Add your Paystack Secret Key (sk_test_... or sk_live_...) or ask an Admin to grant Premium in Admin Console.",
+        paystackConfigured: false,
+      });
+      return;
+    }
+
+    const origin = resolveOrigin(req, typeof req.body?.origin === "string" ? req.body.origin : req.get("origin"));
+    const reference = `dpx_${user.id.slice(4, 10)}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const callbackUrl = `${origin}/?paystack_ref=${encodeURIComponent(reference)}`;
+
+    const psResp = await fetch("https://api.paystack.co/transaction/initialize", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${paystackSecret}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email: user.email,
+        amount: PREMIUM_MONTHLY_KOBO,
+        currency: "NGN",
+        reference,
+        callback_url: callbackUrl,
+        metadata: {
+          userId: user.id,
+          planCode: "dpx_premium_monthly",
+          displayName: user.displayName,
+        },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    const psJson = (await psResp.json().catch(() => ({}))) as {
+      status?: boolean;
+      message?: string;
+      data?: { authorization_url?: string; access_code?: string; reference?: string };
+    };
+
+    if (!psResp.ok || !psJson.status || !psJson.data?.authorization_url) {
+      throw new Error(psJson.message || "Paystack failed to initialize transaction.");
+    }
+
+    const tx = createPendingPaystackTransaction(
+      user,
+      psJson.data.reference || reference,
+      psJson.data.authorization_url
+    );
+    await flushIfServerless();
+    res.json({
+      authorizationUrl: psJson.data.authorization_url,
+      accessCode: psJson.data.access_code,
+      reference: tx.reference,
+      transaction: tx,
+    });
+  } catch (err) {
+    res.status(502).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/billing/paystack/verify", async (req: Request, res: Response) => {
+  try {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const reference = String(req.query.reference || "").trim();
+    if (!reference) {
+      res.status(400).json({ detail: "Paystack transaction reference is required." });
+      return;
+    }
+    const paystackSecret = (process.env.PAYSTACK_SECRET_KEY || "").trim();
+    if (!paystackSecret) {
+      res.status(503).json({ detail: "PAYSTACK_SECRET_KEY is not configured." });
+      return;
+    }
+
+    const psResp = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+      headers: { Authorization: `Bearer ${paystackSecret}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const psJson = (await psResp.json().catch(() => ({}))) as {
+      status?: boolean;
+      message?: string;
+      data?: {
+        status?: string;
+        reference?: string;
+        amount?: number;
+        currency?: string;
+        channel?: string;
+        customer?: { customer_code?: string; email?: string };
+        metadata?: { userId?: string };
+      };
+    };
+
+    if (!psResp.ok || !psJson.status || !psJson.data) {
+      throw new Error(psJson.message || "Could not verify Paystack transaction.");
+    }
+    if (psJson.data.status !== "success") {
+      res.status(402).json({
+        detail: `Paystack payment status is '${psJson.data.status || "unpaid"}'.`,
+        verified: false,
+      });
+      return;
+    }
+
+    const metaUserId = psJson.data.metadata?.userId;
+    if (metaUserId && metaUserId !== user.id) {
+      res.status(403).json({ detail: "This Paystack transaction belongs to another DPX account." });
+      return;
+    }
+
+    const completed = completePaystackTransaction({
+      reference: psJson.data.reference || reference,
+      userId: metaUserId || user.id,
+      amountKobo: Number(psJson.data.amount || 0),
+      currency: String(psJson.data.currency || "NGN"),
+      channel: psJson.data.channel,
+      customerCode: psJson.data.customer?.customer_code,
+    });
+
+    await flushIfServerless();
+    res.json({
+      verified: true,
+      transaction: completed.transaction,
+      user: completed.user,
+    });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/billing/paystack/webhook", async (req: Request, res: Response) => {
+  try {
+    const paystackSecret = (process.env.PAYSTACK_SECRET_KEY || "").trim();
+    if (!paystackSecret) {
+      res.status(503).json({ detail: "Webhook secret unavailable." });
+      return;
+    }
+    const sig = String(req.headers["x-paystack-signature"] || "");
+    const rawBody = (req as Request & { rawBody?: string }).rawBody || JSON.stringify(req.body ?? {});
+    const expected = crypto.createHmac("sha512", paystackSecret).update(rawBody).digest("hex");
+    if (!sig || sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+      res.status(401).json({ detail: "Invalid Paystack webhook signature." });
+      return;
+    }
+
+    const evt = req.body as {
+      event?: string;
+      data?: {
+        status?: string;
+        reference?: string;
+        amount?: number;
+        currency?: string;
+        channel?: string;
+        customer?: { customer_code?: string };
+        metadata?: { userId?: string };
+      };
+    };
+
+    if (evt?.event === "charge.success" && evt.data?.status === "success" && evt.data.reference) {
+      completePaystackTransaction({
+        reference: evt.data.reference,
+        userId: evt.data.metadata?.userId,
+        amountKobo: Number(evt.data.amount || 0),
+        currency: String(evt.data.currency || "NGN"),
+        channel: evt.data.channel,
+        customerCode: evt.data.customer?.customer_code,
+      });
+      await flushIfServerless();
+    }
+    res.json({ received: true });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- Real-Time Platform SSE Stream ---
+platformRouter.get("/api/platform/stream", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  const send = (payload: unknown) => {
+    try {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    } catch {
+      // closed
+    }
+  };
+
+  send({ type: "connected", connectedAt: new Date().toISOString() });
+
+  const unsubscribe = subscribePlatformEvents((evt) => {
+    // Strictly scope DMs & premium spaces per user permissions
+    if (evt.type === "dm:message") {
+      const canSee =
+        evt.thread.participantIds.includes(user.id) ||
+        (isStaffRole(user.role) && Boolean(evt.thread.department && evt.thread.department !== "Peer"));
+      if (!canSee) return;
+    }
+    if (evt.type === "community:message" && evt.spaceId === "spc_premium_community") {
+      if (!canAccessPremiumContent(user)) return;
+    }
+    send(evt);
+  });
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(": keepalive\n\n");
+    } catch {
+      // ignore
+    }
+  }, 25_000);
+
+  req.on("close", () => {
+    clearInterval(keepAlive);
+    unsubscribe();
+  });
+});
+
+// --- Admin Console Endpoints (Staff / Executive Admin) ---
+platformRouter.get("/api/admin/signals", (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    res.json({ signals: listAdminSignals(staff) });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/signals", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const signal = createOrDraftAdminSignal(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ signal });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.patch("/api/admin/signals/:id", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const signal = updateAdminSignal(staff, String(req.params.id), req.body ?? {});
+    await flushIfServerless();
+    res.json({ signal });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/admin/signals/:id", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const deleted = deleteAdminSignal(staff, String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ detail: "Signal not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true });
+});
+
+platformRouter.get("/api/admin/academy/courses", (_req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  res.json({ courses: listCoursesForUser(staff, true), classes: listUpcomingClasses(staff) });
+});
+
+platformRouter.post("/api/admin/academy/courses", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const course = upsertAcademyCourse(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ course });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/admin/academy/courses/:id", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const deleted = deleteAcademyCourse(staff, String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ detail: "Course not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true });
+});
+
+platformRouter.post("/api/admin/academy/modules", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const mod = upsertAcademyModule(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ module: mod });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/academy/lessons", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const lesson = upsertAcademyLesson(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ lesson });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/academy/questions/:id/answer", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const question = answerLessonQuestion(staff, String(req.params.id), String(req.body?.answer || ""));
+    await flushIfServerless();
+    res.json({ question });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/academy/classes", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const liveClass = upsertUpcomingClass(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ liveClass });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/admin/academy/classes/:id", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const deleted = deleteUpcomingClass(staff, String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ detail: "Class not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true });
+});
+
+platformRouter.get("/api/admin/reports", (_req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  res.json({ reports: listContentReports(staff) });
+});
+
+platformRouter.patch("/api/admin/reports/:id", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const action = req.body?.status === "dismissed" ? "dismissed" : "resolved";
+    const report = resolveContentReport(
+      staff,
+      String(req.params.id),
+      action,
+      typeof req.body?.resolutionNote === "string" ? req.body.resolutionNote : undefined
+    );
+    await flushIfServerless();
+    res.json({ report });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/announcements", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const announcement = createAnnouncement(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ announcement });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/admin/announcements/:id", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const deleted = deleteAnnouncement(staff, String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ detail: "Announcement not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true });
+});
+
+platformRouter.post("/api/admin/challenges", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const challenge = upsertChallenge(staff, req.body ?? {});
+    await flushIfServerless();
+    res.status(201).json({ challenge });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.delete("/api/admin/challenges/:id", async (req: Request, res: Response) => {
+  const staff = requireStaff(res);
+  if (!staff) return;
+  const deleted = deleteChallenge(staff, String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ detail: "Challenge not found." });
+    return;
+  }
+  await flushIfServerless();
+  res.json({ deleted: true });
+});
+
+platformRouter.post("/api/admin/users/:id/verify-email", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const user = adminVerifyUserEmail(admin.id, String(req.params.id));
+    await flushIfServerless();
+    res.json({ user });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/users/:id/membership", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const action = req.body?.action === "revoke" ? "revoke" : "grant";
+    const targetId = String(req.params.id);
+    const user =
+      action === "revoke"
+        ? revokePremiumForUser(admin.id, targetId)
+        : activatePremiumForUser(targetId, Math.max(1, Number(req.body?.months) || 1));
+    await flushIfServerless();
+    res.json({ user });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/admin/billing/transactions", (_req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    res.json({ transactions: listAllPaystackTransactionsForAdmin(admin) });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/admin/analytics", (_req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    res.json({ analytics: getPlatformAnalyticsForAdmin(staff) });
+  } catch (err) {
+    res.status(403).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});

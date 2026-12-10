@@ -1,0 +1,252 @@
+export type UserRole =
+  | "super_admin"
+  | "admin"
+  | "ceo"
+  | "instructor"
+  | "premium_student"
+  | "free_student";
+
+export const ALL_USER_ROLES: readonly UserRole[] = [
+  "super_admin",
+  "admin",
+  "ceo",
+  "instructor",
+  "premium_student",
+  "free_student",
+] as const;
+
+export const ADMIN_CONSOLE_ROLES: ReadonlySet<UserRole> = new Set([
+  "super_admin",
+  "admin",
+  "ceo",
+  "instructor",
+]);
+
+export const EXECUTIVE_ADMIN_ROLES: ReadonlySet<UserRole> = new Set([
+  "super_admin",
+  "admin",
+  "ceo",
+]);
+
+export function normalizeUserRole(
+  rawRole: unknown,
+  opts?: { isFirstUser?: boolean; hasActivePremium?: boolean }
+): UserRole {
+  const clean = String(rawRole || "")
+    .trim()
+    .toLowerCase();
+  if (
+    clean === "super_admin" ||
+    clean === "admin" ||
+    clean === "ceo" ||
+    clean === "instructor" ||
+    clean === "premium_student" ||
+    clean === "free_student"
+  ) {
+    return clean;
+  }
+  if (clean === "admin") {
+    return opts?.isFirstUser ? "super_admin" : "admin";
+  }
+  if (clean === "member" || clean === "student") {
+    return opts?.hasActivePremium ? "premium_student" : "free_student";
+  }
+  return opts?.isFirstUser ? "super_admin" : "free_student";
+}
+
+export function isStaffRole(role: UserRole | string | undefined): boolean {
+  if (!role) return false;
+  return ADMIN_CONSOLE_ROLES.has(normalizeUserRole(role));
+}
+
+export function isExecutiveAdminRole(role: UserRole | string | undefined): boolean {
+  if (!role) return false;
+  return EXECUTIVE_ADMIN_ROLES.has(normalizeUserRole(role));
+}
+
+export function canUsePrivateAdminAi(role: UserRole | string | undefined): boolean {
+  return isExecutiveAdminRole(role);
+}
+
+export function canPublishSignals(role: UserRole | string | undefined): boolean {
+  return isStaffRole(role);
+}
+
+export function canManageAcademyCourses(role: UserRole | string | undefined): boolean {
+  return isStaffRole(role);
+}
+
+export function canManageUsersAndBilling(role: UserRole | string | undefined): boolean {
+  return isExecutiveAdminRole(role);
+}
+
+export function canAccessPremiumContent(input: {
+  role?: UserRole | string;
+  membershipTier?: string;
+  premiumExpiresAt?: string;
+}): boolean {
+  const role = normalizeUserRole(input.role);
+  if (isStaffRole(role)) return true;
+  if (role === "premium_student" || input.membershipTier === "premium") {
+    if (!input.premiumExpiresAt) {
+      return role === "premium_student";
+    }
+    const exp = Date.parse(input.premiumExpiresAt);
+    return Number.isFinite(exp) ? exp > Date.now() : false;
+  }
+  return false;
+}
+
+export function roleDisplayLabel(role: UserRole | string | undefined): string {
+  switch (normalizeUserRole(role)) {
+    case "super_admin":
+      return "Super Admin";
+    case "admin":
+      return "Admin";
+    case "ceo":
+      return "CEO";
+    case "instructor":
+      return "Instructor";
+    case "premium_student":
+      return "Premium Student";
+    default:
+      return "Free Student";
+  }
+}
+
+export interface PublishedSignalRecord {
+  id: string;
+  symbol: string;
+  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  direction: "BUY" | "SELL";
+  timeframe: string;
+  tier: "free" | "premium";
+  status: "draft" | "approved" | "published" | "archived";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  confidenceScore: number;
+  previewSummary: string;
+  entryZone: string;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2?: string;
+  riskRewardRatio: string;
+  invalidationLevel: string;
+  marketContext: string;
+  educationalExplanation: string;
+  ictSmcEvidence: string[];
+  chartImageUrl?: string;
+  createdById: string;
+  createdByName: string;
+  approvedById?: string;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  comments: Array<{
+    id: string;
+    userId: string;
+    userName: string;
+    userHandle: string;
+    userRole: UserRole;
+    text: string;
+    createdAt: string;
+  }>;
+}
+
+export interface PublicSignalView {
+  id: string;
+  symbol: string;
+  category: PublishedSignalRecord["category"];
+  direction: "BUY" | "SELL" | "LOCKED";
+  timeframe: string;
+  tier: "free" | "premium";
+  status: PublishedSignalRecord["status"];
+  outcomeStatus: PublishedSignalRecord["outcomeStatus"];
+  confidenceScore: number | null;
+  previewSummary: string;
+  locked: boolean;
+  entryZone: string | null;
+  stopLoss: string | null;
+  takeProfit1: string | null;
+  takeProfit2: string | null;
+  riskRewardRatio: string | null;
+  invalidationLevel: string | null;
+  marketContext: string | null;
+  educationalExplanation: string | null;
+  ictSmcEvidence: string[];
+  chartImageUrl: string | null;
+  createdByName: string;
+  publishedAt?: string;
+  createdAt: string;
+  commentsCount: number;
+  comments: PublishedSignalRecord["comments"];
+}
+
+/**
+ * Strict server-side paywall sanitization.
+ * Free users NEVER receive locked entry/SL/TP/R:R/evidence fields over the wire.
+ */
+export function sanitizeSignalForUser(
+  signal: PublishedSignalRecord,
+  hasPremiumAccess: boolean
+): PublicSignalView {
+  const locked = signal.tier === "premium" && !hasPremiumAccess;
+  if (locked) {
+    return {
+      id: signal.id,
+      symbol: signal.symbol,
+      category: signal.category,
+      direction: "LOCKED",
+      timeframe: signal.timeframe,
+      tier: signal.tier,
+      status: signal.status,
+      outcomeStatus: signal.outcomeStatus,
+      confidenceScore: null,
+      previewSummary: signal.previewSummary,
+      locked: true,
+      entryZone: null,
+      stopLoss: null,
+      takeProfit1: null,
+      takeProfit2: null,
+      riskRewardRatio: null,
+      invalidationLevel: null,
+      marketContext: null,
+      educationalExplanation: null,
+      ictSmcEvidence: [],
+      chartImageUrl: null,
+      createdByName: signal.createdByName,
+      publishedAt: signal.publishedAt,
+      createdAt: signal.createdAt,
+      commentsCount: signal.comments.length,
+      comments: [],
+    };
+  }
+
+  return {
+    id: signal.id,
+    symbol: signal.symbol,
+    category: signal.category,
+    direction: signal.direction,
+    timeframe: signal.timeframe,
+    tier: signal.tier,
+    status: signal.status,
+    outcomeStatus: signal.outcomeStatus,
+    confidenceScore: signal.confidenceScore,
+    previewSummary: signal.previewSummary,
+    locked: false,
+    entryZone: signal.entryZone,
+    stopLoss: signal.stopLoss,
+    takeProfit1: signal.takeProfit1,
+    takeProfit2: signal.takeProfit2 ?? null,
+    riskRewardRatio: signal.riskRewardRatio,
+    invalidationLevel: signal.invalidationLevel,
+    marketContext: signal.marketContext,
+    educationalExplanation: signal.educationalExplanation,
+    ictSmcEvidence: [...signal.ictSmcEvidence],
+    chartImageUrl: signal.chartImageUrl ?? null,
+    createdByName: signal.createdByName,
+    publishedAt: signal.publishedAt,
+    createdAt: signal.createdAt,
+    commentsCount: signal.comments.length,
+    comments: signal.comments.slice(-50),
+  };
+}

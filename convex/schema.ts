@@ -23,7 +23,37 @@ export default defineSchema({
     hasPassword: v.optional(v.boolean()),
     googleSub: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
-    role: v.optional(v.union(v.literal("admin"), v.literal("member"))),
+    role: v.optional(
+      v.union(
+        v.literal("super_admin"),
+        v.literal("admin"),
+        v.literal("ceo"),
+        v.literal("instructor"),
+        v.literal("premium_student"),
+        v.literal("free_student"),
+        v.literal("member")
+      )
+    ),
+    emailVerified: v.optional(v.boolean()),
+    emailVerificationCodeHash: v.optional(v.string()),
+    emailVerificationExpiresAt: v.optional(v.string()),
+    onboardingStep: v.optional(v.number()),
+    learningInterests: v.optional(v.array(v.string())),
+    learningGoals: v.optional(v.array(v.string())),
+    riskDisclosureAcceptedAt: v.optional(v.string()),
+    teamTitle: v.optional(v.string()),
+    teamAvailability: v.optional(v.string()),
+    teamBio: v.optional(v.string()),
+    membershipTier: v.optional(v.string()),
+    premiumStartedAt: v.optional(v.string()),
+    premiumExpiresAt: v.optional(v.string()),
+    paystackCustomerCode: v.optional(v.string()),
+    xpPoints: v.optional(v.number()),
+    streakDays: v.optional(v.number()),
+    followedUserIds: v.optional(v.array(v.string())),
+    remindedClassIds: v.optional(v.array(v.string())),
+    notificationSettingsJson: v.optional(v.string()),
+    privacySettingsJson: v.optional(v.string()),
     createdAt: v.string(),
     updatedAt: v.string(),
   })
@@ -264,4 +294,10 @@ export default defineSchema({
     autoFailover: v.boolean(),
     updatedAt: v.string(),
   }).index("by_config_key", ["configKey"]),
+
+  platformSnapshots: defineTable({
+    snapshotKey: v.string(),
+    payloadJson: v.string(),
+    updatedAt: v.string(),
+  }).index("by_snapshot_key", ["snapshotKey"]),
 });

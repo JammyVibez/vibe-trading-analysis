@@ -44,12 +44,42 @@ export const listUsers = query({
       hasPassword: u.hasPassword ?? Boolean(u.passwordHash),
       googleSub: u.googleSub,
       avatarUrl: u.avatarUrl,
-      role: u.role === "admin" ? "admin" : "member",
+      role: u.role ?? "free_student",
+      emailVerified: u.emailVerified,
+      emailVerificationCodeHash: u.emailVerificationCodeHash,
+      emailVerificationExpiresAt: u.emailVerificationExpiresAt,
+      onboardingStep: u.onboardingStep,
+      learningInterests: u.learningInterests,
+      learningGoals: u.learningGoals,
+      riskDisclosureAcceptedAt: u.riskDisclosureAcceptedAt,
+      teamTitle: u.teamTitle,
+      teamAvailability: u.teamAvailability,
+      teamBio: u.teamBio,
+      membershipTier: u.membershipTier,
+      premiumStartedAt: u.premiumStartedAt,
+      premiumExpiresAt: u.premiumExpiresAt,
+      paystackCustomerCode: u.paystackCustomerCode,
+      xpPoints: u.xpPoints,
+      streakDays: u.streakDays,
+      followedUserIds: u.followedUserIds,
+      remindedClassIds: u.remindedClassIds,
+      notificationSettingsJson: u.notificationSettingsJson,
+      privacySettingsJson: u.privacySettingsJson,
       createdAt: u.createdAt,
       updatedAt: u.updatedAt,
     }));
   },
 });
+
+const roleValidator = v.union(
+  v.literal("super_admin"),
+  v.literal("admin"),
+  v.literal("ceo"),
+  v.literal("instructor"),
+  v.literal("premium_student"),
+  v.literal("free_student"),
+  v.literal("member")
+);
 
 export const upsertUser = mutation({
   args: {
@@ -73,7 +103,27 @@ export const upsertUser = mutation({
     hasPassword: v.optional(v.boolean()),
     googleSub: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
-    role: v.optional(v.union(v.literal("admin"), v.literal("member"))),
+    role: v.optional(roleValidator),
+    emailVerified: v.optional(v.boolean()),
+    emailVerificationCodeHash: v.optional(v.string()),
+    emailVerificationExpiresAt: v.optional(v.string()),
+    onboardingStep: v.optional(v.number()),
+    learningInterests: v.optional(v.array(v.string())),
+    learningGoals: v.optional(v.array(v.string())),
+    riskDisclosureAcceptedAt: v.optional(v.string()),
+    teamTitle: v.optional(v.string()),
+    teamAvailability: v.optional(v.string()),
+    teamBio: v.optional(v.string()),
+    membershipTier: v.optional(v.string()),
+    premiumStartedAt: v.optional(v.string()),
+    premiumExpiresAt: v.optional(v.string()),
+    paystackCustomerCode: v.optional(v.string()),
+    xpPoints: v.optional(v.number()),
+    streakDays: v.optional(v.number()),
+    followedUserIds: v.optional(v.array(v.string())),
+    remindedClassIds: v.optional(v.array(v.string())),
+    notificationSettingsJson: v.optional(v.string()),
+    privacySettingsJson: v.optional(v.string()),
     createdAt: v.string(),
     updatedAt: v.string(),
   },
@@ -104,6 +154,26 @@ export const upsertUser = mutation({
         googleSub: args.googleSub,
         avatarUrl: args.avatarUrl,
         role: args.role,
+        emailVerified: args.emailVerified,
+        emailVerificationCodeHash: args.emailVerificationCodeHash,
+        emailVerificationExpiresAt: args.emailVerificationExpiresAt,
+        onboardingStep: args.onboardingStep,
+        learningInterests: args.learningInterests,
+        learningGoals: args.learningGoals,
+        riskDisclosureAcceptedAt: args.riskDisclosureAcceptedAt,
+        teamTitle: args.teamTitle,
+        teamAvailability: args.teamAvailability,
+        teamBio: args.teamBio,
+        membershipTier: args.membershipTier,
+        premiumStartedAt: args.premiumStartedAt,
+        premiumExpiresAt: args.premiumExpiresAt,
+        paystackCustomerCode: args.paystackCustomerCode,
+        xpPoints: args.xpPoints,
+        streakDays: args.streakDays,
+        followedUserIds: args.followedUserIds,
+        remindedClassIds: args.remindedClassIds,
+        notificationSettingsJson: args.notificationSettingsJson,
+        privacySettingsJson: args.privacySettingsJson,
         updatedAt: args.updatedAt,
       });
     } else {
@@ -1000,6 +1070,45 @@ export const upsertAiRoutingConfig = mutation({
         autoFailover: args.autoFailover,
         updatedAt: args.updatedAt,
       });
+    }
+    return true;
+  },
+});
+
+export const getPlatformSnapshot = query({
+  args: { snapshotKey: v.string() },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db
+      .query("platformSnapshots")
+      .withIndex("by_snapshot_key", (q) => q.eq("snapshotKey", args.snapshotKey))
+      .first();
+    if (!doc) return null;
+    return {
+      snapshotKey: doc.snapshotKey,
+      payloadJson: doc.payloadJson,
+      updatedAt: doc.updatedAt,
+    };
+  },
+});
+
+export const upsertPlatformSnapshot = mutation({
+  args: {
+    snapshotKey: v.string(),
+    payloadJson: v.string(),
+    updatedAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("platformSnapshots")
+      .withIndex("by_snapshot_key", (q) => q.eq("snapshotKey", args.snapshotKey))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        payloadJson: args.payloadJson,
+        updatedAt: args.updatedAt,
+      });
+    } else {
+      await ctx.db.insert("platformSnapshots", args);
     }
     return true;
   },

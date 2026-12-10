@@ -219,7 +219,28 @@ export interface GroundedSource {
   uri: string;
 }
 
-export type UserRole = "admin" | "member";
+export type UserRole =
+  | "super_admin"
+  | "admin"
+  | "ceo"
+  | "instructor"
+  | "premium_student"
+  | "free_student";
+
+export interface UserNotificationSettings {
+  signals: boolean;
+  community: boolean;
+  academy: boolean;
+  directMessages: boolean;
+  announcements: boolean;
+  emailAlerts: boolean;
+}
+
+export interface UserPrivacySettings {
+  showProfilePublicly: boolean;
+  allowDirectMessages: boolean;
+  showProgressOnLeaderboard: boolean;
+}
 
 export interface UserProfile {
   id: string;
@@ -229,6 +250,24 @@ export interface UserProfile {
   bio: string;
   avatarColor: string;
   role?: UserRole;
+  emailVerified?: boolean;
+  onboardingStep?: number;
+  learningInterests?: string[];
+  learningGoals?: string[];
+  riskDisclosureAcceptedAt?: string;
+  teamTitle?: string;
+  teamAvailability?: "Online" | "Away" | "Offline";
+  teamBio?: string;
+  membershipTier?: "free" | "premium";
+  premiumStartedAt?: string;
+  premiumExpiresAt?: string;
+  paystackCustomerCode?: string;
+  xpPoints?: number;
+  streakDays?: number;
+  followedUserIds?: string[];
+  remindedClassIds?: string[];
+  notificationSettings?: UserNotificationSettings;
+  privacySettings?: UserPrivacySettings;
   experienceLevel: "Beginner" | "Intermediate" | "Systematic";
   tradingStyle: "Scalp" | "Intraday" | "Swing" | "Position";
   preferredMarkets: string[];
@@ -251,6 +290,12 @@ export interface AdminUserSummary {
   displayName: string;
   handle: string;
   role: UserRole;
+  emailVerified: boolean;
+  membershipTier: "free" | "premium";
+  premiumExpiresAt?: string;
+  teamTitle?: string;
+  teamAvailability?: "Online" | "Away" | "Offline";
+  xpPoints: number;
   authProvider: "password" | "google" | "both";
   avatarColor: string;
   avatarUrl?: string;
@@ -273,8 +318,13 @@ export interface AdminUserSummary {
 export interface AdminOverviewData {
   stats: {
     totalUsers: number;
+    staffCount: number;
     adminCount: number;
-    memberCount: number;
+    ceoCount: number;
+    instructorCount: number;
+    premiumStudentCount: number;
+    freeStudentCount: number;
+    verifiedCount: number;
     onboardedCount: number;
     totalCapitalManagedUsd: number;
     totalJournalTrades: number;
@@ -287,6 +337,12 @@ export interface AdminOverviewData {
 export interface AuthResponse {
   user: UserProfile;
   token?: string;
+  verification?: {
+    emailSent: boolean;
+    requiresEmailProviderOrAdminVerify: boolean;
+    expiresAt: string;
+    detail: string;
+  } | null;
   wallet: PaperWalletState;
   liveReadiness: LiveReadinessReport;
 }
@@ -1189,3 +1245,397 @@ export interface RadarScanSummary {
   aiProviderLabel?: string;
   headline: string;
 }
+
+// --- DPX Financial Education, Signals, Community, Academy, Stream & Billing Types ---
+
+export type PlatformViewTab =
+  | "home"
+  | "community"
+  | "signals"
+  | "academy"
+  | "challenges"
+  | "dpx_ai"
+  | "stream"
+  | "team_dm"
+  | "membership"
+  | "profile"
+  | "journal"
+  | "backtest"
+  | "admin";
+
+export interface PublicSignalView {
+  id: string;
+  symbol: string;
+  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  direction: "BUY" | "SELL" | "LOCKED";
+  timeframe: string;
+  tier: "free" | "premium";
+  status: "draft" | "approved" | "published" | "archived";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  confidenceScore: number | null;
+  previewSummary: string;
+  locked: boolean;
+  entryZone: string | null;
+  stopLoss: string | null;
+  takeProfit1: string | null;
+  takeProfit2: string | null;
+  riskRewardRatio: string | null;
+  invalidationLevel: string | null;
+  marketContext: string | null;
+  educationalExplanation: string | null;
+  ictSmcEvidence: string[];
+  chartImageUrl: string | null;
+  createdByName: string;
+  publishedAt?: string;
+  createdAt: string;
+  commentsCount: number;
+  comments: Array<{
+    id: string;
+    userId: string;
+    userName: string;
+    userHandle: string;
+    userRole: UserRole;
+    text: string;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminSignalRecord {
+  id: string;
+  symbol: string;
+  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  direction: "BUY" | "SELL";
+  timeframe: string;
+  tier: "free" | "premium";
+  status: "draft" | "approved" | "published" | "archived";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  confidenceScore: number;
+  previewSummary: string;
+  entryZone: string;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2?: string;
+  riskRewardRatio: string;
+  invalidationLevel: string;
+  marketContext: string;
+  educationalExplanation: string;
+  ictSmcEvidence: string[];
+  chartImageUrl?: string;
+  createdById: string;
+  createdByName: string;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  comments: PublicSignalView["comments"];
+}
+
+export interface CommunitySpaceView {
+  id: string;
+  name: string;
+  slug: string;
+  category: "General" | "Learning" | "Market Analysis" | "Announcements" | "Success Stories" | "Premium";
+  description: string;
+  accessTier: "all" | "premium";
+  postPermission: "all" | "staff";
+  pinnedNotice?: string;
+  locked: boolean;
+  messageCount: number;
+  activeParticipants: number;
+  unreadCount: number;
+  lastMessagePreview: string;
+  lastActivityAt: string;
+}
+
+export interface CommunityMessageView {
+  id: string;
+  spaceId: string;
+  userId: string;
+  userName: string;
+  userHandle: string;
+  userRole: UserRole;
+  avatarColor: string;
+  avatarUrl?: string;
+  text: string;
+  imageUrl?: string;
+  replyToId?: string;
+  replyPreview?: { userName: string; text: string };
+  reactions: Record<string, string[]>;
+  isPinned: boolean;
+  createdAt: string;
+}
+
+export interface TeamContactMember {
+  id: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  teamCategory: "CEO" | "Admin" | "Instructor" | "Support";
+  teamTitle: string;
+  availability: "Online" | "Away" | "Offline";
+  bio: string;
+  avatarColor: string;
+  avatarUrl?: string;
+}
+
+export interface DirectThreadView {
+  id: string;
+  participantIds: string[];
+  subject?: string;
+  department?: "CEO" | "Admin" | "Instructor" | "Support" | "Peer";
+  lastMessageText: string;
+  lastMessageAt: string;
+  unreadCount: number;
+  peer?: {
+    id: string;
+    displayName: string;
+    handle: string;
+    role: UserRole;
+    teamTitle?: string;
+    teamAvailability?: "Online" | "Away" | "Offline";
+    avatarColor: string;
+    avatarUrl?: string;
+  };
+  createdAt: string;
+}
+
+export interface DirectMessageView {
+  id: string;
+  threadId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  text: string;
+  attachmentUrl?: string;
+  readBy: string[];
+  createdAt: string;
+}
+
+export interface AcademyCourseSummary {
+  id: string;
+  title: string;
+  slug: string;
+  category: "Trading Basics" | "ICT Concepts" | "Risk Management" | "Market Structure" | "Psychology" | "Crypto & Forex";
+  level: "Beginner" | "Intermediate" | "Advanced";
+  accessTier: "free" | "premium";
+  description: string;
+  coverImageUrl?: string;
+  instructorId: string;
+  instructorName: string;
+  published: boolean;
+  xpReward: number;
+  moduleCount: number;
+  lessonCount: number;
+  totalMinutes: number;
+  enrolled: boolean;
+  completedLessonsCount: number;
+  progressPct: number;
+  completedAt?: string;
+  locked: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AcademyModuleItem {
+  id: string;
+  courseId: string;
+  title: string;
+  description: string;
+  orderIndex: number;
+}
+
+export interface AcademyLessonItem {
+  id: string;
+  moduleId: string;
+  courseId: string;
+  title: string;
+  summary: string;
+  contentMarkdown: string;
+  videoUrl?: string;
+  durationMinutes: number;
+  orderIndex: number;
+  isFreePreview: boolean;
+  locked: boolean;
+  userNote: string;
+  questions: Array<{
+    id: string;
+    userId: string;
+    userName: string;
+    userRole: UserRole;
+    question: string;
+    answer?: string;
+    answeredByName?: string;
+    createdAt: string;
+    answeredAt?: string;
+  }>;
+}
+
+export interface UpcomingClassItem {
+  id: string;
+  title: string;
+  topic: string;
+  category: string;
+  instructorId: string;
+  instructorName: string;
+  scheduledAt: string;
+  durationMinutes: number;
+  accessTier: "free" | "premium";
+  joinUrl?: string;
+  description: string;
+  reminded: boolean;
+}
+
+export interface StreamVideoView {
+  id: string;
+  title: string;
+  caption: string;
+  category: "Educational" | "Market Breakdown" | "Psychology" | "Platform Tip";
+  videoUrl: string;
+  thumbnailUrl?: string;
+  creatorId: string;
+  creatorName: string;
+  creatorHandle: string;
+  creatorRole: UserRole;
+  accessTier: "free" | "premium";
+  locked: boolean;
+  likesCount: number;
+  likedByMe: boolean;
+  followingCreator: boolean;
+  viewsCount: number;
+  sharesCount: number;
+  comments: Array<{
+    id: string;
+    userId: string;
+    userName: string;
+    text: string;
+    createdAt: string;
+  }>;
+  createdAt: string;
+}
+
+export interface LearningChallengeView {
+  id: string;
+  title: string;
+  description: string;
+  type: "weekly_quiz" | "learning_task" | "consistency";
+  status: "active" | "upcoming" | "past";
+  accessTier: "free" | "premium";
+  xpReward: number;
+  badgeTitle: string;
+  startsAt: string;
+  endsAt: string;
+  locked: boolean;
+  questions: Array<{
+    id: string;
+    prompt: string;
+    options: string[];
+    correctIndex?: number;
+    explanation?: string;
+  }>;
+  taskChecklist?: string[];
+  participantsCount: number;
+  mySubmission: {
+    id: string;
+    scorePct: number;
+    correctCount: number;
+    totalQuestions: number;
+    xpAwarded: number;
+    submittedAt: string;
+  } | null;
+}
+
+export interface LeaderboardEntryView {
+  userId: string;
+  displayName: string;
+  handle: string;
+  role: UserRole;
+  membershipTier: "free" | "premium";
+  avatarColor: string;
+  avatarUrl?: string;
+  xpPoints: number;
+  streakDays: number;
+  lessonsCompleted: number;
+  coursesCompleted: number;
+  challengesCompleted: number;
+  avgQuizScore: number;
+  helpfulMessages: number;
+  score: number;
+}
+
+export interface PlatformAnnouncementView {
+  id: string;
+  title: string;
+  body: string;
+  tag: "Update" | "Class" | "Challenge" | "System";
+  ctaLabel?: string;
+  ctaTab?: string;
+  pinned: boolean;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface PaystackTransactionView {
+  id: string;
+  reference: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  planCode: "dpx_premium_monthly";
+  amountNgn: number;
+  currency: "NGN";
+  status: "pending" | "success" | "failed";
+  channel?: string;
+  verifiedAt?: string;
+  createdAt: string;
+}
+
+export interface StudentAiSessionView {
+  id: string;
+  userId: string;
+  title: string;
+  turns: Array<{
+    id: string;
+    role: "user" | "assistant";
+    content: string;
+    recommendedCourseIds?: string[];
+    providerLabel?: string;
+    createdAt: string;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContentReportView {
+  id: string;
+  targetType: "community_message" | "stream_video" | "signal_comment" | "user";
+  targetId: string;
+  spaceId?: string;
+  reporterId: string;
+  reporterName: string;
+  reason: string;
+  snippet?: string;
+  status: "open" | "resolved" | "dismissed";
+  resolutionNote?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface AdminPlatformAnalytics {
+  signalsTotal: number;
+  signalsPublished: number;
+  signalsDraft: number;
+  signalWinRatePct: number | null;
+  coursesPublished: number;
+  coursesTotal: number;
+  lessonsTotal: number;
+  enrollmentsTotal: number;
+  communitySpacesCount: number;
+  communityMessagesCount: number;
+  openReportsCount: number;
+  openSupportThreadsCount: number;
+  streamVideosCount: number;
+  challengesCount: number;
+  challengeSubmissionsCount: number;
+  totalRevenueNgn: number;
+  successfulPaymentsCount: number;
+}
+

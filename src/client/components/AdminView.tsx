@@ -1,49 +1,336 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  BarChart3,
+  Bell,
+  BookOpen,
+  Brain,
+  CandlestickChart,
   CheckCircle2,
-  Crown,
+  Compass,
+  Cpu,
+  CreditCard,
+  FlaskConical,
+  History,
   Loader2,
-  Radar,
+  Megaphone,
+  MessageSquare,
+  MessageSquarePlus,
+  Play,
+  Radio,
   RefreshCw,
   Search,
-  Shield,
+  Send,
+  ShieldAlert,
   ShieldCheck,
-  UserCheck,
-  UserMinus,
+  Sparkles,
+  Trash2,
+  Trophy,
   Users,
-  Wallet,
 } from "lucide-react";
-import { fetchJsonWithWarmup } from "../apiClient";
-import { AdminOverviewData, AdminUserSummary, UserProfile, UserRole } from "../types";
+import {
+  apiRequest,
+  fetchJsonWithWarmup,
+  formatRoleLabel,
+  isClientExecutiveAdmin,
+} from "../apiClient";
+import {
+  AcademyCourseSummary,
+  AcademyLessonItem,
+  AcademyModuleItem,
+  AdminOverviewData,
+  AdminPlatformAnalytics,
+  AdminSignalRecord,
+  AdminUserSummary,
+  AgentSession,
+  AiProviderStatusResponse,
+  ConfluenceReport,
+  ContentReportView,
+  DirectMessageView,
+  DirectThreadView,
+  HybridBrief,
+  LearningChallengeView,
+  LiveReadinessReport,
+  MemoryStorageStatus,
+  PaperWalletState,
+  PaystackTransactionView,
+  PlatformAnnouncementView,
+  PlatformViewTab,
+  StreamVideoView,
+  TradingMemory,
+  UpcomingClassItem,
+  UserProfile,
+  UserRole,
+} from "../types";
+import { IctAnalysisView } from "./IctAnalysisView";
+import { MemoryView } from "./MemoryView";
+import { QuantStudioView } from "./QuantStudioView";
+import { ReportsHistoryView } from "./ReportsHistoryView";
+import { UnifiedAiStudio } from "./UnifiedAiStudio";
 
-interface AdminViewProps {
+export interface AdminViewProps {
   currentUser: UserProfile;
   onCurrentUserRoleSync?: (user: UserProfile) => void;
+  sessions: AgentSession[];
+  activeSession: AgentSession | null;
+  accountBalance: number;
+  memories: TradingMemory[];
+  storageStatus: MemoryStorageStatus | null;
+  aiProvidersStatus: AiProviderStatusResponse | null;
+  ictFocusTarget: { symbol: string; timeframe: string; key: number } | null;
+  onCreateSession: () => Promise<void>;
+  onSelectSession: (id: string) => void;
+  onDeleteSession: (id: string, e: React.MouseEvent) => Promise<void>;
+  onSessionUpdated: (session: AgentSession) => void;
+  onLogToJournal: (brief: HybridBrief, quant?: ConfluenceReport) => Promise<void>;
+  onJournalChanged: () => Promise<void>;
+  onWalletUpdated: (
+    wallet?: PaperWalletState | null,
+    liveReadiness?: LiveReadinessReport | null
+  ) => Promise<void>;
+  onRefreshMemories: () => Promise<void>;
+  onFullRestore: () => Promise<void>;
+  onOpenAiModal: () => void;
+  onOpenNotifDrawer: () => void;
+  onNavigate: (tab: PlatformViewTab) => void;
 }
 
-export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onCurrentUserRoleSync }) => {
+type AdminModuleTab =
+  | "overview"
+  | "ai_studio"
+  | "signals"
+  | "academy"
+  | "moderation"
+  | "support_inbox"
+  | "users_billing"
+  | "content_hub"
+  | "system_ai";
+
+type PrivateStudioTab = "studio" | "ict" | "quant" | "reports" | "memory";
+
+const ALL_ROLES: UserRole[] = [
+  "super_admin",
+  "admin",
+  "ceo",
+  "instructor",
+  "premium_student",
+  "free_student",
+];
+
+export const AdminView: React.FC<AdminViewProps> = ({
+  currentUser,
+  onCurrentUserRoleSync,
+  sessions,
+  activeSession,
+  accountBalance,
+  memories,
+  storageStatus,
+  aiProvidersStatus,
+  ictFocusTarget,
+  onCreateSession,
+  onSelectSession,
+  onDeleteSession,
+  onSessionUpdated,
+  onLogToJournal,
+  onJournalChanged,
+  onWalletUpdated,
+  onRefreshMemories,
+  onFullRestore,
+  onOpenAiModal,
+  onOpenNotifDrawer,
+  onNavigate,
+}) => {
+  const isExecutive = isClientExecutiveAdmin(currentUser.role);
+
+  const [moduleTab, setModuleTab] = useState<AdminModuleTab>("overview");
+  const [studioTab, setStudioTab] = useState<PrivateStudioTab>("studio");
+
+  // Overview & Users
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
+  const [analytics, setAnalytics] = useState<AdminPlatformAnalytics | null>(null);
+  const [transactions, setTransactions] = useState<PaystackTransactionView[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"all" | "admin" | "member">("all");
+  const [roleFilter, setRoleFilter] = useState<string>("all");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadOverview = async (quiet = false) => {
+  // Signals CMS state
+  const [signals, setSignals] = useState<AdminSignalRecord[]>([]);
+  const [editingSignalId, setEditingSignalId] = useState<string | null>(null);
+  const [sigSymbol, setSigSymbol] = useState("BTCUSDT");
+  const [sigCategory, setSigCategory] = useState<AdminSignalRecord["category"]>("Crypto");
+  const [sigDirection, setSigDirection] = useState<"BUY" | "SELL">("BUY");
+  const [sigTimeframe, setSigTimeframe] = useState("4h");
+  const [sigTier, setSigTier] = useState<"free" | "premium">("premium");
+  const [sigConfidence, setSigConfidence] = useState(82);
+  const [sigEntry, setSigEntry] = useState("");
+  const [sigSl, setSigSl] = useState("");
+  const [sigTp1, setSigTp1] = useState("");
+  const [sigTp2, setSigTp2] = useState("");
+  const [sigRr, setSigRr] = useState("1:2.5");
+  const [sigInvalidation, setSigInvalidation] = useState("");
+  const [sigSummary, setSigSummary] = useState("");
+  const [sigContext, setSigContext] = useState("");
+  const [sigEdu, setSigEdu] = useState("");
+  const [sigEvidence, setSigEvidence] = useState("");
+  const [sigSaving, setSigSaving] = useState(false);
+
+  // Academy CMS state
+  const [courses, setCourses] = useState<AcademyCourseSummary[]>([]);
+  const [classes, setClasses] = useState<UpcomingClassItem[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState("");
+  const [courseModules, setCourseModules] = useState<AcademyModuleItem[]>([]);
+  const [courseLessons, setCourseLessons] = useState<AcademyLessonItem[]>([]);
+  const [cTitle, setCTitle] = useState("");
+  const [cCategory, setCCategory] = useState<AcademyCourseSummary["category"]>("Trading Basics");
+  const [cLevel, setCLevel] = useState<AcademyCourseSummary["level"]>("Beginner");
+  const [cTier, setCTier] = useState<"free" | "premium">("free");
+  const [cDesc, setCDesc] = useState("");
+  const [cXp, setCXp] = useState(120);
+  const [mTitle, setMTitle] = useState("");
+  const [mDesc, setMDesc] = useState("");
+  const [lModuleId, setLModuleId] = useState("");
+  const [lTitle, setLTitle] = useState("");
+  const [lSummary, setLSummary] = useState("");
+  const [lVideoUrl, setLVideoUrl] = useState("");
+  const [lDuration, setLDuration] = useState(12);
+  const [lFreePreview, setLFreePreview] = useState(false);
+  const [lMarkdown, setLMarkdown] = useState("");
+  const [clsTitle, setClsTitle] = useState("");
+  const [clsTopic, setClsTopic] = useState("");
+  const [clsScheduledAt, setClsScheduledAt] = useState("");
+  const [clsTier, setClsTier] = useState<"free" | "premium">("free");
+  const [clsJoinUrl, setClsJoinUrl] = useState("");
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+
+  // Moderation & Spaces
+  const [reports, setReports] = useState<ContentReportView[]>([]);
+  const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
+  const [spaceName, setSpaceName] = useState("");
+  const [spaceCategory, setSpaceCategory] = useState<"General" | "Learning" | "Market Analysis" | "Announcements" | "Success Stories" | "Premium">("General");
+  const [spaceDesc, setSpaceDesc] = useState("");
+  const [spaceTier, setSpaceTier] = useState<"all" | "premium">("all");
+  const [spacePerm, setSpacePerm] = useState<"all" | "staff">("all");
+
+  // Staff Inbox & Team status
+  const [inboxThreads, setInboxThreads] = useState<DirectThreadView[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState("");
+  const [threadMessages, setThreadMessages] = useState<DirectMessageView[]>([]);
+  const [replyText, setReplyText] = useState("");
+  const [teamTitle, setTeamTitle] = useState(currentUser.teamTitle || "");
+  const [teamAvailability, setTeamAvailability] = useState<"Online" | "Away" | "Offline">(
+    currentUser.teamAvailability || "Online"
+  );
+  const [teamBio, setTeamBio] = useState(currentUser.teamBio || "");
+
+  // Content Hub: Stream, Announcements, Challenges
+  const [announcements, setAnnouncements] = useState<PlatformAnnouncementView[]>([]);
+  const [annTitle, setAnnTitle] = useState("");
+  const [annBody, setAnnBody] = useState("");
+  const [annTag, setAnnTag] = useState<PlatformAnnouncementView["tag"]>("Update");
+  const [annCtaLabel, setAnnCtaLabel] = useState("");
+  const [annCtaTab, setAnnCtaTab] = useState("");
+  const [annPinned, setAnnPinned] = useState(false);
+
+  const [streamVideos, setStreamVideos] = useState<StreamVideoView[]>([]);
+  const [vidTitle, setVidTitle] = useState("");
+  const [vidCategory, setVidCategory] = useState<StreamVideoView["category"]>("Educational");
+  const [vidUrl, setVidUrl] = useState("");
+  const [vidCaption, setVidCaption] = useState("");
+  const [vidTier, setVidTier] = useState<"free" | "premium">("free");
+
+  const [challenges, setChallenges] = useState<LearningChallengeView[]>([]);
+  const [chTitle, setChTitle] = useState("");
+  const [chDesc, setChDesc] = useState("");
+  const [chType, setChType] = useState<LearningChallengeView["type"]>("weekly_quiz");
+  const [chStatus, setChStatus] = useState<LearningChallengeView["status"]>("active");
+  const [chTier, setChTier] = useState<"free" | "premium">("free");
+  const [chXp, setChXp] = useState(150);
+  const [chBadge, setChBadge] = useState("DPX Achiever");
+  const [qPrompt, setQPrompt] = useState("");
+  const [qOptA, setQOptA] = useState("");
+  const [qOptB, setQOptB] = useState("");
+  const [qOptC, setQOptC] = useState("");
+  const [qOptD, setQOptD] = useState("");
+  const [qCorrectIdx, setQCorrectIdx] = useState(0);
+  const [qExpl, setQExpl] = useState("");
+  const [draftQuestions, setDraftQuestions] = useState<
+    Array<{ id: string; prompt: string; options: string[]; correctIndex: number; explanation?: string }>
+  >([]);
+
+  // Integration readiness
+  const [paystackConfigured, setPaystackConfigured] = useState<boolean | null>(null);
+  const [resendConfigured, setResendConfigured] = useState<boolean | null>(null);
+  const [googleConfigured, setGoogleConfigured] = useState<boolean | null>(null);
+
+  const loadAllAdminData = async (quiet = false) => {
     if (!quiet) setLoading(true);
     else setRefreshing(true);
     setError(null);
     try {
-      const { ok, data } = await fetchJsonWithWarmup<AdminOverviewData & { detail?: string }>(
-        "/api/admin/overview"
-      );
-      if (!ok || !data?.users) {
-        throw new Error(data?.detail || "Could not load admin workspace overview.");
+      const [
+        ovRes,
+        anRes,
+        sigRes,
+        acRes,
+        repRes,
+        dmRes,
+        annRes,
+        stRes,
+        chRes,
+        txRes,
+        subRes,
+        gRes,
+      ] = await Promise.all([
+        fetchJsonWithWarmup<AdminOverviewData & { detail?: string }>("/api/admin/overview"),
+        fetchJsonWithWarmup<{ analytics: AdminPlatformAnalytics }>("/api/admin/analytics"),
+        fetchJsonWithWarmup<{ signals: AdminSignalRecord[] }>("/api/admin/signals"),
+        fetchJsonWithWarmup<{ courses: AcademyCourseSummary[]; classes: UpcomingClassItem[] }>(
+          "/api/admin/academy/courses"
+        ),
+        fetchJsonWithWarmup<{ reports: ContentReportView[] }>("/api/admin/reports"),
+        fetchJsonWithWarmup<{ threads: DirectThreadView[] }>("/api/dm/threads?scope=staff_inbox"),
+        fetchJsonWithWarmup<{ announcements: PlatformAnnouncementView[] }>("/api/announcements"),
+        fetchJsonWithWarmup<{ videos: StreamVideoView[] }>("/api/stream/videos?tab=for_you"),
+        fetchJsonWithWarmup<{ challenges: LearningChallengeView[] }>("/api/challenges"),
+        isExecutive
+          ? fetchJsonWithWarmup<{ transactions: PaystackTransactionView[] }>("/api/admin/billing/transactions")
+          : Promise.resolve({ ok: true, status: 200, data: { transactions: [] } }),
+        fetchJsonWithWarmup<{ paystackConfigured?: boolean }>("/api/billing/subscription"),
+        fetchJsonWithWarmup<{ configured?: boolean; hasResendEmail?: boolean }>("/api/auth/google/status"),
+      ]);
+
+      if (ovRes.ok && ovRes.data?.users) setOverview(ovRes.data);
+      else if (!ovRes.ok) throw new Error(ovRes.data?.detail || "Could not load admin overview.");
+
+      if (anRes.ok && anRes.data?.analytics) setAnalytics(anRes.data.analytics);
+      if (sigRes.ok && sigRes.data?.signals) setSignals(sigRes.data.signals);
+      if (acRes.ok && acRes.data) {
+        const list = acRes.data.courses || [];
+        setCourses(list);
+        setClasses(acRes.data.classes || []);
+        if (list.length > 0) {
+          setSelectedCourseId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0].id));
+        }
       }
-      setOverview(data);
+      if (repRes.ok && repRes.data?.reports) setReports(repRes.data.reports);
+      if (dmRes.ok && dmRes.data?.threads) {
+        const th = dmRes.data.threads;
+        setInboxThreads(th);
+        if (th.length > 0 && !activeThreadId) setActiveThreadId(th[0].id);
+      }
+      if (annRes.ok && annRes.data?.announcements) setAnnouncements(annRes.data.announcements);
+      if (stRes.ok && stRes.data?.videos) setStreamVideos(stRes.data.videos);
+      if (chRes.ok && chRes.data?.challenges) setChallenges(chRes.data.challenges);
+      if (txRes.ok && txRes.data?.transactions) setTransactions(txRes.data.transactions);
+      if (subRes.ok) setPaystackConfigured(Boolean(subRes.data?.paystackConfigured));
+      if (gRes.ok) {
+        setGoogleConfigured(Boolean(gRes.data?.configured));
+        setResendConfigured(Boolean(gRes.data?.hasResendEmail));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -53,34 +340,438 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onCurrentUser
   };
 
   useEffect(() => {
-    void loadOverview(false);
+    void loadAllAdminData(false);
   }, []);
 
+  useEffect(() => {
+    if (!selectedCourseId) {
+      setCourseModules([]);
+      setCourseLessons([]);
+      return;
+    }
+    apiRequest<{ modules: AcademyModuleItem[]; lessons: AcademyLessonItem[] }>(
+      `/api/academy/courses/${encodeURIComponent(selectedCourseId)}`
+    )
+      .then((res) => {
+        setCourseModules(res.modules || []);
+        setCourseLessons(res.lessons || []);
+        if (res.modules?.length && !res.modules.some((m) => m.id === lModuleId)) {
+          setLModuleId(res.modules[0].id);
+        }
+      })
+      .catch(() => {
+        setCourseModules([]);
+        setCourseLessons([]);
+      });
+  }, [selectedCourseId]);
+
+  useEffect(() => {
+    if (!activeThreadId) {
+      setThreadMessages([]);
+      return;
+    }
+    apiRequest<{ messages: DirectMessageView[] }>(
+      `/api/dm/threads/${encodeURIComponent(activeThreadId)}/messages`
+    )
+      .then((res) => setThreadMessages(res.messages || []))
+      .catch(() => setThreadMessages([]));
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    const onRealtime = (evt: Event) => {
+      const detail = (evt as CustomEvent).detail as {
+        type?: string;
+        thread?: DirectThreadView;
+        message?: DirectMessageView;
+      };
+      if (detail?.type === "dm:message" && detail.message) {
+        if (detail.message.threadId === activeThreadId) {
+          setThreadMessages((prev) =>
+            prev.some((m) => m.id === detail.message!.id) ? prev : [...prev, detail.message!]
+          );
+        }
+        apiRequest<{ threads: DirectThreadView[] }>("/api/dm/threads?scope=staff_inbox")
+          .then((r) => setInboxThreads(r.threads || []))
+          .catch(() => {});
+      }
+    };
+    window.addEventListener("dpx:platform-event", onRealtime);
+    return () => window.removeEventListener("dpx:platform-event", onRealtime);
+  }, [activeThreadId]);
+
+  const flashNotice = (msg: string) => {
+    setNotice(msg);
+    setError(null);
+  };
+
+  // --- Signal CMS Handlers ---
+  const resetSignalForm = () => {
+    setEditingSignalId(null);
+    setSigSymbol("BTCUSDT");
+    setSigCategory("Crypto");
+    setSigDirection("BUY");
+    setSigTimeframe("4h");
+    setSigTier("premium");
+    setSigConfidence(82);
+    setSigEntry("");
+    setSigSl("");
+    setSigTp1("");
+    setSigTp2("");
+    setSigRr("1:2.5");
+    setSigInvalidation("");
+    setSigSummary("");
+    setSigContext("");
+    setSigEdu("");
+    setSigEvidence("");
+  };
+
+  const handleSaveSignal = async (status: "draft" | "approved" | "published") => {
+    setSigSaving(true);
+    setError(null);
+    try {
+      const evidence = sigEvidence
+        .split(/\n|,/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const body = {
+        symbol: sigSymbol,
+        category: sigCategory,
+        direction: sigDirection,
+        timeframe: sigTimeframe,
+        tier: sigTier,
+        status,
+        confidenceScore: sigConfidence,
+        entryZone: sigEntry,
+        stopLoss: sigSl,
+        takeProfit1: sigTp1,
+        takeProfit2: sigTp2,
+        riskRewardRatio: sigRr,
+        invalidationLevel: sigInvalidation || sigSl,
+        previewSummary: sigSummary,
+        marketContext: sigContext,
+        educationalExplanation: sigEdu,
+        ictSmcEvidence: evidence,
+      };
+      if (editingSignalId) {
+        await apiRequest(`/api/admin/signals/${encodeURIComponent(editingSignalId)}`, "PATCH", body);
+        flashNotice(`Updated ${sigSymbol.toUpperCase()} (${status}).`);
+      } else {
+        await apiRequest("/api/admin/signals", "POST", body);
+        flashNotice(`Created ${sigSymbol.toUpperCase()} (${status}).`);
+      }
+      resetSignalForm();
+      await loadAllAdminData(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSigSaving(false);
+    }
+  };
+
+  const handleSignalQuickPatch = async (
+    signalId: string,
+    patch: Partial<Pick<AdminSignalRecord, "status" | "outcomeStatus">>
+  ) => {
+    try {
+      await apiRequest(`/api/admin/signals/${encodeURIComponent(signalId)}`, "PATCH", patch);
+      await loadAllAdminData(true);
+      flashNotice("Signal status updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteSignal = async (signalId: string) => {
+    try {
+      await apiRequest(`/api/admin/signals/${encodeURIComponent(signalId)}`, "DELETE");
+      await loadAllAdminData(true);
+      flashNotice("Signal removed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePrefillFromLastAiBrief = () => {
+    const latestTurn = [...(activeSession?.turns || [])]
+      .reverse()
+      .find((t) => t.role === "assistant" && t.brief);
+    if (!latestTurn?.brief) {
+      setError("Run an analysis in Private AI Studio first to import its setup.");
+      return;
+    }
+    const b = latestTurn.brief;
+    const parts = b.symbolAndTimeframe.split(/[\s—·-]+/).filter(Boolean);
+    const sym = (latestTurn.quant?.symbol || parts[0] || "BTCUSDT").toUpperCase();
+    const tf = latestTurn.quant?.timeframe || parts[1] || "4h";
+    setSigSymbol(sym);
+    setSigTimeframe(tf);
+    setSigDirection(b.suggestedAction === "Sell" ? "SELL" : "BUY");
+    setSigConfidence(b.confidence === "High" ? 86 : b.confidence === "Medium" ? 72 : 58);
+    setSigEntry(b.howToPlaceTrade.entryZone);
+    setSigSl(b.howToPlaceTrade.stopLossOrder);
+    setSigTp1(b.howToPlaceTrade.takeProfitOrder);
+    setSigRr(b.riskRewardCheck.ratio || "1:2.0");
+    setSigInvalidation(b.keyLevels.invalidation);
+    setSigSummary(b.summary.slice(0, 180));
+    setSigContext(
+      `${b.higherTimeframeContext} — ${b.structureAndInstitutionalMap.marketStructure}`.slice(0, 500)
+    );
+    setSigEdu(b.teachingNote);
+    setSigEvidence(
+      [
+        b.structureAndInstitutionalMap.liquidityAndZones,
+        b.structureAndInstitutionalMap.volumeAndTrendStrength,
+        b.whyPriceMayMoveThisWay || "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    );
+    setModuleTab("signals");
+    flashNotice(`Imported ${sym} AI setup into Signals CMS draft form.`);
+  };
+
+  // --- Academy CMS Handlers ---
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<{ course: AcademyCourseSummary }>("/api/admin/academy/courses", "POST", {
+        title: cTitle,
+        category: cCategory,
+        level: cLevel,
+        accessTier: cTier,
+        description: cDesc,
+        xpReward: cXp,
+        published: true,
+      });
+      setCTitle("");
+      setCDesc("");
+      setSelectedCourseId(res.course.id);
+      await loadAllAdminData(true);
+      flashNotice(`Published course "${res.course.title}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteCourse = async (courseId: string) => {
+    try {
+      await apiRequest(`/api/admin/academy/courses/${encodeURIComponent(courseId)}`, "DELETE");
+      await loadAllAdminData(true);
+      flashNotice("Course deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCreateModule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCourseId) return;
+    try {
+      const res = await apiRequest<{ module: AcademyModuleItem }>("/api/admin/academy/modules", "POST", {
+        courseId: selectedCourseId,
+        title: mTitle,
+        description: mDesc,
+      });
+      setMTitle("");
+      setMDesc("");
+      setLModuleId(res.module.id);
+      const detail = await apiRequest<{ modules: AcademyModuleItem[]; lessons: AcademyLessonItem[] }>(
+        `/api/academy/courses/${encodeURIComponent(selectedCourseId)}`
+      );
+      setCourseModules(detail.modules || []);
+      setCourseLessons(detail.lessons || []);
+      await loadAllAdminData(true);
+      flashNotice(`Added module "${res.module.title}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCreateLesson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCourseId || !lModuleId) {
+      setError("Select a course and module first.");
+      return;
+    }
+    try {
+      await apiRequest("/api/admin/academy/lessons", "POST", {
+        courseId: selectedCourseId,
+        moduleId: lModuleId,
+        title: lTitle,
+        summary: lSummary,
+        videoUrl: lVideoUrl || undefined,
+        durationMinutes: lDuration,
+        isFreePreview: lFreePreview,
+        contentMarkdown: lMarkdown || lSummary || "Lesson notes.",
+      });
+      setLTitle("");
+      setLSummary("");
+      setLVideoUrl("");
+      setLMarkdown("");
+      const detail = await apiRequest<{ modules: AcademyModuleItem[]; lessons: AcademyLessonItem[] }>(
+        `/api/academy/courses/${encodeURIComponent(selectedCourseId)}`
+      );
+      setCourseModules(detail.modules || []);
+      setCourseLessons(detail.lessons || []);
+      await loadAllAdminData(true);
+      flashNotice("Lesson published.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleAnswerLessonQuestion = async (questionId: string) => {
+    const answer = (answerDrafts[questionId] || "").trim();
+    if (!answer) return;
+    try {
+      await apiRequest(`/api/admin/academy/questions/${encodeURIComponent(questionId)}/answer`, "POST", {
+        answer,
+      });
+      const detail = await apiRequest<{ modules: AcademyModuleItem[]; lessons: AcademyLessonItem[] }>(
+        `/api/academy/courses/${encodeURIComponent(selectedCourseId)}`
+      );
+      setCourseModules(detail.modules || []);
+      setCourseLessons(detail.lessons || []);
+      flashNotice("Published official lesson answer.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCreateClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest("/api/admin/academy/classes", "POST", {
+        title: clsTitle,
+        topic: clsTopic || clsTitle,
+        scheduledAt: clsScheduledAt ? new Date(clsScheduledAt).toISOString() : undefined,
+        accessTier: clsTier,
+        joinUrl: clsJoinUrl || undefined,
+      });
+      setClsTitle("");
+      setClsTopic("");
+      setClsJoinUrl("");
+      await loadAllAdminData(true);
+      flashNotice("Live class scheduled.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  // --- Moderation & Community Spaces ---
+  const handleCreateSpace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest("/api/community/spaces", "POST", {
+        name: spaceName,
+        category: spaceCategory,
+        description: spaceDesc,
+        accessTier: spaceTier,
+        postPermission: spacePerm,
+      });
+      setSpaceName("");
+      setSpaceDesc("");
+      flashNotice("Community space created.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleResolveReport = async (reportId: string, status: "resolved" | "dismissed") => {
+    try {
+      await apiRequest(`/api/admin/reports/${encodeURIComponent(reportId)}`, "PATCH", {
+        status,
+        resolutionNote: reportNotes[reportId] || undefined,
+      });
+      await loadAllAdminData(true);
+      flashNotice(`Report marked ${status}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  // --- Support Inbox & Staff Team Profile ---
+  const handleUpdateStaffAvailability = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<{ user: UserProfile }>("/api/profile", "PATCH", {
+        teamTitle,
+        teamAvailability,
+        teamBio,
+      });
+      onCurrentUserRoleSync?.(res.user);
+      flashNotice("Updated your DPX Team card & availability.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSendInboxReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeThreadId || !replyText.trim()) return;
+    try {
+      const res = await apiRequest<{ message: DirectMessageView }>(
+        `/api/dm/threads/${encodeURIComponent(activeThreadId)}/messages`,
+        "POST",
+        { text: replyText.trim() }
+      );
+      setThreadMessages((prev) =>
+        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+      );
+      setReplyText("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  // --- User Roles, Verification & Premium Grants ---
   const handleSetRole = async (target: AdminUserSummary, nextRole: UserRole) => {
     setBusyUserId(target.id);
-    setError(null);
-    setNotice(null);
     try {
-      const { ok, data } = await fetchJsonWithWarmup<{
-        user?: UserProfile;
-        overview?: AdminOverviewData;
-        detail?: string;
-      }>(`/api/admin/users/${encodeURIComponent(target.id)}/role`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: nextRole }),
+      const res = await apiRequest<{ user?: UserProfile; overview?: AdminOverviewData }>(
+        `/api/admin/users/${encodeURIComponent(target.id)}/role`,
+        "PATCH",
+        { role: nextRole }
+      );
+      if (res.overview) setOverview(res.overview);
+      if (res.user && res.user.id === currentUser.id) onCurrentUserRoleSync?.(res.user);
+      flashNotice(`Updated ${target.displayName} to ${formatRoleLabel(nextRole)}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleAdminVerifyEmail = async (target: AdminUserSummary) => {
+    setBusyUserId(target.id);
+    try {
+      await apiRequest(`/api/admin/users/${encodeURIComponent(target.id)}/verify-email`, "POST");
+      await loadAllAdminData(true);
+      flashNotice(`Manually verified email for ${target.email}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleMembershipAction = async (
+    target: AdminUserSummary,
+    action: "grant" | "revoke",
+    months = 1
+  ) => {
+    setBusyUserId(target.id);
+    try {
+      await apiRequest(`/api/admin/users/${encodeURIComponent(target.id)}/membership`, "POST", {
+        action,
+        months,
       });
-      if (!ok || !data?.overview) {
-        throw new Error(data?.detail || "Failed to update user role.");
-      }
-      setOverview(data.overview);
-      if (data.user && data.user.id === currentUser.id) {
-        onCurrentUserRoleSync?.(data.user);
-      }
-      setNotice(
-        nextRole === "admin"
-          ? `${target.displayName} (@${target.handle}) has been granted Admin privileges.`
-          : `${target.displayName} (@${target.handle}) has been changed to Member.`
+      await loadAllAdminData(true);
+      flashNotice(
+        action === "grant"
+          ? `Granted ${months} month(s) of DPX Premium to ${target.displayName}.`
+          : `Revoked Premium access for ${target.displayName}.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -89,11 +780,107 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onCurrentUser
     }
   };
 
+  // --- Content Hub Handlers ---
+  const handleCreateAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest("/api/admin/announcements", "POST", {
+        title: annTitle,
+        body: annBody,
+        tag: annTag,
+        ctaLabel: annCtaLabel || undefined,
+        ctaTab: annCtaTab || undefined,
+        pinned: annPinned,
+      });
+      setAnnTitle("");
+      setAnnBody("");
+      setAnnCtaLabel("");
+      setAnnCtaTab("");
+      await loadAllAdminData(true);
+      flashNotice("Announcement published across student Home dashboards.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePublishStream = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest("/api/stream/videos", "POST", {
+        title: vidTitle,
+        category: vidCategory,
+        videoUrl: vidUrl,
+        caption: vidCaption,
+        accessTier: vidTier,
+      });
+      setVidTitle("");
+      setVidUrl("");
+      setVidCaption("");
+      await loadAllAdminData(true);
+      flashNotice("Stream video published.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleAddQuizQuestion = () => {
+    const opts = [qOptA, qOptB, qOptC, qOptD].map((s) => s.trim()).filter(Boolean);
+    if (!qPrompt.trim() || opts.length < 2) {
+      setError("Question prompt and at least 2 options are required.");
+      return;
+    }
+    setDraftQuestions((prev) => [
+      ...prev,
+      {
+        id: `q_${Date.now()}_${prev.length}`,
+        prompt: qPrompt.trim(),
+        options: opts,
+        correctIndex: Math.min(qCorrectIdx, opts.length - 1),
+        explanation: qExpl.trim() || undefined,
+      },
+    ]);
+    setQPrompt("");
+    setQOptA("");
+    setQOptB("");
+    setQOptC("");
+    setQOptD("");
+    setQExpl("");
+  };
+
+  const handlePublishChallenge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest("/api/admin/challenges", "POST", {
+        title: chTitle,
+        description: chDesc,
+        type: chType,
+        status: chStatus,
+        accessTier: chTier,
+        xpReward: chXp,
+        badgeTitle: chBadge,
+        questions: draftQuestions,
+      });
+      setChTitle("");
+      setChDesc("");
+      setDraftQuestions([]);
+      await loadAllAdminData(true);
+      flashNotice("Challenge published.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const filteredUsers = useMemo(() => {
     const users = overview?.users ?? [];
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
-      if (roleFilter !== "all" && u.role !== roleFilter) return false;
+      if (roleFilter === "staff" && !["super_admin", "admin", "ceo", "instructor"].includes(u.role)) {
+        return false;
+      } else if (roleFilter === "premium" && u.membershipTier !== "premium") {
+        return false;
+      } else if (roleFilter === "free" && u.membershipTier !== "free") {
+        return false;
+      }
       if (!q) return true;
       return (
         u.displayName.toLowerCase().includes(q) ||
@@ -103,390 +890,1814 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onCurrentUser
     });
   }, [overview, search, roleFilter]);
 
+  const moduleTabs: Array<{
+    id: AdminModuleTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    execOnly?: boolean;
+    badge?: number;
+  }> = [
+    { id: "overview", label: "Overview", icon: BarChart3 },
+    { id: "ai_studio", label: "Private AI Studio", icon: CandlestickChart, execOnly: true },
+    { id: "signals", label: "Signals CMS", icon: Radio, badge: signals.length },
+    { id: "academy", label: "Academy & Classes", icon: BookOpen, badge: courses.length },
+    {
+      id: "moderation",
+      label: "Moderation",
+      icon: ShieldAlert,
+      badge: reports.filter((r) => r.status === "open").length,
+    },
+    {
+      id: "support_inbox",
+      label: "Team & Support",
+      icon: MessageSquare,
+      badge: analytics?.openSupportThreadsCount,
+    },
+    { id: "users_billing", label: "Users & Billing", icon: Users, execOnly: true },
+    { id: "content_hub", label: "Stream & Quizzes", icon: Trophy },
+    { id: "system_ai", label: "AI Providers & Secrets", icon: Cpu, execOnly: true },
+  ];
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20 text-xs text-neutral-500 gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+      <div className="flex items-center justify-center py-20 text-xs text-dpx-muted gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-dpx-gold" />
         Loading DPX Admin Governance Console...
       </div>
     );
   }
 
   const stats = overview?.stats;
+  const openQuestions = courseLessons.flatMap((l) =>
+    l.questions.filter((q) => !q.answer).map((q) => ({ ...q, lessonTitle: l.title }))
+  );
 
   return (
-    <div className="space-y-6 text-xs">
-      {/* Header */}
-      <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5 text-xs pb-10">
+      {/* Admin Header */}
+      <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+          <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-dpx-gold">
             <ShieldCheck className="w-3.5 h-3.5" />
-            DPX Role Governance &amp; Workspace Oversight
+            DPX Operations &amp; Publishing Console · {formatRoleLabel(currentUser.role)}
           </div>
           <h1 className="text-xl font-display font-bold text-neutral-950 dark:text-white">
             Admin Console
           </h1>
-          <p className="text-xs text-neutral-600 dark:text-neutral-400 max-w-2xl">
-            The first trader to register is automatically promoted to Admin. Admins can grant or revoke Admin access for any registered trader while ensuring at least one Admin always remains.
+          <p className="text-xs text-neutral-600 dark:text-dpx-muted max-w-2xl">
+            Manage published signals, Academy courses, Paystack subscriptions, user roles, email verification fallback, and the private AI Signal Studio.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadOverview(true)}
-          disabled={refreshing}
-          className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold text-neutral-900 dark:text-neutral-100 hover:border-emerald-500 transition cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-emerald-500" : ""}`} />
-          Refresh Directory
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isExecutive && (
+            <button
+              type="button"
+              onClick={onOpenNotifDrawer}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-gold transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Bell className="w-3.5 h-3.5 text-dpx-gold" />
+              AI Radar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadAllAdminData(true)}
+            disabled={refreshing}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-gold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-dpx-gold" : ""}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Horizontal Module Navigation */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {moduleTabs
+          .filter((t) => !t.execOnly || isExecutive)
+          .map((t) => {
+            const Icon = t.icon;
+            const active = moduleTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setModuleTab(t.id)}
+                className={`min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? "bg-dpx-gold text-black border-dpx-gold"
+                    : "bg-white dark:bg-dpx-surface border-neutral-200 dark:border-dpx-border text-neutral-700 dark:text-neutral-300 hover:border-dpx-gold/60"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.label}</span>
+                {typeof t.badge === "number" && t.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums ${
+                      active ? "bg-black/15 text-black" : "bg-neutral-100 dark:bg-dpx-elevated text-dpx-gold"
+                    }`}
+                  >
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-          <span>{notice}</span>
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {notice}
+          </span>
+          <button type="button" onClick={() => setNotice(null)} className="text-[11px] underline cursor-pointer">
+            Dismiss
+          </button>
         </div>
       )}
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-          <span>{error}</span>
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {error}
+          </span>
+          <button type="button" onClick={() => setError(null)} className="text-[11px] underline cursor-pointer">
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* KPI Grid */}
-      {stats && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-4 space-y-1">
-            <div className="flex items-center justify-between text-neutral-500 dark:text-neutral-400">
-              <span>Registered Traders</span>
-              <Users className="w-4 h-4 text-emerald-500" />
+      {/* MODULE 1: OVERVIEW */}
+      {moduleTab === "overview" && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1">
+              <div className="text-neutral-500 dark:text-dpx-muted flex items-center justify-between">
+                <span>Users</span>
+                <Users className="w-4 h-4 text-dpx-gold" />
+              </div>
+              <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
+                {stats?.totalUsers ?? 0}
+              </div>
+              <div className="text-[11px] text-neutral-500 tabular-nums">
+                {stats?.verifiedCount ?? 0} verified · {stats?.premiumStudentCount ?? 0} Premium · {stats?.freeStudentCount ?? 0} Free
+              </div>
             </div>
-            <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
-              {stats.totalUsers}
+
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1">
+              <div className="text-neutral-500 dark:text-dpx-muted flex items-center justify-between">
+                <span>Paystack Revenue</span>
+                <CreditCard className="w-4 h-4 text-dpx-teal" />
+              </div>
+              <div className="text-2xl font-display font-bold font-mono tabular-nums text-neutral-950 dark:text-white">
+                ₦{(analytics?.totalRevenueNgn ?? 0).toLocaleString()}
+              </div>
+              <div className="text-[11px] text-neutral-500 tabular-nums">
+                {analytics?.successfulPaymentsCount ?? 0} verified payments
+              </div>
             </div>
-            <div className="text-[11px] text-neutral-500">
-              {stats.onboardedCount} onboarded · {stats.totalUsers - stats.onboardedCount} pending
+
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1">
+              <div className="text-neutral-500 dark:text-dpx-muted flex items-center justify-between">
+                <span>Published Signals</span>
+                <Radio className="w-4 h-4 text-dpx-gold" />
+              </div>
+              <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
+                {analytics?.signalsPublished ?? 0}
+              </div>
+              <div className="text-[11px] text-neutral-500 tabular-nums">
+                {analytics?.signalsDraft ?? 0} drafts ·{" "}
+                {analytics?.signalWinRatePct !== null && analytics?.signalWinRatePct !== undefined
+                  ? `${analytics.signalWinRatePct}% TP rate`
+                  : "No closed signals yet"}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1">
+              <div className="text-neutral-500 dark:text-dpx-muted flex items-center justify-between">
+                <span>Academy &amp; Community</span>
+                <BookOpen className="w-4 h-4 text-dpx-teal" />
+              </div>
+              <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
+                {analytics?.coursesPublished ?? 0} <span className="text-xs font-normal text-neutral-500">courses</span>
+              </div>
+              <div className="text-[11px] text-neutral-500 tabular-nums">
+                {analytics?.communityMessagesCount ?? 0} community msgs · {analytics?.openReportsCount ?? 0} reports
+              </div>
             </div>
           </div>
 
-          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-4 space-y-1">
-            <div className="flex items-center justify-between text-neutral-500 dark:text-neutral-400">
-              <span>Role Distribution</span>
-              <Crown className="w-4 h-4 text-emerald-500" />
-            </div>
-            <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
-              {stats.adminCount} <span className="text-sm font-normal text-neutral-500">Admin</span>
-            </div>
-            <div className="text-[11px] text-neutral-500">
-              {stats.memberCount} standard member{stats.memberCount === 1 ? "" : "s"}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-4 space-y-1">
-            <div className="flex items-center justify-between text-neutral-500 dark:text-neutral-400">
-              <span>Total Paper Capital</span>
-              <Wallet className="w-4 h-4 text-emerald-500" />
-            </div>
-            <div className="text-2xl font-display font-bold font-mono tabular-nums text-neutral-950 dark:text-white">
-              ${stats.totalCapitalManagedUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
-            <div className="text-[11px] text-neutral-500">
-              {stats.totalJournalTrades} journal trades · {stats.totalChatSessions} sessions
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-4 space-y-1">
-            <div className="flex items-center justify-between text-neutral-500 dark:text-neutral-400">
-              <span>Autonomous Radars</span>
-              <Radar className="w-4 h-4 text-emerald-500" />
-            </div>
-            <div className="text-2xl font-display font-bold tabular-nums text-neutral-950 dark:text-white">
-              {stats.activeRadars}
-            </div>
-            <div className="text-[11px] text-neutral-500">
-              Active 10–15m 80%+ signal scanners
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Filter & Search Bar */}
-      <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] overflow-hidden">
-        <div className="p-4 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search trader by name, @handle, or email..."
-              className="w-full min-h-[38px] rounded-lg border border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-black pl-9 pr-3 py-1.5 text-xs text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-
-          <div className="inline-flex rounded-lg border border-neutral-200 dark:border-neutral-800 p-0.5 bg-neutral-100 dark:bg-black">
-            {(["all", "admin", "member"] as const).map((tab) => (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {isExecutive && (
               <button
-                key={tab}
                 type="button"
-                onClick={() => setRoleFilter(tab)}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize transition cursor-pointer ${
-                  roleFilter === tab
-                    ? "bg-white dark:bg-neutral-900 text-neutral-950 dark:text-white shadow-xs"
-                    : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200"
-                }`}
+                onClick={() => setModuleTab("ai_studio")}
+                className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-gold transition cursor-pointer space-y-1.5"
               >
-                {tab === "all" ? "All Users" : `${tab}s`}
+                <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-dpx-gold" />
+                  Open Private AI Signal Generator
+                </div>
+                <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
+                  Run Chart Vision, ICT/SMC, Quant Studio, and promote high-probability setups into the student Signals Centre.
+                </p>
               </button>
-            ))}
+            )}
+            <button
+              type="button"
+              onClick={() => setModuleTab("signals")}
+              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-gold transition cursor-pointer space-y-1.5"
+            >
+              <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
+                <Radio className="w-4 h-4 text-dpx-teal" />
+                Publish Trading Signals
+              </div>
+              <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
+                Create Free or Premium signals with Entry, SL/TP, R:R, and ICT/SMC educational breakdowns.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModuleTab("academy")}
+              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-gold transition cursor-pointer space-y-1.5"
+            >
+              <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-dpx-gold" />
+                Manage DPX Academy &amp; Live Classes
+              </div>
+              <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
+                Publish courses, video modules, lesson notes, schedule live classes, and answer student Q&amp;A.
+              </p>
+            </button>
           </div>
         </div>
+      )}
 
-        {/* Mobile Cards */}
-        <div className="md:hidden divide-y divide-neutral-200 dark:divide-neutral-800">
-          {filteredUsers.map((u, idx) => {
-            const isSelf = u.id === currentUser.id;
-            const isLastAdmin = u.role === "admin" && (stats?.adminCount ?? 1) <= 1;
-            const busy = busyUserId === u.id;
-            return (
-              <div key={u.id} className="p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {u.avatarUrl ? (
-                      <img
-                        src={u.avatarUrl}
-                        alt={u.displayName}
-                        referrerPolicy="no-referrer"
-                        className="w-9 h-9 rounded-full object-cover shrink-0 border border-neutral-700"
-                      />
-                    ) : (
-                      <div
-                        className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
-                        style={{ backgroundColor: u.avatarColor || "#10b981" }}
-                      >
-                        {u.displayName.slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-semibold text-neutral-950 dark:text-white truncate flex items-center gap-1.5">
-                        {u.displayName}
-                        {idx === 0 && (
-                          <span className="text-[10px] font-mono text-emerald-500">#1</span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-neutral-500 truncate">
-                        @{u.handle} · {u.email}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold uppercase ${
-                      u.role === "admin"
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
-                        : "bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border border-neutral-200 dark:border-neutral-800"
+      {/* MODULE 2: PRIVATE AI SIGNAL STUDIO (EXECUTIVE ADMIN ONLY) */}
+      {moduleTab === "ai_studio" && isExecutive && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-dpx-gold/30 bg-white dark:bg-dpx-surface p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: "studio", label: "Hybrid AI Studio", icon: CandlestickChart },
+                  { id: "ict", label: "ICT Market & MTF", icon: Compass },
+                  { id: "quant", label: "Quant Studio", icon: FlaskConical },
+                  { id: "reports", label: "Analysis Reports", icon: History },
+                  { id: "memory", label: "AI Memory", icon: Brain },
+                ] as const
+              ).map((st) => {
+                const Icon = st.icon;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setStudioTab(st.id)}
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      studioTab === st.id
+                        ? "bg-dpx-gold text-black"
+                        : "bg-neutral-100 dark:bg-dpx-elevated text-neutral-700 dark:text-neutral-300"
                     }`}
                   >
-                    {u.role}
-                  </span>
-                </div>
+                    <Icon className="w-3.5 h-3.5" />
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
 
-                <div className="grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
-                  <div>
-                    <div className="text-neutral-400">Wallet</div>
-                    <div className="font-semibold text-neutral-900 dark:text-neutral-100">
-                      ${u.walletBalanceUsd.toFixed(2)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-neutral-400">Trades</div>
-                    <div className="font-semibold text-neutral-900 dark:text-neutral-100">
-                      {u.journalCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-neutral-400">Auth</div>
-                    <div className="uppercase">{u.authProvider}</div>
-                  </div>
-                </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrefillFromLastAiBrief}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-dpx-teal text-black font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                Send Latest Setup to Signals CMS
+              </button>
+              <button
+                type="button"
+                onClick={() => void onCreateSession()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-dpx-border font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <MessageSquarePlus className="w-3.5 h-3.5 text-dpx-gold" />
+                New AI Session
+              </button>
+            </div>
+          </div>
 
-                <div className="flex justify-end">
-                  {u.role === "member" ? (
+          {studioTab === "studio" && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-3 rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-3 space-y-2 max-h-[600px] overflow-y-auto">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 px-1">
+                  Admin AI Sessions ({sessions.length})
+                </div>
+                {sessions.map((s) => (
+                  <div
+                    key={s.id}
+                    onClick={() => onSelectSession(s.id)}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer text-xs ${
+                      activeSession?.id === s.id
+                        ? "bg-dpx-gold/15 text-neutral-950 dark:text-white font-semibold border border-dpx-gold/30"
+                        : "text-neutral-600 dark:text-dpx-muted hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
+                    }`}
+                  >
+                    <span className="truncate">{s.title}</span>
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => void handleSetRole(u, "admin")}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs cursor-pointer disabled:opacity-50"
+                      onClick={(e) => void onDeleteSession(s.id, e)}
+                      className="p-1 text-neutral-400 hover:text-rose-500 cursor-pointer shrink-0"
+                      aria-label="Delete session"
                     >
-                      {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
-                      Make Admin
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  ) : (
+                  </div>
+                ))}
+              </div>
+              <div className="lg:col-span-9">
+                <UnifiedAiStudio
+                  user={currentUser}
+                  session={activeSession}
+                  accountBalance={accountBalance}
+                  onSessionUpdated={onSessionUpdated}
+                  onLogToJournal={onLogToJournal}
+                  onJournalChanged={onJournalChanged}
+                  onWalletUpdated={onWalletUpdated}
+                  onOpenPortfolio={() => onNavigate("profile")}
+                />
+              </div>
+            </div>
+          )}
+
+          {studioTab === "ict" && (
+            <IctAnalysisView
+              accountBalance={accountBalance}
+              focusTarget={ictFocusTarget}
+              onJournalLogged={onJournalChanged}
+            />
+          )}
+
+          {studioTab === "quant" && <QuantStudioView />}
+
+          {studioTab === "reports" && <ReportsHistoryView />}
+
+          {studioTab === "memory" && (
+            <MemoryView
+              memories={memories}
+              storageStatus={storageStatus}
+              onRefresh={onRefreshMemories}
+              onFullRestore={onFullRestore}
+            />
+          )}
+        </div>
+      )}
+
+      {/* MODULE 3: SIGNALS CMS */}
+      {moduleTab === "signals" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-5 rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-display font-bold text-neutral-950 dark:text-white">
+                {editingSignalId ? "Edit Trading Signal" : "Author New Signal"}
+              </h2>
+              {editingSignalId && (
+                <button type="button" onClick={resetSignalForm} className="text-xs text-dpx-gold underline cursor-pointer">
+                  New Draft
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Symbol</label>
+                <input
+                  type="text"
+                  value={sigSymbol}
+                  onChange={(e) => setSigSymbol(e.target.value)}
+                  placeholder="BTCUSDT"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono uppercase"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Category</label>
+                <select
+                  value={sigCategory}
+                  onChange={(e) => setSigCategory(e.target.value as AdminSignalRecord["category"])}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  {(["Crypto", "Forex", "Gold", "Stocks", "Indices"] as const).map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Direction</label>
+                <select
+                  value={sigDirection}
+                  onChange={(e) => setSigDirection(e.target.value as "BUY" | "SELL")}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="BUY">BUY</option>
+                  <option value="SELL">SELL</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Timeframe</label>
+                <input
+                  type="text"
+                  value={sigTimeframe}
+                  onChange={(e) => setSigTimeframe(e.target.value)}
+                  placeholder="4h"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Access Tier</label>
+                <select
+                  value={sigTier}
+                  onChange={(e) => setSigTier(e.target.value as "free" | "premium")}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="free">Free (All Students)</option>
+                  <option value="premium">Premium Members Only</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Confidence (%)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={sigConfidence}
+                  onChange={(e) => setSigConfidence(Number(e.target.value) || 75)}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Entry Zone</label>
+                <input
+                  type="text"
+                  value={sigEntry}
+                  onChange={(e) => setSigEntry(e.target.value)}
+                  placeholder="102,450 - 102,700"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Stop Loss</label>
+                <input
+                  type="text"
+                  value={sigSl}
+                  onChange={(e) => setSigSl(e.target.value)}
+                  placeholder="101,800"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Take Profit 1</label>
+                <input
+                  type="text"
+                  value={sigTp1}
+                  onChange={(e) => setSigTp1(e.target.value)}
+                  placeholder="103,500"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Take Profit 2 (opt)</label>
+                <input
+                  type="text"
+                  value={sigTp2}
+                  onChange={(e) => setSigTp2(e.target.value)}
+                  placeholder="104,200"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Risk:Reward</label>
+                <input
+                  type="text"
+                  value={sigRr}
+                  onChange={(e) => setSigRr(e.target.value)}
+                  placeholder="1:3.2"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Invalidation Level</label>
+                <input
+                  type="text"
+                  value={sigInvalidation}
+                  onChange={(e) => setSigInvalidation(e.target.value)}
+                  placeholder="4H close below 101,750"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] text-neutral-500 block mb-1">Preview Summary (visible to Free users)</label>
+              <input
+                type="text"
+                value={sigSummary}
+                onChange={(e) => setSigSummary(e.target.value)}
+                placeholder="London session liquidity sweep into bullish 4H FVG..."
+                className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] text-neutral-500 block mb-1">Market Context</label>
+              <textarea
+                rows={2}
+                value={sigContext}
+                onChange={(e) => setSigContext(e.target.value)}
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] text-neutral-500 block mb-1">Educational Breakdown (for Study Setup)</label>
+              <textarea
+                rows={3}
+                value={sigEdu}
+                onChange={(e) => setSigEdu(e.target.value)}
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] text-neutral-500 block mb-1">ICT / SMC Evidence (one per line)</label>
+              <textarea
+                rows={2}
+                value={sigEvidence}
+                onChange={(e) => setSigEvidence(e.target.value)}
+                placeholder="SSL Sweep at Asian Low&#10;Bullish 4H Fair Value Gap"
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                disabled={sigSaving}
+                onClick={() => void handleSaveSignal("draft")}
+                className="min-h-[38px] px-3.5 rounded-xl border border-neutral-300 dark:border-dpx-border font-semibold cursor-pointer"
+              >
+                Save Draft
+              </button>
+              <button
+                type="button"
+                disabled={sigSaving}
+                onClick={() => void handleSaveSignal("approved")}
+                className="min-h-[38px] px-3.5 rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                disabled={sigSaving}
+                onClick={() => void handleSaveSignal("published")}
+                className="min-h-[38px] flex-1 px-4 rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer"
+              >
+                Publish Signal
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 space-y-3">
+            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+              Signal Queue ({signals.length})
+            </h3>
+            {signals.length === 0 ? (
+              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
+                No signals created yet. Author one on the left or import from Private AI Studio.
+              </div>
+            ) : (
+              signals.map((sig) => (
+                <div
+                  key={sig.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-sm text-neutral-950 dark:text-white">
+                        {sig.symbol}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md font-mono font-bold text-[10px] ${
+                          sig.direction === "BUY" ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
+                        }`}
+                      >
+                        {sig.direction}
+                      </span>
+                      <span className="text-[11px] text-neutral-500 uppercase">
+                        {sig.timeframe} · {sig.category} · {sig.tier}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
+                        {sig.status}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-dpx-gold/15 text-dpx-gold font-mono text-[10px]">
+                        {sig.outcomeStatus}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
+                    <div>Entry: {sig.entryZone}</div>
+                    <div>SL: {sig.stopLoss}</div>
+                    <div>TP1: {sig.takeProfit1}</div>
+                    <div>R:R: {sig.riskRewardRatio}</div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {sig.status !== "published" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSignalQuickPatch(sig.id, { status: "published" })}
+                        className="px-2.5 py-1 rounded-lg bg-dpx-gold text-black font-semibold cursor-pointer"
+                      >
+                        Publish
+                      </button>
+                    )}
+                    {sig.status === "published" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSignalQuickPatch(sig.id, { status: "archived" })}
+                        className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
+                      >
+                        Archive
+                      </button>
+                    )}
+                    {(["TP_HIT", "SL_HIT", "INVALIDATED", "CLOSED"] as const).map((out) => (
+                      <button
+                        key={out}
+                        type="button"
+                        onClick={() => void handleSignalQuickPatch(sig.id, { outcomeStatus: out })}
+                        className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[10px] font-mono cursor-pointer hover:border-dpx-gold"
+                      >
+                        Mark {out}
+                      </button>
+                    ))}
                     <button
                       type="button"
-                      disabled={busy || isSelf || isLastAdmin}
-                      onClick={() => void handleSetRole(u, "member")}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-rose-500 hover:text-rose-500 font-semibold text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      onClick={() => {
+                        setEditingSignalId(sig.id);
+                        setSigSymbol(sig.symbol);
+                        setSigCategory(sig.category);
+                        setSigDirection(sig.direction);
+                        setSigTimeframe(sig.timeframe);
+                        setSigTier(sig.tier);
+                        setSigConfidence(sig.confidenceScore);
+                        setSigEntry(sig.entryZone);
+                        setSigSl(sig.stopLoss);
+                        setSigTp1(sig.takeProfit1);
+                        setSigTp2(sig.takeProfit2 || "");
+                        setSigRr(sig.riskRewardRatio);
+                        setSigInvalidation(sig.invalidationLevel);
+                        setSigSummary(sig.previewSummary);
+                        setSigContext(sig.marketContext);
+                        setSigEdu(sig.educationalExplanation);
+                        setSigEvidence(sig.ictSmcEvidence.join("\n"));
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
                     >
-                      {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserMinus className="w-3.5 h-3.5" />}
-                      {isSelf ? "You (Admin)" : isLastAdmin ? "Primary Admin" : "Revoke Admin"}
+                      Edit
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSignal(sig.id)}
+                      className="px-2 py-1 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer ml-auto"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODULE 4: ACADEMY & LIVE CLASSES CMS */}
+      {moduleTab === "academy" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-5 space-y-4">
+            <form
+              onSubmit={handleCreateCourse}
+              className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3"
+            >
+              <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                Create Course
+              </h3>
+              <input
+                type="text"
+                required
+                value={cTitle}
+                onChange={(e) => setCTitle(e.target.value)}
+                placeholder="Course title (e.g., ICT Market Structure)"
+                className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={cCategory}
+                  onChange={(e) => setCCategory(e.target.value as AcademyCourseSummary["category"])}
+                  className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  {(["Trading Basics", "ICT Concepts", "Risk Management", "Market Structure", "Psychology", "Crypto & Forex"] as const).map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+                <select
+                  value={cLevel}
+                  onChange={(e) => setCLevel(e.target.value as AcademyCourseSummary["level"])}
+                  className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="Beginner">Beginner</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Advanced">Advanced</option>
+                </select>
+                <select
+                  value={cTier}
+                  onChange={(e) => setCTier(e.target.value as "free" | "premium")}
+                  className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="free">Free</option>
+                  <option value="premium">Premium</option>
+                </select>
+                <input
+                  type="number"
+                  min={10}
+                  value={cXp}
+                  onChange={(e) => setCXp(Number(e.target.value) || 120)}
+                  placeholder="XP Reward"
+                  className="min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <textarea
+                rows={2}
+                value={cDesc}
+                onChange={(e) => setCDesc(e.target.value)}
+                placeholder="Course description..."
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <button
+                type="submit"
+                className="w-full min-h-[38px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer"
+              >
+                Publish Course
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleCreateClass}
+              className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3"
+            >
+              <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                Schedule Upcoming Live Class
+              </h3>
+              <input
+                type="text"
+                required
+                value={clsTitle}
+                onChange={(e) => setClsTitle(e.target.value)}
+                placeholder="Class title (e.g., ICT Market Structure)"
+                className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <input
+                type="text"
+                value={clsTopic}
+                onChange={(e) => setClsTopic(e.target.value)}
+                placeholder="Topic / Session focus"
+                className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="datetime-local"
+                  value={clsScheduledAt}
+                  onChange={(e) => setClsScheduledAt(e.target.value)}
+                  className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+                <select
+                  value={clsTier}
+                  onChange={(e) => setClsTier(e.target.value as "free" | "premium")}
+                  className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="free">Free</option>
+                  <option value="premium">Premium</option>
+                </select>
+              </div>
+              <input
+                type="url"
+                value={clsJoinUrl}
+                onChange={(e) => setClsJoinUrl(e.target.value)}
+                placeholder="Zoom / YouTube Live Join URL (optional)"
+                className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <button
+                type="submit"
+                className="w-full min-h-[38px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
+              >
+                Schedule Class
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-7 space-y-4">
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                  Courses ({courses.length})
+                </h3>
+                {selectedCourseId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteCourse(selectedCourseId)}
+                    className="text-xs text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Delete Selected Course
+                  </button>
+                )}
+              </div>
+
+              {courses.length === 0 ? (
+                <p className="text-neutral-500">Create your first course to add modules and lessons.</p>
+              ) : (
+                <>
+                  <select
+                    value={selectedCourseId}
+                    onChange={(e) => setSelectedCourseId(e.target.value)}
+                    className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold"
+                  >
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title} ({c.accessTier} · {c.lessonCount} lessons)
+                      </option>
+                    ))}
+                  </select>
+
+                  <form onSubmit={handleCreateModule} className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
+                    <input
+                      type="text"
+                      required
+                      value={mTitle}
+                      onChange={(e) => setMTitle(e.target.value)}
+                      placeholder="New module title..."
+                      className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      value={mDesc}
+                      onChange={(e) => setMDesc(e.target.value)}
+                      placeholder="Module summary"
+                      className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                    />
+                    <button
+                      type="submit"
+                      className="min-h-[36px] rounded-xl bg-neutral-950 dark:bg-dpx-elevated text-white font-semibold cursor-pointer"
+                    >
+                      + Add Module
+                    </button>
+                  </form>
+
+                  {courseModules.length > 0 && (
+                    <form onSubmit={handleCreateLesson} className="space-y-2.5 pt-2 border-t border-neutral-200 dark:border-dpx-border">
+                      <div className="font-semibold text-neutral-950 dark:text-white">
+                        Add Lesson to Module
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={lModuleId}
+                          onChange={(e) => setLModuleId(e.target.value)}
+                          className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                        >
+                          {courseModules.map((m) => (
+                            <option key={m.id} value={m.id}>{m.title}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          value={lTitle}
+                          onChange={(e) => setLTitle(e.target.value)}
+                          placeholder="Lesson title"
+                          className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                        />
+                        <input
+                          type="url"
+                          value={lVideoUrl}
+                          onChange={(e) => setLVideoUrl(e.target.value)}
+                          placeholder="YouTube / Vimeo / MP4 URL (optional)"
+                          className="min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                        />
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            value={lDuration}
+                            onChange={(e) => setLDuration(Number(e.target.value) || 10)}
+                            className="w-20 min-h-[36px] px-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                          />
+                          <span className="text-neutral-500">min</span>
+                          <label className="inline-flex items-center gap-1.5 ml-auto cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={lFreePreview}
+                              onChange={(e) => setLFreePreview(e.target.checked)}
+                            />
+                            Free Preview
+                          </label>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={lSummary}
+                        onChange={(e) => setLSummary(e.target.value)}
+                        placeholder="Short lesson summary..."
+                        className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                      />
+                      <textarea
+                        rows={3}
+                        value={lMarkdown}
+                        onChange={(e) => setLMarkdown(e.target.value)}
+                        placeholder="Lesson study guide / markdown content..."
+                        className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                      />
+                      <button
+                        type="submit"
+                        className="min-h-[38px] px-4 rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer"
+                      >
+                        Publish Lesson
+                      </button>
+                    </form>
+                  )}
+
+                  {openQuestions.length > 0 && (
+                    <div className="pt-3 border-t border-neutral-200 dark:border-dpx-border space-y-2">
+                      <div className="font-semibold text-dpx-gold">
+                        Pending Student Lesson Questions ({openQuestions.length})
+                      </div>
+                      {openQuestions.map((q) => (
+                        <div key={q.id} className="p-3 rounded-xl bg-neutral-50 dark:bg-dpx-elevated space-y-2">
+                          <div className="font-semibold text-neutral-950 dark:text-white">
+                            {q.userName} on {q.lessonTitle}:
+                          </div>
+                          <p className="text-neutral-700 dark:text-neutral-300">{q.question}</p>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={answerDrafts[q.id] || ""}
+                              onChange={(e) =>
+                                setAnswerDrafts((prev) => ({ ...prev, [q.id]: e.target.value }))
+                              }
+                              placeholder="Write official answer..."
+                              className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleAnswerLessonQuestion(q.id)}
+                              className="px-3 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
+                            >
+                              Reply
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {classes.length > 0 && (
+              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2">
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                  Scheduled Classes ({classes.length})
+                </h3>
+                {classes.map((cls) => (
+                  <div key={cls.id} className="flex items-center justify-between gap-2 py-1.5 border-b border-neutral-100 dark:border-dpx-border last:border-0">
+                    <div>
+                      <div className="font-semibold text-neutral-950 dark:text-white">{cls.title}</div>
+                      <div className="text-[11px] text-neutral-500">
+                        {new Date(cls.scheduledAt).toLocaleString()} · {cls.accessTier}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void apiRequest(`/api/admin/academy/classes/${encodeURIComponent(cls.id)}`, "DELETE").then(
+                          () => loadAllAdminData(true)
+                        )
+                      }
+                      className="text-rose-500 hover:underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODULE 5: COMMUNITY MODERATION */}
+      {moduleTab === "moderation" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleCreateSpace}
+            className="lg:col-span-5 rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3 h-fit"
+          >
+            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+              Create Community Space
+            </h3>
+            <input
+              type="text"
+              required
+              value={spaceName}
+              onChange={(e) => setSpaceName(e.target.value)}
+              placeholder="Channel name..."
+              className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={spaceCategory}
+                onChange={(e) => setSpaceCategory(e.target.value as typeof spaceCategory)}
+                className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+              >
+                {(["General", "Learning", "Market Analysis", "Announcements", "Success Stories", "Premium"] as const).map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+              <select
+                value={spaceTier}
+                onChange={(e) => setSpaceTier(e.target.value as "all" | "premium")}
+                className="min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+              >
+                <option value="all">All Verified Members</option>
+                <option value="premium">Premium Only</option>
+              </select>
+            </div>
+            <select
+              value={spacePerm}
+              onChange={(e) => setSpacePerm(e.target.value as "all" | "staff")}
+              className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+            >
+              <option value="all">All Members Can Post</option>
+              <option value="staff">Staff Only Can Post</option>
+            </select>
+            <textarea
+              rows={2}
+              value={spaceDesc}
+              onChange={(e) => setSpaceDesc(e.target.value)}
+              placeholder="Channel purpose..."
+              className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+            />
+            <button type="submit" className="w-full min-h-[38px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+              Create Space
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-3">
+            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+              Reported Content Queue ({reports.length})
+            </h3>
+            {reports.length === 0 ? (
+              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
+                No reported messages or videos.
+              </div>
+            ) : (
+              reports.map((rep) => (
+                <div key={rep.id} className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-neutral-950 dark:text-white">
+                      {rep.targetType.replace(/_/g, " ")} · Reported by {rep.reporterName}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
+                      {rep.status}
+                    </span>
+                  </div>
+                  <div className="text-neutral-700 dark:text-neutral-300">Reason: {rep.reason}</div>
+                  {rep.snippet && (
+                    <div className="p-2 rounded-lg bg-neutral-50 dark:bg-dpx-elevated text-[11px] text-neutral-500">
+                      “{rep.snippet}”
+                    </div>
+                  )}
+                  {rep.status === "open" && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={reportNotes[rep.id] || ""}
+                        onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
+                        placeholder="Resolution note..."
+                        className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleResolveReport(rep.id, "resolved")}
+                        className="px-3 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
+                      >
+                        Resolve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleResolveReport(rep.id, "dismissed")}
+                        className="px-3 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
                   )}
                 </div>
-              </div>
-            );
-          })}
+              ))
+            )}
+          </div>
         </div>
+      )}
 
-        {/* Desktop Table */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-neutral-200 dark:border-neutral-800 text-[11px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                <th className="py-3 px-4">Trader</th>
-                <th className="py-3 px-3">Role</th>
-                <th className="py-3 px-3">Auth / Status</th>
-                <th className="py-3 px-3 text-right">Wallet</th>
-                <th className="py-3 px-3 text-right">Net PnL</th>
-                <th className="py-3 px-3 text-right">Activity</th>
-                <th className="py-3 px-3">Joined</th>
-                <th className="py-3 px-4 text-right">Governance</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-              {filteredUsers.map((u, idx) => {
-                const isSelf = u.id === currentUser.id;
-                const isLastAdmin = u.role === "admin" && (stats?.adminCount ?? 1) <= 1;
-                const busy = busyUserId === u.id;
-                return (
-                  <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/50">
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-2.5">
-                        {u.avatarUrl ? (
-                          <img
-                            src={u.avatarUrl}
-                            alt={u.displayName}
-                            referrerPolicy="no-referrer"
-                            className="w-8 h-8 rounded-full object-cover shrink-0 border border-neutral-700"
-                          />
-                        ) : (
-                          <div
-                            className="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
-                            style={{ backgroundColor: u.avatarColor || "#10b981" }}
-                          >
-                            {u.displayName.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-1.5">
-                            <span>{u.displayName}</span>
-                            {isSelf && (
-                              <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
-                                (You)
-                              </span>
-                            )}
-                            {idx === 0 && roleFilter === "all" && !search && (
-                              <span className="text-[10px] font-mono text-amber-600 dark:text-amber-400">
-                                First Signup
-                              </span>
-                            )}
+      {/* MODULE 6: DPX TEAM & SUPPORT INBOX */}
+      {moduleTab === "support_inbox" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-4 space-y-4">
+            <form
+              onSubmit={handleUpdateStaffAvailability}
+              className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3"
+            >
+              <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                Your DPX Team Directory Card
+              </h3>
+              <input
+                type="text"
+                value={teamTitle}
+                onChange={(e) => setTeamTitle(e.target.value)}
+                placeholder="Title (e.g., Head of ICT Mentorship)"
+                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <select
+                value={teamAvailability}
+                onChange={(e) => setTeamAvailability(e.target.value as "Online" | "Away" | "Offline")}
+                className="w-full min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+              >
+                <option value="Online">Online</option>
+                <option value="Away">Away</option>
+                <option value="Offline">Offline</option>
+              </select>
+              <textarea
+                rows={2}
+                value={teamBio}
+                onChange={(e) => setTeamBio(e.target.value)}
+                placeholder="Short public mentor/staff bio..."
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+                Update Team Status
+              </button>
+            </form>
+
+            <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-3 space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 px-1">
+                Student Support &amp; Team Inbox ({inboxThreads.length})
+              </div>
+              {inboxThreads.length === 0 ? (
+                <p className="p-3 text-neutral-500">No student support threads yet.</p>
+              ) : (
+                inboxThreads.map((th) => (
+                  <button
+                    key={th.id}
+                    type="button"
+                    onClick={() => setActiveThreadId(th.id)}
+                    className={`w-full text-left p-2.5 rounded-xl transition cursor-pointer ${
+                      activeThreadId === th.id
+                        ? "bg-dpx-gold/15 border border-dpx-gold/30"
+                        : "hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-neutral-950 dark:text-white truncate">
+                        {th.peer?.displayName || "Student"}
+                      </span>
+                      <span className="text-[10px] font-mono text-dpx-gold uppercase">
+                        {th.department || "Support"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-neutral-500 truncate">
+                      {th.lastMessageText || "No messages"}
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-8 rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface flex flex-col min-h-[420px]">
+            {!activeThreadId ? (
+              <div className="m-auto text-neutral-500 p-8 text-center">
+                Select a conversation on the left to reply as DPX Staff.
+              </div>
+            ) : (
+              <>
+                <div className="p-4 border-b border-neutral-200 dark:border-dpx-border font-semibold text-neutral-950 dark:text-white">
+                  Staff Support Conversation
+                </div>
+                <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[380px]">
+                  {threadMessages.map((m) => {
+                    const isMe = m.senderId === currentUser.id;
+                    return (
+                      <div key={m.id} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
+                        <div className="text-[10px] text-neutral-500 mb-0.5">
+                          {m.senderName} · {formatRoleLabel(m.senderRole)}
+                        </div>
+                        <div
+                          className={`max-w-[80%] px-3.5 py-2 rounded-2xl text-xs ${
+                            isMe
+                              ? "bg-dpx-gold text-black"
+                              : "bg-neutral-100 dark:bg-dpx-elevated text-neutral-950 dark:text-white"
+                          }`}
+                        >
+                          {m.text}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <form onSubmit={handleSendInboxReply} className="p-3 border-t border-neutral-200 dark:border-dpx-border flex gap-2">
+                  <input
+                    type="text"
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Reply to student..."
+                    className="flex-1 min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[38px] px-4 rounded-xl bg-dpx-gold text-black font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Send
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODULE 7: USERS, 6-ROLE GOVERNANCE & PAYSTACK LEDGER */}
+      {moduleTab === "users_billing" && isExecutive && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden">
+            <div className="p-4 border-b border-neutral-200 dark:border-dpx-border flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name, @handle, or email..."
+                  className="w-full min-h-[38px] rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent pl-9 pr-3 text-xs"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { id: "all", label: "All Users" },
+                  { id: "staff", label: "Staff" },
+                  { id: "premium", label: "Premium" },
+                  { id: "free", label: "Free" },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setRoleFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      roleFilter === f.id
+                        ? "bg-dpx-gold text-black"
+                        : "bg-neutral-100 dark:bg-dpx-elevated text-neutral-600 dark:text-neutral-300"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase tracking-wider text-neutral-500">
+                    <th className="py-3 px-4">Member</th>
+                    <th className="py-3 px-3">Role</th>
+                    <th className="py-3 px-3">Verification</th>
+                    <th className="py-3 px-3">Membership</th>
+                    <th className="py-3 px-3 text-right">XP</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200 dark:divide-dpx-border">
+                  {filteredUsers.map((u) => {
+                    const busy = busyUserId === u.id;
+                    const isSelf = u.id === currentUser.id;
+                    return (
+                      <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-neutral-950 dark:text-white">
+                            {u.displayName} {isSelf && <span className="text-dpx-gold font-mono">(You)</span>}
                           </div>
                           <div className="text-[11px] text-neutral-500">
                             @{u.handle} · {u.email}
                           </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold uppercase ${
-                          u.role === "admin"
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
-                            : "bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border border-neutral-200 dark:border-neutral-800"
-                        }`}
-                      >
-                        {u.role === "admin" ? <Crown className="w-3 h-3" /> : <Shield className="w-3 h-3" />}
-                        {u.role}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap text-neutral-600 dark:text-neutral-400">
-                      <div className="capitalize font-medium">{u.authProvider}</div>
-                      <div className="text-[11px] text-neutral-500">
-                        {u.onboardingCompleted ? `${u.tradingStyle} · ${u.preferredPlatform}` : "Onboarding pending"}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-neutral-950 dark:text-white whitespace-nowrap">
-                      ${u.walletBalanceUsd.toFixed(2)}
-                    </td>
-                    <td
-                      className={`py-3 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                        u.netPnlUsd >= 0
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400"
+                        </td>
+                        <td className="py-3 px-3">
+                          <select
+                            disabled={busy || isSelf}
+                            value={u.role}
+                            onChange={(e) => void handleSetRole(u, e.target.value as UserRole)}
+                            className="min-h-[32px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs"
+                          >
+                            {ALL_ROLES.map((r) => (
+                              <option key={r} value={r}>{formatRoleLabel(r)}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {u.emailVerified ? (
+                            <span className="text-emerald-500 font-semibold">Verified</span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleAdminVerifyEmail(u)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-500 font-semibold hover:bg-amber-500/25 cursor-pointer"
+                            >
+                              Verify Email
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className={u.membershipTier === "premium" ? "text-dpx-gold font-semibold" : "text-neutral-500"}>
+                            {u.membershipTier === "premium" ? "Premium" : "Free"}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">
+                          {u.xpPoints}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleMembershipAction(u, "grant", 1)}
+                            className="px-2.5 py-1 rounded-lg bg-dpx-gold text-black font-semibold cursor-pointer"
+                          >
+                            +1 Mo Premium
+                          </button>
+                          {u.membershipTier === "premium" && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleMembershipAction(u, "revoke")}
+                              className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-rose-500 cursor-pointer"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Paystack Ledger */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+              Paystack Subscription Transactions ({transactions.length})
+            </h3>
+            {transactions.length === 0 ? (
+              <p className="text-neutral-500">No Paystack transactions recorded yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-neutral-200 dark:border-dpx-border text-[11px] uppercase text-neutral-500">
+                      <th className="py-2 pr-3">Reference</th>
+                      <th className="py-2 px-3">Student</th>
+                      <th className="py-2 px-3">Amount</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 pl-3">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200 dark:divide-dpx-border">
+                    {transactions.map((tx) => (
+                      <tr key={tx.id}>
+                        <td className="py-2 pr-3 font-mono text-[11px]">{tx.reference}</td>
+                        <td className="py-2 px-3">{tx.userName} ({tx.userEmail})</td>
+                        <td className="py-2 px-3 font-mono tabular-nums">₦{tx.amountNgn.toLocaleString()}</td>
+                        <td className="py-2 px-3 uppercase font-mono text-[11px]">{tx.status}</td>
+                        <td className="py-2 pl-3 font-mono text-[11px] text-neutral-500">
+                          {tx.createdAt.slice(0, 10)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODULE 8: STREAM, ANNOUNCEMENTS & WEEKLY QUIZZES */}
+      {moduleTab === "content_hub" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Announcements */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
+              <Megaphone className="w-4 h-4 text-dpx-gold" />
+              Announcements ({announcements.length})
+            </h3>
+            <form onSubmit={handleCreateAnnouncement} className="space-y-2.5">
+              <input
+                type="text"
+                required
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                placeholder="Headline..."
+                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <textarea
+                rows={2}
+                required
+                value={annBody}
+                onChange={(e) => setAnnBody(e.target.value)}
+                placeholder="Announcement details..."
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={annTag}
+                  onChange={(e) => setAnnTag(e.target.value as PlatformAnnouncementView["tag"])}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="Update">Update</option>
+                  <option value="Class">Class</option>
+                  <option value="Challenge">Challenge</option>
+                  <option value="System">System</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 px-2 cursor-pointer">
+                  <input type="checkbox" checked={annPinned} onChange={(e) => setAnnPinned(e.target.checked)} />
+                  Pin banner
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={annCtaLabel}
+                  onChange={(e) => setAnnCtaLabel(e.target.value)}
+                  placeholder="Button label (opt)"
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+                <input
+                  type="text"
+                  value={annCtaTab}
+                  onChange={(e) => setAnnCtaTab(e.target.value)}
+                  placeholder="Tab (signals/academy)"
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+              </div>
+              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+                Post Announcement
+              </button>
+            </form>
+            <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
+              {announcements.map((a) => (
+                <div key={a.id} className="flex items-start justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-neutral-900 dark:text-white">{a.title}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void apiRequest(`/api/admin/announcements/${encodeURIComponent(a.id)}`, "DELETE").then(() =>
+                        loadAllAdminData(true)
+                      )
+                    }
+                    className="text-rose-500 cursor-pointer shrink-0"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* DPX Stream Clips */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
+              <Play className="w-4 h-4 text-dpx-teal" />
+              DPX Stream ({streamVideos.length})
+            </h3>
+            <form onSubmit={handlePublishStream} className="space-y-2.5">
+              <input
+                type="text"
+                required
+                value={vidTitle}
+                onChange={(e) => setVidTitle(e.target.value)}
+                placeholder="Video title..."
+                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <input
+                type="url"
+                required
+                value={vidUrl}
+                onChange={(e) => setVidUrl(e.target.value)}
+                placeholder="YouTube, Vimeo, or MP4 URL"
+                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={vidCategory}
+                  onChange={(e) => setVidCategory(e.target.value as StreamVideoView["category"])}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="Educational">Educational</option>
+                  <option value="Market Breakdown">Market Breakdown</option>
+                  <option value="Psychology">Psychology</option>
+                  <option value="Platform Tip">Platform Tip</option>
+                </select>
+                <select
+                  value={vidTier}
+                  onChange={(e) => setVidTier(e.target.value as "free" | "premium")}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="free">Free</option>
+                  <option value="premium">Premium</option>
+                </select>
+              </div>
+              <textarea
+                rows={2}
+                value={vidCaption}
+                onChange={(e) => setVidCaption(e.target.value)}
+                placeholder="Short caption..."
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer">
+                Publish Video
+              </button>
+            </form>
+            <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
+              {streamVideos.map((v) => (
+                <div key={v.id} className="flex items-start justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-neutral-900 dark:text-white">{v.title}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void apiRequest(`/api/stream/videos/${encodeURIComponent(v.id)}`, "DELETE").then(() =>
+                        loadAllAdminData(true)
+                      )
+                    }
+                    className="text-rose-500 cursor-pointer shrink-0"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Weekly Quiz / Challenges */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
+              <Trophy className="w-4 h-4 text-dpx-gold" />
+              Challenges &amp; Quizzes ({challenges.length})
+            </h3>
+            <form onSubmit={handlePublishChallenge} className="space-y-2.5">
+              <input
+                type="text"
+                required
+                value={chTitle}
+                onChange={(e) => setChTitle(e.target.value)}
+                placeholder="Challenge title (e.g., Weekly Quiz Challenge)"
+                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <textarea
+                rows={2}
+                value={chDesc}
+                onChange={(e) => setChDesc(e.target.value)}
+                placeholder="Challenge description..."
+                className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={chType}
+                  onChange={(e) => setChType(e.target.value as LearningChallengeView["type"])}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="weekly_quiz">Weekly Quiz</option>
+                  <option value="learning_task">Learning Task</option>
+                  <option value="consistency">Consistency</option>
+                </select>
+                <select
+                  value={chStatus}
+                  onChange={(e) => setChStatus(e.target.value as LearningChallengeView["status"])}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="active">Active</option>
+                  <option value="upcoming">Upcoming</option>
+                  <option value="past">Past</option>
+                </select>
+                <select
+                  value={chTier}
+                  onChange={(e) => setChTier(e.target.value as "free" | "premium")}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                >
+                  <option value="free">Free</option>
+                  <option value="premium">Premium</option>
+                </select>
+                <input
+                  type="number"
+                  min={25}
+                  value={chXp}
+                  onChange={(e) => setChXp(Number(e.target.value) || 150)}
+                  placeholder="XP Reward"
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <input
+                type="text"
+                value={chBadge}
+                onChange={(e) => setChBadge(e.target.value)}
+                placeholder="Badge title"
+                className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+              />
+
+              {/* Quiz Builder */}
+              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-dpx-elevated space-y-2">
+                <div className="font-semibold text-[11px]">
+                  Quiz Questions ({draftQuestions.length} added)
+                </div>
+                <input
+                  type="text"
+                  value={qPrompt}
+                  onChange={(e) => setQPrompt(e.target.value)}
+                  placeholder="Question prompt..."
+                  className="w-full min-h-[32px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input type="text" value={qOptA} onChange={(e) => setQOptA(e.target.value)} placeholder="Option A" className="min-h-[30px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent" />
+                  <input type="text" value={qOptB} onChange={(e) => setQOptB(e.target.value)} placeholder="Option B" className="min-h-[30px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent" />
+                  <input type="text" value={qOptC} onChange={(e) => setQOptC(e.target.value)} placeholder="Option C" className="min-h-[30px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent" />
+                  <input type="text" value={qOptD} onChange={(e) => setQOptD(e.target.value)} placeholder="Option D" className="min-h-[30px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={qCorrectIdx}
+                    onChange={(e) => setQCorrectIdx(Number(e.target.value))}
+                    className="min-h-[30px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface"
+                  >
+                    <option value={0}>Correct: A</option>
+                    <option value={1}>Correct: B</option>
+                    <option value={2}>Correct: C</option>
+                    <option value={3}>Correct: D</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddQuizQuestion}
+                    className="px-2.5 py-1 rounded-lg bg-neutral-950 dark:bg-dpx-surface text-white font-semibold cursor-pointer ml-auto"
+                  >
+                    + Add Question
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" className="w-full min-h-[36px] rounded-xl bg-dpx-gold text-black font-semibold cursor-pointer">
+                Publish Challenge
+              </button>
+            </form>
+            <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
+              {challenges.map((ch) => (
+                <div key={ch.id} className="flex items-start justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-neutral-900 dark:text-white">{ch.title}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void apiRequest(`/api/admin/challenges/${encodeURIComponent(ch.id)}`, "DELETE").then(() =>
+                        loadAllAdminData(true)
+                      )
+                    }
+                    className="text-rose-500 cursor-pointer shrink-0"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODULE 9: AI PROVIDERS & SYSTEM INTEGRATIONS */}
+      {moduleTab === "system_ai" && isExecutive && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-display font-bold text-neutral-950 dark:text-white">
+                AI Routing, Multi-Key Pool &amp; Rate-Limit Failover
+              </h3>
+              <p className="text-xs text-neutral-500 dark:text-dpx-muted">
+                Configure provider priority order, models, key health, and automatic 429 cooldown failover across Gemini, Groq, OpenRouter, OpenAI, xAI, and Anthropic.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAiModal}
+              className="min-h-[40px] px-4 rounded-xl bg-dpx-gold text-black font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Cpu className="w-4 h-4" />
+              Configure AI Routing
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              {
+                label: "Paystack NGN 5,000 Billing",
+                ready: paystackConfigured,
+                secretName: "PAYSTACK_SECRET_KEY",
+              },
+              {
+                label: "Resend Email Verification (6-Digit OTP)",
+                ready: resendConfigured,
+                secretName: "RESEND_API_KEY",
+              },
+              {
+                label: "Google OAuth 2.0",
+                ready: googleConfigured,
+                secretName: "GOOGLE_CLIENT_ID",
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-neutral-950 dark:text-white">{item.label}</span>
+                  <span
+                    className={`font-mono text-[10px] font-bold uppercase ${
+                      item.ready ? "text-emerald-500" : "text-amber-500"
+                    }`}
+                  >
+                    {item.ready ? "Ready" : "Pending Secret"}
+                  </span>
+                </div>
+                <div className="text-[11px] text-neutral-500 font-mono">
+                  Env: {item.secretName}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {aiProvidersStatus?.providers && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {aiProvidersStatus.providers.map((p) => (
+                <div
+                  key={p.id}
+                  className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-neutral-950 dark:text-white">{p.label}</span>
+                    <span
+                      className={`text-[10px] font-mono uppercase font-bold ${
+                        !p.configured
+                          ? "text-neutral-400"
+                          : (p.cooldownRemainingSec ?? 0) > 0
+                            ? "text-amber-500"
+                            : "text-emerald-500"
                       }`}
                     >
-                      {u.netPnlUsd >= 0 ? "+" : ""}${u.netPnlUsd.toFixed(2)}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-600 dark:text-neutral-300 whitespace-nowrap">
-                      {u.journalCount} trades · {u.sessionCount} chats
-                    </td>
-                    <td className="py-3 px-3 text-neutral-500 font-mono text-[11px] whitespace-nowrap">
-                      {u.createdAt.slice(0, 10)}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      {u.role === "member" ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleSetRole(u, "admin")}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition cursor-pointer disabled:opacity-50"
-                        >
-                          {busy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <UserCheck className="w-3.5 h-3.5" />
-                          )}
-                          Make Admin
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busy || isSelf || isLastAdmin}
-                          onClick={() => void handleSetRole(u, "member")}
-                          title={
-                            isSelf
-                              ? "You cannot revoke your own admin access while signed in"
-                              : isLastAdmin
-                                ? "At least one admin must remain"
-                                : "Revoke Admin privileges"
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-rose-500 hover:text-rose-500 font-semibold text-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          {busy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <UserMinus className="w-3.5 h-3.5" />
-                          )}
-                          {isSelf ? "Active Admin" : isLastAdmin ? "Protected" : "Revoke Admin"}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {filteredUsers.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="py-8 text-center text-neutral-500">
-                    No registered traders match your current filter.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                      {!p.configured
+                        ? "Not Configured"
+                        : (p.cooldownRemainingSec ?? 0) > 0
+                          ? `Cooldown ${p.cooldownRemainingSec}s`
+                          : `Healthy (${p.healthyKeyCount ?? 1}/${p.keyCount ?? 1} keys)`}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-neutral-500 truncate">
+                    Model: {p.selectedModel}
+                  </div>
+                  {p.tokenUsage && (
+                    <div className="text-[11px] font-mono tabular-nums text-neutral-500">
+                      {p.tokenUsage.requests} req · {p.tokenUsage.totalTokens.toLocaleString()} tokens
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 };

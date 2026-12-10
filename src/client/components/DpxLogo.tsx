@@ -1,78 +1,113 @@
 import React from "react";
 
 interface DpxLogoProps {
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl";
   showSubtitle?: boolean;
   subtitle?: string;
   compact?: boolean;
+  stacked?: boolean;
 }
 
 export const DpxLogo: React.FC<DpxLogoProps> = ({
   size = "md",
   showSubtitle = false,
-  subtitle = "Institutional Signal Studio",
+  subtitle = "Trading · Learning · Growth",
   compact = false,
+  stacked = false,
 }) => {
   const boxSize =
-    size === "lg" ? "w-11 h-11" : size === "sm" ? "w-7 h-7" : "w-8 h-8 sm:w-9 sm:h-9";
+    size === "xl"
+      ? "w-16 h-16"
+      : size === "lg"
+        ? "w-11 h-11"
+        : size === "sm"
+          ? "w-7 h-7"
+          : "w-9 h-9";
+
   const textSize =
-    size === "lg" ? "text-lg" : size === "sm" ? "text-sm" : "text-sm sm:text-base";
+    size === "xl"
+      ? "text-4xl tracking-tight"
+      : size === "lg"
+        ? "text-2xl tracking-tight"
+        : size === "sm"
+          ? "text-sm"
+          : "text-base sm:text-lg";
+
+  const svgIcon = (
+    <svg
+      viewBox="0 0 48 48"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="w-full h-full"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="dpxGoldGrad" x1="6" y1="38" x2="42" y2="8" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#B8831A" />
+          <stop offset="50%" stopColor="#E6B951" />
+          <stop offset="100%" stopColor="#F5D37A" />
+        </linearGradient>
+      </defs>
+      {/* Rising candlesticks / bars */}
+      <rect x="8" y="27" width="5" height="11" rx="1.2" fill="url(#dpxGoldGrad)" fillOpacity="0.82" />
+      <rect x="16" y="22" width="5" height="16" rx="1.2" fill="url(#dpxGoldGrad)" fillOpacity="0.92" />
+      <rect x="24" y="16" width="5" height="22" rx="1.2" fill="url(#dpxGoldGrad)" />
+      {/* Bold sweeping arrow */}
+      <path
+        d="M7 28L18 19L24 23L39 9"
+        stroke="url(#dpxGoldGrad)"
+        strokeWidth="3.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M30 9H39V18"
+        stroke="url(#dpxGoldGrad)"
+        strokeWidth="3.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+
+  if (stacked) {
+    return (
+      <div className="inline-flex flex-col items-center text-center select-none">
+        <div className={`${boxSize} flex items-center justify-center mb-1.5`}>{svgIcon}</div>
+        <div
+          className={`${textSize} font-display font-bold bg-gradient-to-b from-[#F5D37A] via-[#D6A63D] to-[#9E7116] bg-clip-text text-transparent`}
+        >
+          DPX
+        </div>
+        {showSubtitle && (
+          <div className="mt-1 text-xs sm:text-sm font-medium text-[#5C6472] dark:text-[#9299A3]">
+            {subtitle}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="inline-flex items-center gap-2 sm:gap-2.5 shrink-0 select-none min-w-0">
+    <div className="inline-flex items-center gap-2.5 shrink-0 select-none min-w-0">
       <div
-        className={`${boxSize} rounded-lg bg-neutral-950 dark:bg-black border border-neutral-800 flex items-center justify-center shadow-xs relative overflow-hidden shrink-0`}
+        className={`${boxSize} rounded-xl bg-[#0D1016] dark:bg-[#111317] border border-[#D6A63D]/30 flex items-center justify-center p-1.5 shadow-xs shrink-0`}
       >
-        <svg
-          viewBox="0 0 36 36"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="w-full h-full p-1.5"
-          aria-hidden="true"
-        >
-          <path
-            d="M7 9H15.5C20.7467 9 24.5 12.6 24.5 18C24.5 23.4 20.7467 27 15.5 27H7V9Z"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            className="text-white"
-          />
-          <path
-            d="M12.5 22L17.5 16.5L21 19.5L28.5 11.5"
-            stroke="#10B981"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M24.5 11.5H28.5V15.5"
-            stroke="#10B981"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <line
-            x1="12.5"
-            y1="13"
-            x2="12.5"
-            y2="23"
-            stroke="#10B981"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeOpacity="0.65"
-          />
-        </svg>
+        {svgIcon}
       </div>
 
       {!compact && (
         <div className="leading-tight min-w-0">
-          <div className={`${textSize} font-display font-bold tracking-tight text-neutral-950 dark:text-white flex items-center gap-1 sm:gap-1.5 whitespace-nowrap`}>
-            <span>DPX</span>
-            <span className="font-medium text-neutral-500 dark:text-neutral-400">
-              <span className="hidden min-[400px]:inline">Trading </span>Signals
+          <div
+            className={`${textSize} font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] flex items-center gap-1.5 whitespace-nowrap`}
+          >
+            <span className="text-[#C69122] dark:text-[#D6A63D]">DPX</span>
+            <span className="font-semibold text-[#5C6472] dark:text-[#9299A3] text-xs sm:text-sm hidden min-[420px]:inline">
+              Academy &amp; Signals
             </span>
           </div>
           {showSubtitle && (
-            <div className="text-[11px] font-medium tracking-wide text-emerald-600 dark:text-emerald-400 whitespace-nowrap truncate">
+            <div className="text-[11px] font-medium text-[#0E9F93] dark:text-[#17C6B8] whitespace-nowrap truncate">
               {subtitle}
             </div>
           )}

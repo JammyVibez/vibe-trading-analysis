@@ -1,65 +1,207 @@
-import React, { useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Loader2, ShieldCheck, Sliders, Wallet } from "lucide-react";
-import { fetchJsonWithWarmup, setAuthToken } from "../apiClient";
+import React, { useMemo, useState } from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Loader2,
+  MailCheck,
+  RefreshCw,
+  Upload,
+  Wallet,
+} from "lucide-react";
+import { fetchJsonWithWarmup, formatRoleLabel, setAuthToken } from "../apiClient";
 import { AuthResponse, UserProfile } from "../types";
 import { DpxLogo } from "./DpxLogo";
+import { PremiumCrownArtwork } from "./DpxArtwork";
+import { PreAuthOnboardingData } from "./PreAuthOnboarding";
 
 interface OnboardingFlowProps {
   user: UserProfile;
+  verificationNotice?: AuthResponse["verification"] | null;
+  onUserUpdated: (user: UserProfile) => void;
   onCompleted: (payload: AuthResponse) => void;
   onLogout: () => void;
 }
 
-const MARKET_OPTIONS = ["Crypto", "Forex", "Gold & Commodities", "US Stocks", "Indices"];
-const CAPITAL_PRESETS = [15, 50, 100, 250, 1000, 5000];
+const AVATAR_COLORS = [
+  "#D6A63D",
+  "#17C6B8",
+  "#20B879",
+  "#4F7BF5",
+  "#E05C65",
+  "#A86CF5",
+];
+
+const MARKET_OPTIONS = ["Crypto", "Forex", "Gold", "US Stocks", "ICT / SMC", "Risk Management"];
+const GOAL_OPTIONS = [
+  "Master fundamentals",
+  "Understand smart money",
+  "Build discipline",
+  "Pass evaluations",
+  "Long-term consistency",
+];
+
+function readPreAuthSession(): PreAuthOnboardingData | null {
+  try {
+    const raw = sessionStorage.getItem("dpx_pre_onboarding");
+    if (!raw) return null;
+    return JSON.parse(raw) as PreAuthOnboardingData;
+  } catch {
+    return null;
+  }
+}
 
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   user,
+  verificationNotice,
+  onUserUpdated,
   onCompleted,
   onLogout,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const preAuth = useMemo(() => readPreAuthSession(), []);
+
+  // Screen 9 = Email Verification (if !user.emailVerified), Screen 10 = Profile Setup, Screen 11 = Welcome to DPX!
+  const [completedPayload, setCompletedPayload] = useState<AuthResponse | null>(null);
+  const [code, setCode] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [verifyInfo, setVerifyInfo] = useState<string | null>(verificationNotice?.detail || null);
+  const [requiresProviderFallback, setRequiresProviderFallback] = useState<boolean>(
+    Boolean(verificationNotice?.requiresEmailProviderOrAdminVerify)
+  );
+
   const [displayName, setDisplayName] = useState(user.displayName || "");
+  const [handle, setHandle] = useState(user.handle || "");
+  const [bio, setBio] = useState(user.bio || "");
+  const [avatarColor, setAvatarColor] = useState(user.avatarColor || "#D6A63D");
+  const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || "");
   const [experienceLevel, setExperienceLevel] = useState<UserProfile["experienceLevel"]>(
-    user.experienceLevel || "Intermediate"
+    preAuth?.experienceLevel || user.experienceLevel || "Beginner"
   );
-  const [tradingStyle, setTradingStyle] = useState<UserProfile["tradingStyle"]>(
-    user.tradingStyle || "Intraday"
+  const [learningInterests, setLearningInterests] = useState<string[]>(
+    user.learningInterests?.length
+      ? user.learningInterests
+      : preAuth?.learningInterests?.length
+        ? preAuth.learningInterests
+        : ["Crypto", "ICT / SMC"]
   );
-  const [preferredMarkets, setPreferredMarkets] = useState<string[]>(
-    user.preferredMarkets?.length ? user.preferredMarkets : ["Crypto", "Forex"]
+  const [learningGoals, setLearningGoals] = useState<string[]>(
+    user.learningGoals?.length
+      ? user.learningGoals
+      : preAuth?.learningGoals?.length
+        ? preAuth.learningGoals
+        : ["Master fundamentals", "Build discipline"]
   );
-  const [startingCapitalInput, setStartingCapitalInput] = useState<string>("15");
-  const [defaultRiskPct, setDefaultRiskPct] = useState<number>(user.defaultRiskPct || 1.0);
+  const [startingCapitalInput, setStartingCapitalInput] = useState<string>(
+    String(Math.max(15, user.startingCapitalUsd || 100))
+  );
   const [preferredPlatform, setPreferredPlatform] = useState<UserProfile["preferredPlatform"]>(
     user.preferredPlatform || "TradingView"
   );
-  const [preferredAnalysisMode, setPreferredAnalysisMode] =
-    useState<UserProfile["preferredAnalysisMode"]>(user.preferredAnalysisMode || "ict_smc");
+  const [riskAccepted, setRiskAccepted] = useState<boolean>(
+    Boolean(user.riskDisclosureAcceptedAt || preAuth?.riskDisclosureAccepted)
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const parsedCapital = Number(startingCapitalInput);
-  const validCapital = Number.isFinite(parsedCapital) && parsedCapital >= 15;
-  const riskUsd = validCapital ? Number(((parsedCapital * defaultRiskPct) / 100).toFixed(2)) : 0;
+  const isVerified = Boolean(user.emailVerified);
+  const initials = (displayName || user.email || "DP")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
 
-  const toggleMarket = (market: string) => {
-    setPreferredMarkets((prev) =>
-      prev.includes(market)
-        ? prev.length > 1
-          ? prev.filter((m) => m !== market)
-          : prev
-        : [...prev, market]
-    );
+  const toggleItem = (list: string[], value: string, setter: (next: string[]) => void) => {
+    if (list.includes(value)) {
+      if (list.length > 1) setter(list.filter((v) => v !== value));
+    } else {
+      setter([...list, value]);
+    }
   };
 
-  const handleFinish = async () => {
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
-    if (!validCapital) {
-      setError("Starting wallet balance must be at least $15.00.");
-      setStep(2);
+    setVerifyBusy(true);
+    try {
+      const { ok, data } = await fetchJsonWithWarmup<{ user?: UserProfile; detail?: string }>(
+        "/api/auth/verify-email",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: code.trim() }),
+        }
+      );
+      if (!ok || !data.user) {
+        throw new Error(data.detail || "Invalid verification code.");
+      }
+      onUserUpdated(data.user);
+      setVerifyInfo(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    setError(null);
+    setResendBusy(true);
+    try {
+      const { ok, data } = await fetchJsonWithWarmup<{
+        emailSent?: boolean;
+        requiresEmailProviderOrAdminVerify?: boolean;
+        detail?: string;
+      }>("/api/auth/resend-verification", { method: "POST" });
+      if (!ok) {
+        throw new Error(data.detail || "Could not resend verification code.");
+      }
+      setVerifyInfo(data.detail || "A fresh 6-digit verification code has been dispatched.");
+      setRequiresProviderFallback(Boolean(data.requiresEmailProviderOrAdminVerify));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResendBusy(false);
+    }
+  };
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const size = 256;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        setAvatarUrl(canvas.toDataURL("image/jpeg", 0.85));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!riskAccepted) {
+      setError("Please accept the DPX Educational & Risk Disclosure to continue.");
       return;
     }
+    const parsedCapital = Number(startingCapitalInput);
+    const startingCapitalUsd =
+      Number.isFinite(parsedCapital) && parsedCapital >= 15 ? parsedCapital : 100;
+
     setSubmitting(true);
     try {
       const { ok, data } = await fetchJsonWithWarmup<AuthResponse & { detail?: string }>(
@@ -69,24 +211,32 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             displayName: displayName.trim() || user.displayName,
+            handle: handle.trim() || user.handle,
+            bio: bio.trim(),
+            avatarColor,
+            avatarUrl: avatarUrl.trim() || undefined,
             experienceLevel,
-            tradingStyle,
-            preferredMarkets,
-            startingCapitalUsd: parsedCapital,
-            defaultRiskPct,
+            learningInterests,
+            learningGoals,
+            preferredMarkets: learningInterests,
             preferredPlatform,
-            preferredAnalysisMode,
-            accountCurrency: "USD",
+            startingCapitalUsd,
+            riskDisclosureAccepted: true,
           }),
         }
       );
-      if (!ok) {
-        throw new Error(data.detail || "Could not complete onboarding.");
+      if (!ok || !data.user) {
+        throw new Error(data.detail || "Could not save profile setup.");
       }
       if (data.token) {
         setAuthToken(data.token);
       }
-      onCompleted(data);
+      try {
+        sessionStorage.removeItem("dpx_pre_onboarding");
+      } catch {
+        // ignore
+      }
+      setCompletedPayload(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -94,425 +244,432 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     }
   };
 
+  // Screen 11: Welcome to DPX!
+  if (completedPayload) {
+    return (
+      <div className="min-h-[100dvh] bg-[#F8F9FB] text-[#0D1016] dark:bg-[#08090B] dark:text-[#F5F5F5] flex flex-col justify-between p-4 sm:p-10">
+        <div className="max-w-lg w-full mx-auto my-auto rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 sm:p-10 text-center space-y-6">
+          <div className="flex justify-center">
+            <PremiumCrownArtwork size="lg" />
+          </div>
+          <div className="space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#C69122] dark:text-[#D6A63D]">
+              Account Ready · {formatRoleLabel(completedPayload.user.role)}
+            </div>
+            <h1 className="text-3xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
+              Welcome to DPX!
+            </h1>
+            <p className="text-sm text-[#5C6472] dark:text-[#9299A3] leading-relaxed">
+              Your profile, DPX Academy track, 7 Community Spaces, Signals hub, and DPX AI Assistant
+              are ready for you, {completedPayload.user.displayName}.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] p-4 text-left text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[#5C6472] dark:text-[#9299A3]">Experience Level</span>
+              <span className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
+                {completedPayload.user.experienceLevel}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#5C6472] dark:text-[#9299A3]">Focus Topics</span>
+              <span className="font-semibold text-[#0D1016] dark:text-[#F5F5F5] truncate max-w-[60%]">
+                {(completedPayload.user.learningInterests || completedPayload.user.preferredMarkets).join(", ")}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#5C6472] dark:text-[#9299A3]">Practice Journal Capital</span>
+              <span className="font-mono font-semibold text-[#0E9F93] dark:text-[#17C6B8] tabular-nums">
+                ${completedPayload.wallet.balance.toFixed(2)}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onCompleted(completedPayload)}
+            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] text-[#08090B] text-sm font-semibold transition cursor-pointer"
+          >
+            Go to Dashboard
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-[100dvh] bg-white text-neutral-950 dark:bg-black dark:text-neutral-100 flex flex-col justify-between p-4 sm:p-10 overflow-x-clip">
+    <div className="min-h-[100dvh] bg-[#F8F9FB] text-[#0D1016] dark:bg-[#08090B] dark:text-[#F5F5F5] flex flex-col justify-between p-4 sm:p-8 overflow-x-clip">
       <div className="max-w-3xl w-full mx-auto flex items-center justify-between gap-3">
-        <DpxLogo size="md" showSubtitle />
+        <DpxLogo size="md" showSubtitle subtitle="Trading · Learning · Growth" />
         <button
           type="button"
           onClick={onLogout}
-          className="min-h-[40px] px-2 text-xs font-medium text-neutral-500 hover:text-neutral-950 dark:hover:text-white transition cursor-pointer whitespace-nowrap shrink-0"
+          className="min-h-[40px] px-3 text-xs font-medium text-[#5C6472] dark:text-[#9299A3] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] transition cursor-pointer whitespace-nowrap shrink-0"
         >
-          Sign out<span className="hidden sm:inline"> ({user.email})</span>
+          Sign out
         </button>
       </div>
 
-      <div className="max-w-2xl w-full mx-auto my-auto py-6 sm:py-8">
-        {/* Progress Indicator */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-6 sm:mb-8">
-          {[
-            { num: 1, label: "Profile" },
-            { num: 2, label: "Wallet ($15+)" },
-            { num: 3, label: "Signal Engine" },
-          ].map((item) => {
-            const active = step === item.num;
-            const completed = step > item.num;
-            return (
-              <div key={item.num} className="space-y-2 min-w-0">
-                <div
-                  className={`h-1 rounded-full transition ${
-                    completed || active
-                      ? "bg-emerald-500"
-                      : "bg-neutral-200 dark:bg-neutral-800"
-                  }`}
-                />
-                <div
-                  className={`text-[11px] sm:text-xs font-medium flex items-center gap-1 sm:gap-1.5 ${
-                    active
-                      ? "text-neutral-950 dark:text-white"
-                      : completed
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-neutral-400"
-                  }`}
-                >
-                  <span className="tabular-nums shrink-0">0{item.num}</span>
-                  <span className="truncate">{item.label}</span>
-                </div>
+      <div className="max-w-xl w-full mx-auto my-auto py-6">
+        {/* Screen 9: Email Verification Gate */}
+        {!isVerified ? (
+          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 sm:p-8 space-y-6">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-[#D6A63D]/14 text-[#C69122] dark:text-[#D6A63D] flex items-center justify-center shrink-0">
+                <MailCheck className="w-5 h-5" />
               </div>
-            );
-          })}
-        </div>
-
-        <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-[#0A0A0A] p-5 sm:p-8 space-y-6">
-          {error && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
-              {error}
-            </div>
-          )}
-
-          {step === 1 && (
-            <div className="space-y-6">
               <div>
-                <h1 className="text-2xl font-display font-bold text-neutral-950 dark:text-white">
-                  Tailor your trader profile
+                <div className="text-xs font-semibold text-[#C69122] dark:text-[#D6A63D]">
+                  Step 1 of 2 · Verify Email
+                </div>
+                <h1 className="text-2xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] mt-0.5">
+                  Enter your 6-digit verification code
                 </h1>
-                <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                  DPX adapts chart explanations, timeframes, and signal context to your workflow.
+                <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#9299A3] mt-1">
+                  We sent a verification code to <strong className="text-[#0D1016] dark:text-[#F5F5F5]">{user.email}</strong>.
                 </p>
               </div>
+            </div>
 
+            {verifyInfo && (
+              <div className="rounded-xl border border-[#17C6B8]/35 bg-[#17C6B8]/10 px-4 py-3 text-xs text-[#0E9F93] dark:text-[#17C6B8] leading-relaxed">
+                {verifyInfo}
+              </div>
+            )}
+
+            {requiresProviderFallback && (
+              <div className="rounded-xl border border-[#E6AD43]/40 bg-[#E6AD43]/10 px-4 py-3 text-xs text-[#C88D1D] dark:text-[#E6AD43] leading-relaxed">
+                Email delivery is currently waiting for <span className="font-mono">RESEND_API_KEY</span> in Settings &rarr; Secrets. An executive Admin can also verify your account manually inside the Admin Console, or you can sign in with Google for instant verification.
+              </div>
+            )}
+
+            {error && (
+              <div className="rounded-xl border border-[#E05C65]/40 bg-[#E05C65]/10 px-3.5 py-2.5 text-xs text-[#CF444E] dark:text-[#E05C65] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleVerifyCode} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+                <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                  6-Digit Code
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="000000"
+                  className="w-full min-h-[52px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-4 text-center text-2xl font-mono font-bold tracking-[0.4em] text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D] tabular-nums"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={verifyBusy || code.length !== 6}
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] disabled:opacity-45 text-[#08090B] text-sm font-semibold transition cursor-pointer"
+              >
+                {verifyBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Verifying...
+                  </>
+                ) : (
+                  <>
+                    Verify Email
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="flex items-center justify-between pt-2 border-t border-[#E3E7EE] dark:border-[#292D34] text-xs">
+              <span className="text-[#5C6472] dark:text-[#9299A3]">Didn&apos;t receive the code?</span>
+              <button
+                type="button"
+                disabled={resendBusy}
+                onClick={handleResendCode}
+                className="inline-flex items-center gap-1.5 font-semibold text-[#C69122] dark:text-[#D6A63D] hover:underline cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${resendBusy ? "animate-spin" : ""}`} />
+                {resendBusy ? "Sending..." : "Resend Code"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* Screen 10: Profile Setup */
+          <form
+            onSubmit={handleProfileSubmit}
+            className="rounded-3xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] p-6 sm:p-8 space-y-6"
+          >
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-[#0E9F93] dark:text-[#17C6B8]">
+                Final Step · Complete Your Profile
+              </div>
+              <h1 className="text-2xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
+                Set up your DPX member profile
+              </h1>
+              <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#9299A3]">
+                Customize how you appear in Community Spaces, Leaderboards, and Academy Q&amp;A.
+              </p>
+            </div>
+
+            {error && (
+              <div className="rounded-xl border border-[#E05C65]/40 bg-[#E05C65]/10 px-3.5 py-2.5 text-xs text-[#CF444E] dark:text-[#E05C65]">
+                {error}
+              </div>
+            )}
+
+            {/* Avatar & Color Picker */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 rounded-2xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D]">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 rounded-full object-cover border border-[#D6A63D]/40 shrink-0"
+                />
+              ) : (
+                <div
+                  className="w-16 h-16 rounded-full flex items-center justify-center text-lg font-bold text-[#08090B] shrink-0"
+                  style={{ backgroundColor: avatarColor }}
+                >
+                  {initials}
+                </div>
+              )}
+              <div className="flex-1 min-w-0 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {AVATAR_COLORS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => {
+                        setAvatarColor(hex);
+                        setAvatarUrl("");
+                      }}
+                      className={`w-7 h-7 rounded-full border-2 transition cursor-pointer ${
+                        !avatarUrl && avatarColor === hex
+                          ? "border-[#0D1016] dark:border-[#F5F5F5] scale-110"
+                          : "border-transparent"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                      aria-label={`Select color ${hex}`}
+                    />
+                  ))}
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#E3E7EE] dark:border-[#292D34] bg-[#FFFFFF] dark:bg-[#111317] text-xs font-medium cursor-pointer hover:border-[#D6A63D]">
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload Photo
+                    <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
                   Display Name
                 </label>
                 <input
                   type="text"
+                  required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full rounded-lg border border-neutral-300 dark:border-neutral-800 bg-white dark:bg-black px-3.5 py-2.5 text-sm text-neutral-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3.5 text-sm text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D]"
                 />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
-                    Experience Level
-                  </label>
-                  <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2">
-                    {(["Beginner", "Intermediate", "Systematic"] as const).map((lvl) => (
-                      <button
-                        key={lvl}
-                        type="button"
-                        onClick={() => setExperienceLevel(lvl)}
-                        className={`min-h-[40px] py-2 px-2 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                          experienceLevel === lvl
-                            ? "bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black border-neutral-950 dark:border-emerald-500"
-                            : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300"
-                        }`}
-                      >
-                        {lvl}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
-                    Primary Style
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["Scalp", "Intraday", "Swing", "Position"] as const).map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => setTradingStyle(st)}
-                        className={`py-2 px-2 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                          tradingStyle === st
-                            ? "bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black border-neutral-950 dark:border-emerald-500"
-                            : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300"
-                        }`}
-                      >
-                        {st}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
               <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
-                  Markets You Trade
+                <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                  Community Handle
                 </label>
-                <div className="flex flex-wrap gap-2">
-                  {MARKET_OPTIONS.map((m) => {
-                    const active = preferredMarkets.includes(m);
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => toggleMarket(m)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                          active
-                            ? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300"
-                            : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400"
-                        }`}
-                      >
-                        {active && <Check className="w-3 h-3" />}
-                        {m}
-                      </button>
-                    );
-                  })}
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-[#5C6472]">@</span>
+                  <input
+                    type="text"
+                    required
+                    value={handle}
+                    onChange={(e) => setHandle(e.target.value.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase())}
+                    className="w-full min-h-[44px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] pl-8 pr-3.5 text-sm text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D]"
+                  />
                 </div>
               </div>
             </div>
-          )}
 
-          {step === 2 && (
-            <div className="space-y-6">
-              <div className="flex items-start gap-3">
-                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
-                  <Wallet className="w-5 h-5" />
-                </div>
-                <div>
-                  <h1 className="text-2xl font-display font-bold text-neutral-950 dark:text-white">
-                    Fund your signal wallet ($15 minimum)
-                  </h1>
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                    Choose the exact starting balance you trade with—from $15 upward. The AI uses
-                    this live wallet balance to size every signal, lot, and fractional unit.
-                  </p>
-                </div>
+            <div>
+              <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                Short Bio (optional)
+              </label>
+              <textarea
+                rows={2}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Share what markets you are studying or your trading focus..."
+                className="w-full rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3.5 py-2.5 text-sm text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                Experience Level
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(["Beginner", "Intermediate", "Systematic"] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setExperienceLevel(lvl)}
+                    className={`min-h-[42px] px-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                      experienceLevel === lvl
+                        ? "border-[#D6A63D] bg-[#D6A63D] text-[#08090B]"
+                        : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3]"
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                ))}
               </div>
+            </div>
 
-              <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-                  Quick Starting Presets (USD)
-                </label>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-3">
-                  {CAPITAL_PRESETS.map((amt) => (
+            <div>
+              <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                Learning Interests
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {MARKET_OPTIONS.map((item) => {
+                  const active = learningInterests.includes(item);
+                  return (
                     <button
-                      key={amt}
+                      key={item}
                       type="button"
-                      onClick={() => setStartingCapitalInput(String(amt))}
-                      className={`py-2 rounded-lg text-xs font-mono font-semibold border transition tabular-nums cursor-pointer ${
-                        Number(startingCapitalInput) === amt
-                          ? "bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black border-neutral-950 dark:border-emerald-500"
-                          : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-emerald-500/60"
+                      onClick={() => toggleItem(learningInterests, item, setLearningInterests)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? "border-[#D6A63D] bg-[#D6A63D]/14 text-[#0D1016] dark:text-[#F5F5F5]"
+                          : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3]"
                       }`}
                     >
-                      ${amt.toLocaleString()}
+                      {active && <Check className="w-3 h-3 text-[#D6A63D]" />}
+                      {item}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
+              </div>
+            </div>
 
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
-                  Or Enter Custom Starting Capital ($15.00+)
+            <div>
+              <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                Learning Goals
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {GOAL_OPTIONS.map((goal) => {
+                  const active = learningGoals.includes(goal);
+                  return (
+                    <button
+                      key={goal}
+                      type="button"
+                      onClick={() => toggleItem(learningGoals, goal, setLearningGoals)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? "border-[#17C6B8] bg-[#17C6B8]/12 text-[#0D1016] dark:text-[#F5F5F5]"
+                          : "border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] text-[#5C6472] dark:text-[#9299A3]"
+                      }`}
+                    >
+                      {active && <Check className="w-3 h-3 text-[#17C6B8]" />}
+                      {goal}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E3E7EE] dark:border-[#292D34]">
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-[#D6A63D]" />
+                  Practice Journal Capital ($15+)
                 </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-mono text-neutral-500">
-                    $
-                  </span>
+                <div className="flex items-center gap-2">
                   <input
                     type="number"
                     min={15}
-                    step="0.01"
+                    step="1"
                     value={startingCapitalInput}
                     onChange={(e) => setStartingCapitalInput(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-300 dark:border-neutral-800 bg-white dark:bg-black pl-8 pr-4 py-3 text-base font-mono font-semibold text-neutral-950 dark:text-white focus:outline-none focus:border-emerald-500 tabular-nums"
+                    className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-sm font-mono tabular-nums text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D]"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setStartingCapitalInput("100")}
+                    className="min-h-[42px] px-3 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] text-xs font-medium text-[#5C6472] dark:text-[#9299A3] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] whitespace-nowrap cursor-pointer"
+                  >
+                    Use $100
+                  </button>
                 </div>
-                {!validCapital && (
-                  <p className="text-xs text-rose-500 mt-1.5">
-                    Please enter at least $15.00 to activate micro-capital sizing.
-                  </p>
-                )}
               </div>
-
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                    Risk Per Trade
-                  </label>
-                  <span className="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                    {defaultRiskPct}% = ${riskUsd.toFixed(2)} max risk/trade
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                  {[0.5, 1.0, 1.5, 2.0, 3.0].map((pct) => (
-                    <button
-                      key={pct}
-                      type="button"
-                      onClick={() => setDefaultRiskPct(pct)}
-                      className={`min-h-[40px] py-2 rounded-lg text-xs font-mono font-semibold border transition tabular-nums cursor-pointer ${
-                        defaultRiskPct === pct
-                          ? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300"
-                          : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300"
-                      }`}
-                    >
-                      {pct}%
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black p-4 text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-                <strong className="text-neutral-950 dark:text-white">How AI uses this:</strong>{" "}
-                On a{" "}
-                <span className="font-mono text-neutral-950 dark:text-white tabular-nums">
-                  ${validCapital ? parsedCapital.toFixed(2) : "15.00"}
-                </span>{" "}
-                wallet risking{" "}
-                <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                  {defaultRiskPct}% (${riskUsd.toFixed(2)})
-                </span>
-                , DPX automatically computes fractional crypto quantities and alerts you whenever a
-                standard forex 0.01 micro-lot would exceed your risk budget.
-              </div>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="space-y-6">
-              <div className="flex items-start gap-3">
-                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
-                  <Sliders className="w-5 h-5" />
-                </div>
-                <div>
-                  <h1 className="text-2xl font-display font-bold text-neutral-950 dark:text-white">
-                    Configure your signal engine
-                  </h1>
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                    Pick your primary execution venue and chart methodology. You can change these
-                    anytime in your Profile.
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-                  Primary Broker / Chart Platform
+                <label className="block text-xs font-medium text-[#5C6472] dark:text-[#9299A3] mb-1.5">
+                  Chart Platform
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <select
+                  value={preferredPlatform}
+                  onChange={(e) =>
+                    setPreferredPlatform(e.target.value as UserProfile["preferredPlatform"])
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] px-3 text-sm text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#D6A63D]"
+                >
                   {(["TradingView", "Bybit", "Binance", "Exness", "MetaTrader"] as const).map(
-                    (plat) => (
-                      <button
-                        key={plat}
-                        type="button"
-                        onClick={() => setPreferredPlatform(plat)}
-                        className={`py-2.5 px-2 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                          preferredPlatform === plat
-                            ? "bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black border-neutral-950 dark:border-emerald-500"
-                            : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300"
-                        }`}
-                      >
-                        {plat}
-                      </button>
+                    (p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
                     )
                   )}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-                  Default Signal Methodology
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {[
-                    {
-                      id: "ict_smc" as const,
-                      title: "ICT + SMC Unified",
-                      desc: "Liquidity sweeps, Order Blocks, FVGs, and BOS/CHOCH structure.",
-                    },
-                    {
-                      id: "ict_only" as const,
-                      title: "Pure ICT Concepts",
-                      desc: "Kill Zones, OTE 0.705, PDH/PDL, and Judas Swings.",
-                    },
-                    {
-                      id: "smc_only" as const,
-                      title: "Smart Money Structure",
-                      desc: "External/internal swings and fresh Supply & Demand zones.",
-                    },
-                    {
-                      id: "all_combined" as const,
-                      title: "Full Quant + ICT + SMC",
-                      desc: "All institutional zones combined with EMA, RSI, ADX, and VWAP.",
-                    },
-                  ].map((modeOpt) => (
-                    <button
-                      key={modeOpt.id}
-                      type="button"
-                      onClick={() => setPreferredAnalysisMode(modeOpt.id)}
-                      className={`text-left p-3.5 rounded-lg border transition cursor-pointer ${
-                        preferredAnalysisMode === modeOpt.id
-                          ? "bg-emerald-500/10 border-emerald-500"
-                          : "bg-white dark:bg-black border-neutral-300 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-700"
-                      }`}
-                    >
-                      <div className="text-xs font-semibold text-neutral-950 dark:text-white">
-                        {modeOpt.title}
-                      </div>
-                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
-                        {modeOpt.desc}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4" />
-                    Workspace Summary Ready
-                  </div>
-                  <div className="text-xs text-neutral-700 dark:text-neutral-300 mt-1 tabular-nums">
-                    Starting Wallet: <strong>${parsedCapital.toFixed(2)}</strong> · Risk:{" "}
-                    <strong>{defaultRiskPct}% (${riskUsd.toFixed(2)})</strong> · Platform:{" "}
-                    <strong>{preferredPlatform}</strong>
-                  </div>
-                </div>
+                </select>
               </div>
             </div>
-          )}
 
-          {/* Footer Navigation */}
-          <div className="flex items-center justify-between pt-4 border-t border-neutral-200 dark:border-neutral-800">
-            {step > 1 ? (
-              <button
-                type="button"
-                onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-neutral-300 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Previous
-              </button>
-            ) : (
-              <span className="text-xs text-neutral-400">Step 1 of 3</span>
+            {!user.riskDisclosureAcceptedAt && (
+              <label className="flex items-start gap-3 p-3.5 rounded-xl border border-[#E3E7EE] dark:border-[#292D34] bg-[#F8F9FB] dark:bg-[#15181D] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={riskAccepted}
+                  onChange={(e) => setRiskAccepted(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#D6A63D] shrink-0"
+                />
+                <span className="text-xs text-[#0D1016] dark:text-[#F5F5F5] leading-relaxed">
+                  I acknowledge that DPX courses, signals, community chats, and AI responses are strictly for educational purposes and do not guarantee trading profits.
+                </span>
+              </label>
             )}
 
-            {step < 3 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (step === 2 && !validCapital) {
-                    setError("Starting wallet balance must be at least $15.00.");
-                    return;
-                  }
-                  setError(null);
-                  setStep((s) => (s === 1 ? 2 : 3));
-                }}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black text-xs font-semibold hover:bg-neutral-800 dark:hover:bg-emerald-400 transition cursor-pointer"
-              >
-                Continue
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={handleFinish}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 dark:bg-emerald-500 text-white dark:text-black text-xs font-semibold hover:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-50 transition cursor-pointer"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Initializing Studio...
-                  </>
-                ) : (
-                  <>
-                    Launch DPX Workspace
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-        </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#D6A63D] hover:bg-[#E2B54E] disabled:opacity-50 text-[#08090B] text-sm font-semibold transition cursor-pointer"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Completing Setup...
+                </>
+              ) : (
+                <>
+                  Complete Profile &amp; Continue
+                  <CheckCircle2 className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+        )}
       </div>
 
-      <div className="text-center text-xs text-neutral-500">
-        You can top up, withdraw, or reset your starting capital anytime in Portfolio.
+      <div className="text-center text-xs text-[#5C6472] dark:text-[#9299A3]">
+        Your DPX profile and progress stay synced across sessions.
       </div>
     </div>
   );
