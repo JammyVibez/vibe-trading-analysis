@@ -281,6 +281,12 @@ export interface UserProfile {
   authProvider?: "password" | "google" | "both";
   hasPassword?: boolean;
   avatarUrl?: string;
+  isBanned?: boolean;
+  bannedAt?: string;
+  banReason?: string;
+  isMuted?: boolean;
+  mutedUntil?: string;
+  muteReason?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -300,6 +306,12 @@ export interface AdminUserSummary {
   authProvider: "password" | "google" | "both";
   avatarColor: string;
   avatarUrl?: string;
+  isBanned?: boolean;
+  bannedAt?: string;
+  banReason?: string;
+  isMuted?: boolean;
+  mutedUntil?: string;
+  muteReason?: string;
   onboardingCompleted: boolean;
   experienceLevel: UserProfile["experienceLevel"];
   tradingStyle: UserProfile["tradingStyle"];
@@ -328,6 +340,8 @@ export interface AdminOverviewData {
     freeStudentCount: number;
     verifiedCount: number;
     onboardedCount: number;
+    bannedCount?: number;
+    mutedCount?: number;
     totalCapitalManagedUsd: number;
     totalJournalTrades: number;
     totalChatSessions: number;
@@ -1193,7 +1207,16 @@ export interface HistoricalAnalysisReport {
   imageDataUrl?: string;
 }
 
-export type NotificationKind = "trade_signal" | "market_opportunity" | "outcome_update" | "system";
+export type NotificationKind =
+  | "trade_signal"
+  | "market_opportunity"
+  | "outcome_update"
+  | "signal_drop"
+  | "announcement"
+  | "community"
+  | "direct_message"
+  | "academy"
+  | "system";
 
 export interface TradeNotification {
   id: string;
@@ -1213,6 +1236,15 @@ export interface TradeNotification {
   riskRewardRatio?: number;
   source?: string;
   aiReasoning?: string;
+  targetTab?: PlatformViewTab;
+  targetContext?: {
+    signalId?: string;
+    spaceId?: string;
+    courseId?: string;
+    threadId?: string;
+    memberId?: string;
+  };
+  adminOnlyRadar?: boolean;
   isRead: boolean;
 }
 

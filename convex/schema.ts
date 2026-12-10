@@ -55,6 +55,14 @@ export default defineSchema({
     remindedClassIds: v.optional(v.array(v.string())),
     notificationSettingsJson: v.optional(v.string()),
     privacySettingsJson: v.optional(v.string()),
+    isBanned: v.optional(v.boolean()),
+    bannedAt: v.optional(v.string()),
+    banReason: v.optional(v.string()),
+    bannedBy: v.optional(v.string()),
+    isMuted: v.optional(v.boolean()),
+    mutedUntil: v.optional(v.string()),
+    muteReason: v.optional(v.string()),
+    mutedBy: v.optional(v.string()),
     createdAt: v.string(),
     updatedAt: v.string(),
   })
@@ -253,7 +261,12 @@ export default defineSchema({
       v.literal("trade_signal"),
       v.literal("market_opportunity"),
       v.literal("outcome_update"),
-      v.literal("system")
+      v.literal("system"),
+      v.literal("signal_drop"),
+      v.literal("announcement"),
+      v.literal("community"),
+      v.literal("direct_message"),
+      v.literal("academy")
     ),
     bias: v.union(v.literal("Bullish"), v.literal("Bearish"), v.literal("Neutral")),
     action: v.union(v.literal("BUY"), v.literal("SELL"), v.literal("WAIT")),
@@ -268,6 +281,9 @@ export default defineSchema({
     riskRewardRatio: v.optional(v.number()),
     source: v.optional(v.string()),
     aiReasoning: v.optional(v.string()),
+    targetTab: v.optional(v.string()),
+    targetContextJson: v.optional(v.string()),
+    adminOnlyRadar: v.optional(v.boolean()),
     isRead: v.boolean(),
   })
     .index("by_notification_id", ["notificationId"])

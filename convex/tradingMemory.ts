@@ -65,6 +65,14 @@ export const listUsers = query({
       remindedClassIds: u.remindedClassIds,
       notificationSettingsJson: u.notificationSettingsJson,
       privacySettingsJson: u.privacySettingsJson,
+      isBanned: u.isBanned,
+      bannedAt: u.bannedAt,
+      banReason: u.banReason,
+      bannedBy: u.bannedBy,
+      isMuted: u.isMuted,
+      mutedUntil: u.mutedUntil,
+      muteReason: u.muteReason,
+      mutedBy: u.mutedBy,
       createdAt: u.createdAt,
       updatedAt: u.updatedAt,
     }));
@@ -125,6 +133,14 @@ export const upsertUser = mutation({
     remindedClassIds: v.optional(v.array(v.string())),
     notificationSettingsJson: v.optional(v.string()),
     privacySettingsJson: v.optional(v.string()),
+    isBanned: v.optional(v.boolean()),
+    bannedAt: v.optional(v.string()),
+    banReason: v.optional(v.string()),
+    bannedBy: v.optional(v.string()),
+    isMuted: v.optional(v.boolean()),
+    mutedUntil: v.optional(v.string()),
+    muteReason: v.optional(v.string()),
+    mutedBy: v.optional(v.string()),
     createdAt: v.string(),
     updatedAt: v.string(),
   },
@@ -175,12 +191,48 @@ export const upsertUser = mutation({
         remindedClassIds: args.remindedClassIds,
         notificationSettingsJson: args.notificationSettingsJson,
         privacySettingsJson: args.privacySettingsJson,
+        isBanned: args.isBanned,
+        bannedAt: args.bannedAt,
+        banReason: args.banReason,
+        bannedBy: args.bannedBy,
+        isMuted: args.isMuted,
+        mutedUntil: args.mutedUntil,
+        muteReason: args.muteReason,
+        mutedBy: args.mutedBy,
         updatedAt: args.updatedAt,
       });
     } else {
       await ctx.db.insert("users", args);
     }
     return args.userId;
+  },
+});
+
+export const deleteUserAccount = mutation({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const userRow = await ctx.db
+      .query("users")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .first();
+    if (userRow) {
+      await ctx.db.delete(userRow._id);
+    }
+    const sessions = await ctx.db
+      .query("authSessions")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const s of sessions) {
+      await ctx.db.delete(s._id);
+    }
+    const notifs = await ctx.db
+      .query("notifications")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const n of notifs) {
+      await ctx.db.delete(n._id);
+    }
+    return true;
   },
 });
 
@@ -890,6 +942,9 @@ export const listNotifications = query({
         riskRewardRatio: n.riskRewardRatio,
         source: n.source,
         aiReasoning: n.aiReasoning,
+        targetTab: n.targetTab,
+        targetContextJson: n.targetContextJson,
+        adminOnlyRadar: n.adminOnlyRadar,
         isRead: n.isRead,
       }));
   },
@@ -904,7 +959,12 @@ export const createNotification = mutation({
       v.literal("trade_signal"),
       v.literal("market_opportunity"),
       v.literal("outcome_update"),
-      v.literal("system")
+      v.literal("system"),
+      v.literal("signal_drop"),
+      v.literal("announcement"),
+      v.literal("community"),
+      v.literal("direct_message"),
+      v.literal("academy")
     ),
     bias: v.union(v.literal("Bullish"), v.literal("Bearish"), v.literal("Neutral")),
     action: v.union(v.literal("BUY"), v.literal("SELL"), v.literal("WAIT")),
@@ -919,6 +979,9 @@ export const createNotification = mutation({
     riskRewardRatio: v.optional(v.number()),
     source: v.optional(v.string()),
     aiReasoning: v.optional(v.string()),
+    targetTab: v.optional(v.string()),
+    targetContextJson: v.optional(v.string()),
+    adminOnlyRadar: v.optional(v.boolean()),
     isRead: v.boolean(),
   },
   handler: async (ctx, args) => {

@@ -116,7 +116,7 @@ function formatPostPermissionLabel(perm: CommunityPostPermission): string {
 }
 
 function canUserPostInSpace(space: CommunitySpaceView | null, user: UserProfile): boolean {
-  if (!space || space.locked) return false;
+  if (!space || space.locked || user.isMuted) return false;
   const isStaff = isClientStaffRole(user.role);
   if (isStaff) return true;
   const hasPremium = isClientPremium(user);
@@ -921,6 +921,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const canPostHere = canUserPostInSpace(activeSpace, user);
 
   const postDeniedReason = useMemo(() => {
+    if (user.isMuted) {
+      return `Your account is muted${user.mutedUntil ? ` until ${new Date(user.mutedUntil).toLocaleString()}` : ""}${user.muteReason ? ` (${user.muteReason})` : ""}.`;
+    }
     if (!activeSpace) return "";
     if (activeSpace.postPermission === "staff") {
       return `Only Admins & Instructors can send messages in ${activeSpace.name}.`;
@@ -932,7 +935,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
       return `This channel is configured for Free DPX members and Staff only.`;
     }
     return "You cannot send messages in this channel.";
-  }, [activeSpace, hasPremium]);
+  }, [activeSpace, hasPremium, user.isMuted, user.mutedUntil, user.muteReason]);
 
   return (
     <div className="w-full min-h-[calc(100dvh-3.5rem)] flex flex-col bg-white dark:bg-[#0D1117]">
@@ -2511,12 +2514,21 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                     onClick={() => void handleForwardToSpace(spc)}
                     className="w-full py-2.5 px-2 flex items-center gap-3 hover:bg-[#2AABEE]/10 rounded-xl text-left cursor-pointer"
                   >
-                    <div
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
-                      style={{ backgroundColor: channelAvatarColor(spc.category) }}
-                    >
-                      {spc.name.slice(0, 2).toUpperCase()}
-                    </div>
+                    {spc.avatarUrl ? (
+                      <img
+                        src={spc.avatarUrl}
+                        alt={spc.name}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-full object-cover shrink-0 border border-black/10 dark:border-white/10"
+                      />
+                    ) : (
+                      <div
+                        className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
+                        style={{ backgroundColor: channelAvatarColor(spc.category) }}
+                      >
+                        {spc.name.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold truncate">{spc.name}</div>
                       <div className="text-[10px] text-[#7B8B9A] truncate">{spc.category}</div>

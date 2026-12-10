@@ -8,6 +8,7 @@ import {
   addNotification,
   getAlertPreferences,
   getCurrentUserProfile,
+  getUserByIdUnsafe,
   getWalletSummary,
   listMemories,
   listWorkspaceUserIds,
@@ -15,6 +16,7 @@ import {
   TradeNotification,
   updateAlertPreferences,
 } from "./journalStore.js";
+import { isExecutiveAdminRole } from "./rbac.js";
 
 const MARKET_UNIVERSE: Record<"crypto" | "forex" | "stocks", string[]> = {
   crypto: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT"],
@@ -223,6 +225,22 @@ export async function runAutonomousAiMarketScanForUser(
     sharedReportCache?: Map<string, IctAnalysisReport>;
   }
 ): Promise<RadarScanSummary> {
+  const targetUser = getUserByIdUnsafe(userId);
+  if (!targetUser || targetUser.isBanned || !isExecutiveAdminRole(targetUser.role)) {
+    if (options?.manual) {
+      throw new Error("AI Market Radar is restricted to DPX Administrators.");
+    }
+    return {
+      scannedAt: new Date().toISOString(),
+      userId,
+      scannedPairs: 0,
+      qualifiedCount: 0,
+      notificationsCreated: [],
+      aiReviewed: false,
+      headline: "AI Market Radar is restricted to administrators.",
+    };
+  }
+
   if (activeUserScans.has(userId)) {
     return {
       scannedAt: new Date().toISOString(),
@@ -423,6 +441,8 @@ export async function runAutonomousAiMarketScanForUser(
           riskRewardRatio: s.riskRewardRatio ?? undefined,
           source: aiReviewed && aiProviderLabel ? `${r.source} · AI (${aiProviderLabel})` : r.source,
           aiReasoning: reasoning,
+          targetTab: "admin",
+          adminOnlyRadar: true,
           dedupeMinutes: options?.manual ? 10 : 45,
         });
 
@@ -477,8 +497,11 @@ export async function runDueAutonomousScans(): Promise<{
     const nowMs = Date.now();
 
     for (const uid of userIds) {
-      // Skip un-onboarded default workspace if real users exist, unless someone specifically uses default_trader
+      // Skip un-onboarded default workspace and non-executive-admin accounts:
+      // AI Market Radar scans run strictly for DPX Administrators only.
       if (uid === "default_trader" && userIds.length > 1) continue;
+      const user = getUserByIdUnsafe(uid);
+      if (!user || user.isBanned || !isExecutiveAdminRole(user.role)) continue;
 
       const prefs = runWithUserContext(uid, () => getAlertPreferences());
       if (!prefs.enabled) continue;

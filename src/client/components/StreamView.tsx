@@ -11,6 +11,7 @@ import {
   Repeat2,
   Send,
   Share,
+  ShieldAlert,
   Smile,
   Trash2,
   Trophy,
@@ -394,12 +395,23 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
           )}
 
           <div className="flex-1 min-w-0 space-y-2.5">
+            {user.isMuted && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>
+                  Your account is currently muted
+                  {user.mutedUntil ? ` until ${new Date(user.mutedUntil).toLocaleString()}` : ""}
+                  {user.muteReason ? ` (${user.muteReason})` : ""}. Posting and replies are disabled.
+                </span>
+              </div>
+            )}
             <textarea
-              rows={2}
+              rows={3}
               value={winText}
+              disabled={Boolean(user.isMuted)}
               onChange={(e) => setWinText(e.target.value)}
               placeholder="What's your trading win or lesson today? Tag $BTC $EURUSD #DPX..."
-              className="w-full resize-none bg-transparent text-[15px] text-[#0F1419] dark:text-[#E7E9EA] placeholder:text-[#536471] dark:placeholder:text-[#71767B] focus:outline-none leading-relaxed"
+              className="w-full min-h-[88px] resize-y rounded-2xl border border-[#CFD9DE] dark:border-[#2F3336] bg-[#F7F9F9] dark:bg-[#141922] px-3.5 py-2.5 text-[15px] text-[#0F1419] dark:text-[#E7E9EA] placeholder:text-[#536471] dark:placeholder:text-[#8B93A1] focus:border-[#1D9BF0] focus:bg-white dark:focus:bg-[#0E131B] focus:outline-none leading-relaxed transition disabled:opacity-60"
             />
 
             {(winImageUrl || winVideoUrl) && (
@@ -423,7 +435,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               </div>
             )}
 
-            {emojiPickerOpen && (
+            {emojiPickerOpen && !user.isMuted && (
               <div className="relative z-20">
                 <TelegramEmojiPicker
                   onSelect={(emoji) => setWinText((t) => `${t}${emoji}`)}
@@ -436,7 +448,9 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
               <div className="flex items-center gap-1">
                 <label
                   title="Attach chart screenshot or clip"
-                  className="w-9 h-9 rounded-full hover:bg-[#1D9BF0]/10 text-[#1D9BF0] inline-flex items-center justify-center cursor-pointer"
+                  className={`w-9 h-9 rounded-full hover:bg-[#1D9BF0]/10 text-[#1D9BF0] inline-flex items-center justify-center ${
+                    user.isMuted ? "opacity-45 cursor-not-allowed" : "cursor-pointer"
+                  }`}
                 >
                   {winUploading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -446,7 +460,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                   <input
                     type="file"
                     accept="image/*,video/*"
-                    disabled={winUploading}
+                    disabled={winUploading || Boolean(user.isMuted)}
                     onChange={(e) => void handleWinMediaUpload(e)}
                     className="hidden"
                   />
@@ -454,9 +468,10 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
 
                 <button
                   type="button"
+                  disabled={Boolean(user.isMuted)}
                   onClick={() => setEmojiPickerOpen((v) => !v)}
                   title="Add animated emoji"
-                  className="w-9 h-9 rounded-full hover:bg-[#1D9BF0]/10 text-[#1D9BF0] inline-flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-full hover:bg-[#1D9BF0]/10 text-[#1D9BF0] inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Smile className="w-4.5 h-4.5" />
                 </button>
@@ -471,6 +486,7 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                 <button
                   type="submit"
                   disabled={
+                    Boolean(user.isMuted) ||
                     winSubmitting ||
                     winUploading ||
                     !storiesSpaceId ||
@@ -787,14 +803,19 @@ export const StreamView: React.FC<StreamViewProps> = ({ user, onNavigate }) => {
                             <input
                               type="text"
                               value={replyDraft}
+                              disabled={Boolean(user.isMuted)}
                               onChange={(e) => setReplyDraft(e.target.value)}
-                              placeholder={`Post your reply to @${st.userHandle}`}
-                              className="flex-1 min-h-[36px] rounded-full border border-[#CFD9DE] dark:border-[#2F3336] bg-transparent px-3.5 text-xs outline-none focus:border-[#1D9BF0]"
+                              placeholder={
+                                user.isMuted
+                                  ? "Muted accounts cannot reply"
+                                  : `Post your reply to @${st.userHandle}`
+                              }
+                              className="flex-1 min-h-[38px] rounded-full border border-[#CFD9DE] dark:border-[#2F3336] bg-[#F7F9F9] dark:bg-[#141922] px-3.5 text-xs text-[#0F1419] dark:text-[#E7E9EA] placeholder:text-[#536471] dark:placeholder:text-[#8B93A1] outline-none focus:border-[#1D9BF0] focus:bg-white dark:focus:bg-[#0E131B] disabled:opacity-60"
                             />
                             <button
                               type="submit"
-                              disabled={replySending || !replyDraft.trim()}
-                              className="px-4 min-h-[36px] rounded-full bg-[#1D9BF0] text-white text-xs font-bold disabled:opacity-45 inline-flex items-center gap-1.5 cursor-pointer"
+                              disabled={Boolean(user.isMuted) || replySending || !replyDraft.trim()}
+                              className="px-4 min-h-[38px] rounded-full bg-[#1D9BF0] text-white text-xs font-bold disabled:opacity-45 inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Send className="w-3 h-3" />
                               Reply

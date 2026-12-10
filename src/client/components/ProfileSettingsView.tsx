@@ -721,10 +721,12 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
             <div className="space-y-2.5 text-xs">
               {[
-                { key: "signals" as const, label: "Signal updates" },
-                { key: "community" as const, label: "Community replies & mentions" },
-                { key: "academy" as const, label: "Academy classes & answers" },
-                { key: "directMessages" as const, label: "Executive direct messages (CEO / Super Admin)" },
+                { key: "signals" as const, label: "New signal drops & outcome updates" },
+                { key: "announcements" as const, label: "Platform announcements & updates" },
+                { key: "community" as const, label: "Community & Success Stories replies" },
+                { key: "academy" as const, label: "Academy courses, live classes & Q&A" },
+                { key: "directMessages" as const, label: "Direct messages" },
+                { key: "emailAlerts" as const, label: "Email notification alerts" },
               ].map((item) => (
                 <label key={item.key} className="flex items-center justify-between cursor-pointer">
                   <span className="text-[#5C6472] dark:text-[#8B93A1]">{item.label}</span>

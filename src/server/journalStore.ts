@@ -243,6 +243,12 @@ export interface UserProfile {
   authProvider?: "password" | "google" | "both";
   hasPassword?: boolean;
   avatarUrl?: string;
+  isBanned?: boolean;
+  bannedAt?: string;
+  banReason?: string;
+  isMuted?: boolean;
+  mutedUntil?: string;
+  muteReason?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -252,6 +258,8 @@ interface StoredUserRecord extends UserProfile {
   googleSub?: string;
   emailVerificationCodeHash?: string;
   emailVerificationExpiresAt?: string;
+  bannedBy?: string;
+  mutedBy?: string;
 }
 
 interface AuthSessionRecord {
@@ -285,7 +293,16 @@ interface InternalWalletState {
   importedFillRefs: string[];
 }
 
-export type NotificationKind = "trade_signal" | "market_opportunity" | "outcome_update" | "system";
+export type NotificationKind =
+  | "trade_signal"
+  | "market_opportunity"
+  | "outcome_update"
+  | "system"
+  | "signal_drop"
+  | "announcement"
+  | "community"
+  | "direct_message"
+  | "academy";
 
 export interface TradeNotification {
   id: string;
@@ -305,6 +322,10 @@ export interface TradeNotification {
   riskRewardRatio?: number;
   source?: string;
   aiReasoning?: string;
+  targetTab?: string;
+  targetContext?: Record<string, string>;
+  adminOnlyRadar?: boolean;
+  sourceRefId?: string;
   isRead: boolean;
 }
 
@@ -699,6 +720,14 @@ function normalizeStoredUser(raw: any, opts?: { isFirstUser?: boolean }): Stored
     authProvider,
     hasPassword: raw.hasPassword ?? Boolean(passwordHash),
     avatarUrl: typeof raw.avatarUrl === "string" ? raw.avatarUrl : undefined,
+    isBanned: Boolean(raw.isBanned),
+    bannedAt: typeof raw.bannedAt === "string" ? raw.bannedAt : undefined,
+    banReason: typeof raw.banReason === "string" ? raw.banReason : undefined,
+    bannedBy: typeof raw.bannedBy === "string" ? raw.bannedBy : undefined,
+    isMuted: Boolean(raw.isMuted),
+    mutedUntil: typeof raw.mutedUntil === "string" ? raw.mutedUntil : undefined,
+    muteReason: typeof raw.muteReason === "string" ? raw.muteReason : undefined,
+    mutedBy: typeof raw.mutedBy === "string" ? raw.mutedBy : undefined,
     createdAt,
     updatedAt,
   };
@@ -706,9 +735,31 @@ function normalizeStoredUser(raw: any, opts?: { isFirstUser?: boolean }): Stored
   return rec;
 }
 
+export function isUserCurrentlyMuted(user: Pick<UserProfile, "isMuted" | "mutedUntil">): boolean {
+  if (!user.isMuted) return false;
+  if (!user.mutedUntil) return true;
+  const untilMs = Date.parse(user.mutedUntil);
+  return Number.isFinite(untilMs) ? untilMs > Date.now() : true;
+}
+
+function clearExpiredMuteIfNeeded(rec: StoredUserRecord): boolean {
+  if (rec.isMuted && rec.mutedUntil) {
+    const untilMs = Date.parse(rec.mutedUntil);
+    if (Number.isFinite(untilMs) && untilMs <= Date.now()) {
+      rec.isMuted = false;
+      rec.mutedUntil = undefined;
+      rec.muteReason = undefined;
+      rec.mutedBy = undefined;
+      return true;
+    }
+  }
+  return false;
+}
+
 function sanitizeUser(rec: StoredUserRecord): UserProfile {
   const downgraded = syncUserPremiumState(rec);
-  if (downgraded) {
+  const muteExpired = clearExpiredMuteIfNeeded(rec);
+  if (downgraded || muteExpired) {
     rec.updatedAt = new Date().toISOString();
     saveLocalState();
     syncUserToConvex(rec);
@@ -751,6 +802,12 @@ function sanitizeUser(rec: StoredUserRecord): UserProfile {
     authProvider: rec.authProvider ?? (rec.passwordHash ? "password" : "google"),
     hasPassword: rec.hasPassword ?? Boolean(rec.passwordHash),
     avatarUrl: rec.avatarUrl,
+    isBanned: Boolean(rec.isBanned),
+    bannedAt: rec.bannedAt,
+    banReason: rec.banReason,
+    isMuted: isUserCurrentlyMuted(rec),
+    mutedUntil: rec.mutedUntil,
+    muteReason: rec.muteReason,
     createdAt: rec.createdAt,
     updatedAt: rec.updatedAt,
   };
@@ -1202,6 +1259,7 @@ function isMissingConvexFunctionError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
     /could not find public function|function .* does not exist/i.test(msg) ||
+    /ArgumentValidationError|extra field|Object contains extra field|does not match validator/i.test(msg) ||
     /\[Request ID: [a-f0-9]+\]\s*Server Error/i.test(msg)
   );
 }
@@ -1263,52 +1321,62 @@ export async function flushConvexWrites(timeoutMs = 4000): Promise<void> {
 }
 
 function syncUserToConvex(user: StoredUserRecord): void {
-  fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.upsertUser, {
-      userId: user.id,
-      email: user.email,
-      passwordHash: user.passwordHash,
-      displayName: user.displayName,
-      handle: user.handle,
-      bio: user.bio,
-      avatarColor: user.avatarColor,
-      role: user.role,
-      emailVerified: user.emailVerified,
-      emailVerificationCodeHash: user.emailVerificationCodeHash,
-      emailVerificationExpiresAt: user.emailVerificationExpiresAt,
-      onboardingStep: user.onboardingStep,
-      learningInterests: user.learningInterests,
-      learningGoals: user.learningGoals,
-      riskDisclosureAcceptedAt: user.riskDisclosureAcceptedAt,
-      teamTitle: user.teamTitle,
-      teamAvailability: user.teamAvailability,
-      teamBio: user.teamBio,
-      membershipTier: user.membershipTier,
-      premiumStartedAt: user.premiumStartedAt,
-      premiumExpiresAt: user.premiumExpiresAt,
-      paystackCustomerCode: user.paystackCustomerCode,
-      xpPoints: user.xpPoints,
-      streakDays: user.streakDays,
-      followedUserIds: user.followedUserIds,
-      remindedClassIds: user.remindedClassIds,
-      notificationSettingsJson: JSON.stringify(user.notificationSettings),
-      privacySettingsJson: JSON.stringify(user.privacySettings),
-      experienceLevel: user.experienceLevel,
-      tradingStyle: user.tradingStyle,
-      preferredMarkets: user.preferredMarkets,
-      preferredPlatform: user.preferredPlatform,
-      preferredAnalysisMode: user.preferredAnalysisMode,
-      defaultRiskPct: user.defaultRiskPct,
-      startingCapitalUsd: user.startingCapitalUsd,
-      accountCurrency: user.accountCurrency,
-      onboardingCompleted: user.onboardingCompleted,
-      authProvider: user.authProvider ?? (user.passwordHash ? "password" : "google"),
-      hasPassword: user.hasPassword ?? Boolean(user.passwordHash),
-      googleSub: user.googleSub,
-      avatarUrl: user.avatarUrl,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt,
-    })
+  fireConvexWrite(
+    () =>
+      convexClient!.mutation(anyApi.tradingMemory.upsertUser, {
+        userId: user.id,
+        email: user.email,
+        passwordHash: user.passwordHash,
+        displayName: user.displayName,
+        handle: user.handle,
+        bio: user.bio,
+        avatarColor: user.avatarColor,
+        role: user.role,
+        emailVerified: user.emailVerified,
+        emailVerificationCodeHash: user.emailVerificationCodeHash,
+        emailVerificationExpiresAt: user.emailVerificationExpiresAt,
+        onboardingStep: user.onboardingStep,
+        learningInterests: user.learningInterests,
+        learningGoals: user.learningGoals,
+        riskDisclosureAcceptedAt: user.riskDisclosureAcceptedAt,
+        teamTitle: user.teamTitle,
+        teamAvailability: user.teamAvailability,
+        teamBio: user.teamBio,
+        membershipTier: user.membershipTier,
+        premiumStartedAt: user.premiumStartedAt,
+        premiumExpiresAt: user.premiumExpiresAt,
+        paystackCustomerCode: user.paystackCustomerCode,
+        xpPoints: user.xpPoints,
+        streakDays: user.streakDays,
+        followedUserIds: user.followedUserIds,
+        remindedClassIds: user.remindedClassIds,
+        notificationSettingsJson: JSON.stringify(user.notificationSettings),
+        privacySettingsJson: JSON.stringify(user.privacySettings),
+        isBanned: user.isBanned,
+        bannedAt: user.bannedAt,
+        banReason: user.banReason,
+        bannedBy: user.bannedBy,
+        isMuted: user.isMuted,
+        mutedUntil: user.mutedUntil,
+        muteReason: user.muteReason,
+        mutedBy: user.mutedBy,
+        experienceLevel: user.experienceLevel,
+        tradingStyle: user.tradingStyle,
+        preferredMarkets: user.preferredMarkets,
+        preferredPlatform: user.preferredPlatform,
+        preferredAnalysisMode: user.preferredAnalysisMode,
+        defaultRiskPct: user.defaultRiskPct,
+        startingCapitalUsd: user.startingCapitalUsd,
+        accountCurrency: user.accountCurrency,
+        onboardingCompleted: user.onboardingCompleted,
+        authProvider: user.authProvider ?? (user.passwordHash ? "password" : "google"),
+        hasPassword: user.hasPassword ?? Boolean(user.passwordHash),
+        googleSub: user.googleSub,
+        avatarUrl: user.avatarUrl,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+      }),
+    { optionalSchema: true, label: "upsertUser" }
   );
 }
 
@@ -1495,10 +1563,21 @@ export async function initMemoryStore(): Promise<void> {
       }
       if (Array.isArray(remoteNotifications) && remoteNotifications.length > 0) {
         const grouped = new Map<string, TradeNotification[]>();
-        for (const n of remoteNotifications) {
-          const uid = n.userId || DEFAULT_USER_ID;
+        for (const rawNotif of remoteNotifications as any[]) {
+          const uid = rawNotif.userId || DEFAULT_USER_ID;
+          let targetContext: Record<string, string> | undefined = rawNotif.targetContext;
+          if (!targetContext && typeof rawNotif.targetContextJson === "string") {
+            try {
+              targetContext = JSON.parse(rawNotif.targetContextJson) as Record<string, string>;
+            } catch {
+              targetContext = undefined;
+            }
+          }
           const arr = grouped.get(uid) ?? [];
-          arr.push(n);
+          arr.push({
+            ...rawNotif,
+            targetContext,
+          });
           grouped.set(uid, arr);
         }
         for (const [uid, list] of grouped.entries()) {
@@ -1839,6 +1918,13 @@ export function loginUser(params: {
   if (!verifyPassword(password, rec.passwordHash)) {
     throw new Error("Invalid email or password.");
   }
+  if (rec.isBanned) {
+    throw new Error(
+      rec.banReason
+        ? `Your DPX account has been suspended: ${rec.banReason}`
+        : "Your DPX account has been suspended by an administrator."
+    );
+  }
 
   const now = new Date().toISOString();
   const tokenId = buildSessionTokenId(rec);
@@ -1913,6 +1999,13 @@ export function loginOrRegisterGoogleUser(params: {
   }
 
   if (rec) {
+    if (rec.isBanned) {
+      throw new Error(
+        rec.banReason
+          ? `Your DPX account has been suspended: ${rec.banReason}`
+          : "Your DPX account has been suspended by an administrator."
+      );
+    }
     rec.googleSub = params.googleSub;
     rec.emailVerified = true;
     if (params.avatarUrl) rec.avatarUrl = params.avatarUrl;
@@ -2023,7 +2116,15 @@ export function verifyAuthToken(rawToken: string): UserProfile | null {
       return null;
     }
     const existing = usersById.get(sess.userId);
-    if (existing) return sanitizeUser(existing);
+    if (existing) {
+      if (existing.isBanned) {
+        revokedTokenIds.add(tokenId);
+        authSessions.delete(tokenId);
+        saveLocalState();
+        return null;
+      }
+      return sanitizeUser(existing);
+    }
   }
 
   // Stateless HMAC-verified token hydration across cold-started serverless instances
@@ -2034,6 +2135,11 @@ export function verifyAuthToken(rawToken: string): UserProfile | null {
     const mappedId = userIdByEmail.get(claims.email);
     return mappedId ? usersById.get(mappedId) : undefined;
   })();
+
+  if (user?.isBanned) {
+    revokedTokenIds.add(tokenId);
+    return null;
+  }
 
   if (!user) {
     const now = new Date().toISOString();
@@ -3611,19 +3717,27 @@ async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Pr
   const resendKey = (process.env.RESEND_API_KEY || "").trim();
   if (!resendKey) return;
   const ws = getWorkspace(userId);
-  if (!ws.alertPreferences.emailAlertsEnabled) return;
   const user = usersById.get(userId);
-  if (!user?.email) return;
+  if (!user?.email || user.isBanned) return;
+  const wantsEmail = ws.alertPreferences.emailAlertsEnabled || user.notificationSettings?.emailAlerts;
+  if (!wantsEmail) return;
+  if (notif.adminOnlyRadar && !isExecutiveAdminRole(user.role)) return;
 
   const fromAddr = (process.env.EMAIL_FROM || "DPX Trading Signals <onboarding@resend.dev>").trim();
   const appUrl = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
   const badgeColor =
-    notif.bias === "Bullish" ? "#10b981" : notif.bias === "Bearish" ? "#f43f5e" : "#a3a3a3";
+    notif.bias === "Bullish" ? "#10b981" : notif.bias === "Bearish" ? "#f43f5e" : "#17C6B8";
+
+  const headerTag = notif.adminOnlyRadar
+    ? `DPX AI Market Radar · ${notif.bias} ${notif.action}`
+    : notif.kind === "signal_drop" || notif.kind === "outcome_update" || notif.kind === "trade_signal"
+      ? `DPX Signal Alert · ${notif.symbol} ${notif.timeframe}`
+      : `DPX Platform Notification`;
 
   const html = `
     <div style="font-family:system-ui,-apple-system,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#0a0a0a;color:#f5f5f5;border-radius:12px;border:1px solid #262626">
       <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;color:${badgeColor};text-transform:uppercase">
-        DPX AI Market Radar · ${notif.bias} ${notif.action}
+        ${headerTag}
       </div>
       <h2 style="margin:8px 0 12px;font-size:18px;color:#fff">${notif.title}</h2>
       <p style="font-size:14px;line-height:1.55;color:#d4d4d4">${notif.message}</p>
@@ -3644,7 +3758,7 @@ async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Pr
       }
       ${
         appUrl
-          ? `<p style="margin-top:20px"><a href="${appUrl}" style="display:inline-block;background:#10b981;color:#000;font-weight:700;padding:10px 18px;border-radius:8px;text-decoration:none;font-size:13px">Open DPX Signal Studio</a></p>`
+          ? `<p style="margin-top:20px"><a href="${appUrl}" style="display:inline-block;background:#10b981;color:#000;font-weight:700;padding:10px 18px;border-radius:8px;text-decoration:none;font-size:13px">Open DPX Trading Signals</a></p>`
           : ""
       }
     </div>
@@ -3660,7 +3774,7 @@ async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Pr
       body: JSON.stringify({
         from: fromAddr,
         to: [user.email],
-        subject: `[DPX Alert] ${notif.symbol} ${notif.timeframe} · ${notif.action} (${notif.confidenceScore}%)`,
+        subject: `[DPX] ${notif.title}`,
         html,
       }),
       signal: AbortSignal.timeout(8000),
@@ -3677,18 +3791,31 @@ export function addNotification(
 ): TradeNotification | null {
   const uid = getCurrentUserId();
   const ws = getWorkspace(uid);
-  const dedupeWindowMs = (input.dedupeMinutes ?? 45) * 60_000;
+  const isSocialOrSystemKind =
+    input.kind === "announcement" ||
+    input.kind === "community" ||
+    input.kind === "direct_message" ||
+    input.kind === "academy" ||
+    input.kind === "signal_drop";
+  const defaultDedupeMin = isSocialOrSystemKind ? 1 : 45;
+  const dedupeWindowMs = (input.dedupeMinutes ?? defaultDedupeMin) * 60_000;
 
   if (dedupeWindowMs > 0) {
     const cutoff = Date.now() - dedupeWindowMs;
-    const dup = ws.notifications.find(
-      (n) =>
-        n.kind === input.kind &&
+    const dup = ws.notifications.find((n) => {
+      if (Date.parse(n.createdAt) < cutoff || n.kind !== input.kind) return false;
+      if (input.sourceRefId && n.sourceRefId) {
+        return n.sourceRefId === input.sourceRefId;
+      }
+      if (isSocialOrSystemKind) {
+        return n.title === input.title && n.message === input.message;
+      }
+      return (
         n.symbol.toUpperCase() === input.symbol.toUpperCase() &&
         n.timeframe.toLowerCase() === input.timeframe.toLowerCase() &&
-        n.action === input.action &&
-        Date.parse(n.createdAt) >= cutoff
-    );
+        n.action === input.action
+      );
+    });
     if (dup) {
       return null;
     }
@@ -3701,8 +3828,8 @@ export function addNotification(
     kind: input.kind,
     bias: input.bias,
     action: input.action,
-    symbol: input.symbol.toUpperCase(),
-    timeframe: input.timeframe,
+    symbol: (input.symbol || "DPX").toUpperCase(),
+    timeframe: input.timeframe || "LIVE",
     title: input.title,
     message: input.message,
     confidenceScore: Math.max(0, Math.min(100, Math.round(input.confidenceScore))),
@@ -3712,6 +3839,10 @@ export function addNotification(
     riskRewardRatio: input.riskRewardRatio,
     source: input.source,
     aiReasoning: input.aiReasoning,
+    targetTab: input.targetTab,
+    targetContext: input.targetContext,
+    adminOnlyRadar: input.adminOnlyRadar,
+    sourceRefId: input.sourceRefId,
     isRead: false,
   };
 
@@ -3721,27 +3852,33 @@ export function addNotification(
   }
   saveLocalState();
 
-  fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.createNotification, {
-      notificationId: notif.id,
-      userId: uid,
-      createdAt: notif.createdAt,
-      kind: notif.kind,
-      bias: notif.bias,
-      action: notif.action,
-      symbol: notif.symbol,
-      timeframe: notif.timeframe,
-      title: notif.title,
-      message: notif.message,
-      confidenceScore: notif.confidenceScore,
-      entryZone: notif.entryZone,
-      stopLoss: notif.stopLoss,
-      takeProfit: notif.takeProfit,
-      riskRewardRatio: notif.riskRewardRatio,
-      source: notif.source,
-      aiReasoning: notif.aiReasoning,
-      isRead: notif.isRead,
-    })
+  const convexKind = notif.kind;
+  fireConvexWrite(
+    () =>
+      convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+        notificationId: notif.id,
+        userId: uid,
+        createdAt: notif.createdAt,
+        kind: convexKind,
+        bias: notif.bias,
+        action: notif.action,
+        symbol: notif.symbol,
+        timeframe: notif.timeframe,
+        title: notif.title,
+        message: notif.message,
+        confidenceScore: notif.confidenceScore,
+        entryZone: notif.entryZone,
+        stopLoss: notif.stopLoss,
+        takeProfit: notif.takeProfit,
+        riskRewardRatio: notif.riskRewardRatio,
+        source: notif.source,
+        aiReasoning: notif.aiReasoning,
+        targetTab: notif.targetTab,
+        targetContextJson: notif.targetContext ? JSON.stringify(notif.targetContext) : undefined,
+        adminOnlyRadar: notif.adminOnlyRadar,
+        isRead: notif.isRead,
+      }),
+    { optionalSchema: true, label: "createNotification" }
   );
 
   notificationBus.emit(`notif:${uid}`, notif);
@@ -3750,6 +3887,50 @@ export function addNotification(
   }
 
   return notif;
+}
+
+export type AppNotificationInput = Omit<
+  TradeNotification,
+  "id" | "createdAt" | "isRead" | "userId"
+> & {
+  dedupeMinutes?: number;
+};
+
+export function pushUserNotification(
+  targetUserId: string,
+  settingKey: keyof Omit<UserNotificationSettings, "emailAlerts">,
+  input: AppNotificationInput
+): TradeNotification | null {
+  const rec = usersById.get(targetUserId);
+  if (!rec || rec.id === DEFAULT_USER_ID || rec.isBanned) return null;
+  const safe = sanitizeUser(rec);
+  if (safe.notificationSettings && safe.notificationSettings[settingKey] === false) {
+    return null;
+  }
+  return runWithUserContext(targetUserId, () => addNotification(input));
+}
+
+export function broadcastAppNotification(params: {
+  settingKey: keyof Omit<UserNotificationSettings, "emailAlerts">;
+  excludeUserId?: string;
+  includeAdminsOnly?: boolean;
+  buildForUser: (user: UserProfile) => AppNotificationInput | null;
+}): number {
+  let delivered = 0;
+  for (const rec of getRealUsers()) {
+    if (rec.isBanned) continue;
+    if (params.excludeUserId && rec.id === params.excludeUserId) continue;
+    if (params.includeAdminsOnly && !isExecutiveAdminRole(rec.role)) continue;
+    const safe = sanitizeUser(rec);
+    if (safe.notificationSettings && safe.notificationSettings[params.settingKey] === false) {
+      continue;
+    }
+    const payload = params.buildForUser(safe);
+    if (!payload) continue;
+    const created = runWithUserContext(rec.id, () => addNotification(payload));
+    if (created) delivered += 1;
+  }
+  return delivered;
 }
 
 export function markNotificationRead(id: string, isRead = true): boolean {
@@ -4252,6 +4433,12 @@ export interface AdminUserSummary {
   authProvider: "password" | "google" | "both";
   avatarColor: string;
   avatarUrl?: string;
+  isBanned?: boolean;
+  bannedAt?: string;
+  banReason?: string;
+  isMuted?: boolean;
+  mutedUntil?: string;
+  muteReason?: string;
   onboardingCompleted: boolean;
   experienceLevel: UserProfile["experienceLevel"];
   tradingStyle: UserProfile["tradingStyle"];
@@ -4280,6 +4467,8 @@ export interface AdminOverviewData {
     freeStudentCount: number;
     verifiedCount: number;
     onboardedCount: number;
+    bannedCount: number;
+    mutedCount: number;
     totalCapitalManagedUsd: number;
     totalJournalTrades: number;
     totalChatSessions: number;
@@ -4316,7 +4505,7 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
     const journalCount = ws.journalEntries.length;
     const sessionCount = ws.sessions.size;
     const notificationCount = ws.notifications.length;
-    const radarEnabled = Boolean(ws.alertPreferences?.enabled);
+    const radarEnabled = isExecutiveAdminRole(safe.role) && Boolean(ws.alertPreferences?.enabled);
 
     totalCapitalManagedUsd += walletBalanceUsd;
     totalJournalTrades += journalCount;
@@ -4338,6 +4527,12 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
       authProvider: safe.authProvider ?? (u.passwordHash ? "password" : "google"),
       avatarColor: safe.avatarColor,
       avatarUrl: safe.avatarUrl,
+      isBanned: safe.isBanned,
+      bannedAt: safe.bannedAt,
+      banReason: safe.banReason,
+      isMuted: safe.isMuted,
+      mutedUntil: safe.mutedUntil,
+      muteReason: safe.muteReason,
       onboardingCompleted: safe.onboardingCompleted,
       experienceLevel: safe.experienceLevel,
       tradingStyle: safe.tradingStyle,
@@ -4375,6 +4570,8 @@ export function getAdminOverviewForAdmin(actingAdminId: string): AdminOverviewDa
       freeStudentCount,
       verifiedCount: users.filter((u) => u.emailVerified).length,
       onboardedCount: users.filter((u) => u.onboardingCompleted).length,
+      bannedCount: users.filter((u) => u.isBanned).length,
+      mutedCount: users.filter((u) => u.isMuted).length,
       totalCapitalManagedUsd: Number(totalCapitalManagedUsd.toFixed(2)),
       totalJournalTrades,
       totalChatSessions,
@@ -4444,6 +4641,215 @@ export function setUserRoleByAdmin(
     overview: getAdminOverviewForAdmin(actingAdminId),
   };
 }
+
+function revokeAllSessionsForUser(userId: string): void {
+  for (const [tokenId, sess] of authSessions.entries()) {
+    if (sess.userId === userId) {
+      revokedTokenIds.add(tokenId);
+      authSessions.delete(tokenId);
+      fireConvexWrite(() =>
+        convexClient!.mutation(anyApi.tradingMemory.deleteAuthSession, { tokenId })
+      );
+    }
+  }
+}
+
+export function assertUserNotMuted(user: UserProfile): void {
+  const live = usersById.get(user.id);
+  const current = live ? sanitizeUser(live) : user;
+  if (!isUserCurrentlyMuted(current)) return;
+  const untilLabel = current.mutedUntil
+    ? ` until ${new Date(current.mutedUntil).toLocaleString()}`
+    : "";
+  const reasonLabel = current.muteReason ? ` (${current.muteReason})` : "";
+  throw new Error(`Your account is muted${untilLabel}${reasonLabel}.`);
+}
+
+export function banUserByAdmin(
+  actingAdminId: string,
+  targetUserId: string,
+  banned: boolean,
+  reason?: string
+): { user: UserProfile; overview: AdminOverviewData } {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || !isExecutiveAdminRole(actor.role)) {
+    throw new Error("Executive admin privileges required to ban or unban users.");
+  }
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) {
+    throw new Error("Target user account was not found.");
+  }
+  if (target.id === actor.id) {
+    throw new Error("You cannot ban your own account.");
+  }
+  if (
+    actor.role !== "super_admin" &&
+    (target.role === "super_admin" || target.role === "admin" || target.role === "ceo")
+  ) {
+    throw new Error("Only Super Admin can ban executive staff accounts.");
+  }
+  if (banned && target.role === "super_admin") {
+    const activeSuperAdmins = getRealUsers().filter(
+      (u) => u.role === "super_admin" && !u.isBanned && u.id !== target.id
+    );
+    if (activeSuperAdmins.length === 0) {
+      throw new Error("At least one active Super Admin must remain on DPX.");
+    }
+  }
+
+  const now = new Date().toISOString();
+  target.isBanned = banned;
+  if (banned) {
+    target.bannedAt = now;
+    target.banReason = reason?.trim().slice(0, 240) || "Violated DPX community guidelines";
+    target.bannedBy = actor.id;
+    revokeAllSessionsForUser(target.id);
+  } else {
+    target.bannedAt = undefined;
+    target.banReason = undefined;
+    target.bannedBy = undefined;
+  }
+  target.updatedAt = now;
+  saveLocalState();
+  syncUserToConvex(target);
+
+  return {
+    user: sanitizeUser(target),
+    overview: getAdminOverviewForAdmin(actingAdminId),
+  };
+}
+
+export function muteUserByAdmin(
+  actingAdminId: string,
+  targetUserId: string,
+  muted: boolean,
+  opts?: { durationHours?: number | null; reason?: string }
+): { user: UserProfile; overview: AdminOverviewData } {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || !isStaffRole(actor.role)) {
+    throw new Error("Staff privileges required to mute or unmute users.");
+  }
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) {
+    throw new Error("Target user account was not found.");
+  }
+  if (target.id === actor.id) {
+    throw new Error("You cannot mute your own account.");
+  }
+  if (
+    actor.role !== "super_admin" &&
+    (target.role === "super_admin" || target.role === "ceo" || (!isExecutiveAdminRole(actor.role) && target.role === "admin"))
+  ) {
+    throw new Error("Insufficient privileges to mute this staff member.");
+  }
+
+  const now = new Date().toISOString();
+  target.isMuted = muted;
+  if (muted) {
+    const hours =
+      typeof opts?.durationHours === "number" && Number.isFinite(opts.durationHours) && opts.durationHours > 0
+        ? Math.min(24 * 365, opts.durationHours)
+        : null;
+    target.mutedUntil = hours
+      ? new Date(Date.now() + hours * 3600_000).toISOString()
+      : undefined;
+    target.muteReason = opts?.reason?.trim().slice(0, 240) || "Temporary posting restriction";
+    target.mutedBy = actor.id;
+  } else {
+    target.mutedUntil = undefined;
+    target.muteReason = undefined;
+    target.mutedBy = undefined;
+  }
+  target.updatedAt = now;
+  saveLocalState();
+  syncUserToConvex(target);
+
+  return {
+    user: sanitizeUser(target),
+    overview: getAdminOverviewForAdmin(actingAdminId),
+  };
+}
+
+export function adjustUserXpByAdmin(
+  actingAdminId: string,
+  targetUserId: string,
+  delta: number
+): { user: UserProfile; overview: AdminOverviewData } {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || !isStaffRole(actor.role)) {
+    throw new Error("Staff privileges required.");
+  }
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) {
+    throw new Error("Target user account was not found.");
+  }
+  const safeDelta = Number.isFinite(delta) ? Math.max(-10000, Math.min(10000, Math.round(delta))) : 0;
+  target.xpPoints = Math.max(0, (target.xpPoints || 0) + safeDelta);
+  target.updatedAt = new Date().toISOString();
+  saveLocalState();
+  syncUserToConvex(target);
+
+  return {
+    user: sanitizeUser(target),
+    overview: getAdminOverviewForAdmin(actingAdminId),
+  };
+}
+
+export function deleteUserByAdmin(
+  actingAdminId: string,
+  targetUserId: string
+): { deletedUserId: string; overview: AdminOverviewData } {
+  const actor = usersById.get(actingAdminId);
+  if (!actor || !isExecutiveAdminRole(actor.role)) {
+    throw new Error("Executive admin privileges required to delete users.");
+  }
+  const target = usersById.get(targetUserId);
+  if (!target || target.id === DEFAULT_USER_ID) {
+    throw new Error("Target user account was not found.");
+  }
+  if (target.id === actor.id) {
+    throw new Error("You cannot delete your own signed-in account.");
+  }
+  if (
+    actor.role !== "super_admin" &&
+    (target.role === "super_admin" || target.role === "admin" || target.role === "ceo")
+  ) {
+    throw new Error("Only Super Admin can delete executive staff accounts.");
+  }
+  if (target.role === "super_admin") {
+    const otherSupers = getRealUsers().filter(
+      (u) => u.role === "super_admin" && u.id !== target.id
+    );
+    if (otherSupers.length === 0) {
+      throw new Error("At least one Super Admin must remain on DPX.");
+    }
+  }
+
+  revokeAllSessionsForUser(target.id);
+  usersById.delete(target.id);
+  if (userIdByEmail.get(target.email) === target.id) {
+    userIdByEmail.delete(target.email);
+  }
+  workspacesByUser.delete(target.id);
+
+  for (const other of usersById.values()) {
+    if (other.followedUserIds.includes(target.id)) {
+      other.followedUserIds = other.followedUserIds.filter((fid) => fid !== target.id);
+    }
+  }
+
+  saveLocalState();
+  fireConvexWrite(
+    () => convexClient!.mutation(anyApi.tradingMemory.deleteUserAccount, { userId: target.id }),
+    { optionalSchema: true, label: "deleteUserAccount" }
+  );
+
+  return {
+    deletedUserId: target.id,
+    overview: getAdminOverviewForAdmin(actingAdminId),
+  };
+}
+
 
 
 

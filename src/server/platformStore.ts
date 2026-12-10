@@ -5,10 +5,13 @@ import path from "node:path";
 import { anyApi } from "convex/server";
 import {
   activatePremiumForUser,
+  assertUserNotMuted,
   awardUserXp,
+  broadcastAppNotification,
   getPlatformConvexSync,
   getUserByIdUnsafe,
   listAllUsersSanitized,
+  pushUserNotification,
   type UserProfile,
 } from "./journalStore.js";
 import {
@@ -398,6 +401,7 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
       slug: "general-community",
       category: "General",
       description: "Main DPX student lounge for introductions, questions, and daily market conversation.",
+      avatarUrl: "/assets/channels/general.jpg",
       accessTier: "all",
       postPermission: "all",
       pinnedNotice: "Keep discussions educational and respectful. Never guarantee profits or solicit funds.",
@@ -410,6 +414,7 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
       slug: "new-students-lounge",
       category: "General",
       description: "Start here! Introduce yourself, share your learning goals, and get oriented on DPX.",
+      avatarUrl: "/assets/channels/new-students.jpg",
       accessTier: "all",
       postPermission: "all",
       pinnedNotice: "Welcome to DPX! Complete your Academy fundamentals first and ask questions anytime.",
@@ -422,6 +427,7 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
       slug: "learning-discussions",
       category: "Learning",
       description: "Discuss Academy lessons, ICT concepts, Smart Money structure, and risk discipline.",
+      avatarUrl: "/assets/channels/learning.jpg",
       accessTier: "all",
       postPermission: "all",
       createdAt: now,
@@ -433,6 +439,7 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
       slug: "market-education",
       category: "Market Analysis",
       description: "Chart breakdowns, liquidity maps, and macro context for Crypto, Forex, Gold & Indices.",
+      avatarUrl: "/assets/channels/market-education.jpg",
       accessTier: "all",
       postPermission: "all",
       createdAt: now,
@@ -444,6 +451,7 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
       slug: "admin-announcements",
       category: "Announcements",
       description: "Official platform updates, class schedules, and releases from the DPX Team.",
+      avatarUrl: "/assets/channels/announcements.svg",
       accessTier: "all",
       postPermission: "staff",
       pinnedNotice: "Official DPX Team broadcast channel (staff posting only).",
@@ -456,6 +464,7 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
       slug: "success-stories",
       category: "Success Stories",
       description: "Celebrate completed courses, quiz milestones, and disciplined journaling streaks.",
+      avatarUrl: "/assets/channels/success-stories.jpg",
       accessTier: "all",
       postPermission: "all",
       createdAt: now,
@@ -467,6 +476,7 @@ function defaultCoreCommunitySpaces(): CommunitySpace[] {
       slug: "premium-community",
       category: "Premium",
       description: "Exclusive mentor breakdown room and deep signal walkthroughs for DPX Premium learners.",
+      avatarUrl: "/assets/channels/premium.jpg",
       accessTier: "premium",
       postPermission: "all",
       pinnedNotice: "DPX Premium learning room — signal walkthroughs & direct mentor Q&A.",
@@ -517,8 +527,12 @@ function mergeMissingCoreSpaces(target: PlatformStateData): boolean {
   let changed = false;
   const defaults = defaultCoreCommunitySpaces();
   for (const def of defaults) {
-    if (!target.spaces.some((s) => s.id === def.id || s.slug === def.slug)) {
+    const existing = target.spaces.find((s) => s.id === def.id || s.slug === def.slug);
+    if (!existing) {
       target.spaces.push(def);
+      changed = true;
+    } else if (!existing.avatarUrl && def.avatarUrl) {
+      existing.avatarUrl = def.avatarUrl;
       changed = true;
     }
   }
@@ -628,7 +642,7 @@ function isSafeMediaUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  if (/^(https:\/\/|http:\/\/|\/api\/media\/|data:image\/|data:video\/|data:audio\/|data:application\/pdf)/i.test(trimmed)) {
+  if (/^(\/assets\/|https:\/\/|http:\/\/|\/api\/media\/|data:image\/|data:video\/|data:audio\/|data:application\/pdf)/i.test(trimmed)) {
     return trimmed.slice(0, 600_000);
   }
   return undefined;
@@ -1602,6 +1616,73 @@ export function listAdminSignals(actingUser: UserProfile): PublishedSignalRecord
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+function notifyPublishedSignal(
+  sig: PublishedSignalRecord,
+  eventKind: "new_signal" | "outcome_update"
+): void {
+  const rrNumeric = Number.parseFloat(String(sig.riskRewardRatio || "").replace(/^1:/, ""));
+  const cleanRr = Number.isFinite(rrNumeric) && rrNumeric > 0 ? rrNumeric : undefined;
+  const signalBias = sig.direction === "SELL" ? "Bearish" : "Bullish";
+
+  broadcastAppNotification({
+    settingKey: "signals",
+    buildForUser: (recipient) => {
+      const hasPremium = canAccessPremiumContent({
+        role: recipient.role,
+        membershipTier: recipient.membershipTier,
+        premiumExpiresAt: recipient.premiumExpiresAt,
+      });
+      const locked = sig.tier === "premium" && !hasPremium;
+
+      if (eventKind === "new_signal") {
+        return {
+          kind: "signal_drop",
+          bias: signalBias,
+          action: locked ? "WAIT" : sig.direction,
+          symbol: sig.symbol,
+          timeframe: sig.timeframe,
+          title: locked
+            ? `New Premium Signal Dropped: ${sig.symbol} (${sig.timeframe.toUpperCase()})`
+            : `New ${sig.direction} Signal: ${sig.symbol} (${sig.timeframe.toUpperCase()})`,
+          message: locked
+            ? `${sig.previewSummary} · Upgrade to DPX Premium to unlock entry zone, SL, and TP targets.`
+            : `${sig.previewSummary} · Entry ${sig.entryZone} · SL ${sig.stopLoss} · TP1 ${sig.takeProfit1}`,
+          confidenceScore: sig.confidenceScore,
+          entryZone: locked ? "DPX Premium Required" : sig.entryZone,
+          stopLoss: locked ? "DPX Premium Required" : sig.stopLoss,
+          takeProfit: locked ? "DPX Premium Required" : sig.takeProfit1,
+          riskRewardRatio: locked ? undefined : cleanRr,
+          source: `DPX Signals Desk · ${sig.createdByName}`,
+          aiReasoning: locked ? undefined : (sig.educationalExplanation || sig.marketContext || undefined),
+          sourceRefId: `sig_drop:${sig.id}`,
+          targetTab: "signals",
+          targetContext: { signalId: sig.id },
+          dedupeMinutes: 5,
+        };
+      }
+
+      const outcomeLabel = sig.outcomeStatus.replace(/_/g, " ");
+      return {
+        kind: "outcome_update",
+        bias: signalBias,
+        action: locked ? "WAIT" : sig.direction,
+        symbol: sig.symbol,
+        timeframe: sig.timeframe,
+        title: `Signal Outcome Update: ${sig.symbol} · ${outcomeLabel}`,
+        message: locked
+          ? `${sig.symbol} (${sig.timeframe.toUpperCase()}) was updated to ${outcomeLabel}.`
+          : `${sig.symbol} ${sig.direction} (${sig.timeframe.toUpperCase()}) marked ${outcomeLabel}.`,
+        confidenceScore: sig.confidenceScore,
+        source: "DPX Signals Desk",
+        sourceRefId: `sig_out:${sig.id}:${sig.outcomeStatus}`,
+        targetTab: "signals",
+        targetContext: { signalId: sig.id },
+        dedupeMinutes: 5,
+      };
+    },
+  });
+}
+
 export function createOrDraftAdminSignal(
   actingUser: UserProfile,
   input: {
@@ -1670,6 +1751,7 @@ export function createOrDraftAdminSignal(
   syncSignalToConvex(record);
   if (status === "published") {
     emitPlatformEvent({ type: "signal:updated", signalId: record.id, action: "published" });
+    notifyPublishedSignal(record, "new_signal");
   }
   return record;
 }
@@ -1709,6 +1791,9 @@ export function updateAdminSignal(
   const sig = state.signals.find((s) => s.id === signalId);
   if (!sig) throw new Error("Signal record not found.");
 
+  const prevStatus = sig.status;
+  const prevOutcome = sig.outcomeStatus;
+
   const now = new Date().toISOString();
   if (typeof patch.symbol === "string" && patch.symbol.trim()) sig.symbol = patch.symbol.trim().toUpperCase();
   if (patch.category) sig.category = patch.category;
@@ -1746,7 +1831,21 @@ export function updateAdminSignal(
   sig.updatedAt = now;
   savePlatformState();
   syncSignalToConvex(sig);
-  emitPlatformEvent({ type: "signal:updated", signalId: sig.id, action: "updated" });
+  emitPlatformEvent({
+    type: "signal:updated",
+    signalId: sig.id,
+    action: sig.status === "published" && prevStatus !== "published" ? "published" : "updated",
+  });
+  if (sig.status === "published" && prevStatus !== "published") {
+    notifyPublishedSignal(sig, "new_signal");
+  } else if (
+    sig.status === "published" &&
+    patch.outcomeStatus &&
+    patch.outcomeStatus !== prevOutcome &&
+    patch.outcomeStatus !== "ACTIVE"
+  ) {
+    notifyPublishedSignal(sig, "outcome_update");
+  }
   return sig;
 }
 
@@ -1770,6 +1869,7 @@ export function addSignalComment(
   text: string
 ): PublicSignalView {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   if (!user.emailVerified && !isStaffRole(user.role)) {
     throw new Error("Please verify your email before posting signal comments.");
   }
@@ -2001,6 +2101,7 @@ export function postCommunityMessage(
   }
 ): CommunityMessage {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   if (!user.emailVerified && !isStaffRole(user.role)) {
     throw new Error("Verify your email address before posting in Community.");
   }
@@ -2128,6 +2229,58 @@ export function postCommunityMessage(
   awardUserXp(user.id, 3);
   const hydrated = hydrateCommunityMessageAuthor(msg);
   emitPlatformEvent({ type: "community:message", spaceId, message: hydrated });
+
+  if (spaceId === "spc_admin_announcements" || spc.category === "Announcements") {
+    broadcastAppNotification({
+      settingKey: "announcements",
+      excludeUserId: user.id,
+      buildForUser: (recipient) => {
+        if (recipient.notificationSettings && recipient.notificationSettings.community === false) {
+          return null;
+        }
+        return {
+          kind: "announcement",
+          bias: "Neutral",
+          action: "WAIT",
+          symbol: "DPX",
+          timeframe: "Update",
+          title: `${spc.name} · ${user.displayName}`,
+          message: msg.text.slice(0, 180),
+          confidenceScore: 100,
+          source: spc.name,
+          sourceRefId: `cmsg:${msg.id}`,
+          targetTab: "community",
+          targetContext: { spaceId },
+          dedupeMinutes: 1,
+        };
+      },
+    });
+  } else if (replyTarget && replyTarget.userId !== user.id) {
+    const replyUser = getUserByIdUnsafe(replyTarget.userId);
+    const replyCanAccess =
+      replyUser &&
+      !replyUser.isBanned &&
+      (spc.accessTier !== "premium" || canAccessPremiumContent(replyUser)) &&
+      (!replyUser.notificationSettings || replyUser.notificationSettings.community !== false);
+    if (replyCanAccess && replyUser) {
+      pushUserNotification(replyUser.id, "community", {
+        kind: "community",
+        bias: "Neutral",
+        action: "WAIT",
+        symbol: spc.name.slice(0, 24),
+        timeframe: "Reply",
+        title: `${user.displayName} replied to you in ${spc.name}`,
+        message: msg.text.slice(0, 180),
+        confidenceScore: 100,
+        source: spc.name,
+        sourceRefId: `creply:${msg.id}`,
+        targetTab: spc.id === "spc_success_stories" ? "stream" : "community",
+        targetContext: { spaceId },
+        dedupeMinutes: 1,
+      });
+    }
+  }
+
   return hydrated;
 }
 
@@ -2138,6 +2291,7 @@ export function editCommunityMessage(
   newText: string
 ): CommunityMessage {
   loadPlatformFromDisk();
+  assertUserNotMuted(actingUser);
   const msg = state.spaceMessages.find((m) => m.id === messageId && m.spaceId === spaceId);
   if (!msg) throw new Error("Message not found.");
   if (msg.userId !== actingUser.id && !isStaffRole(actingUser.role)) {
@@ -2414,6 +2568,7 @@ export function getOrCreateDirectThread(
   }
 ): DirectMessageThread {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   if (!user.emailVerified && !isStaffRole(user.role)) {
     throw new Error("Verify your email address before sending direct messages.");
   }
@@ -2513,6 +2668,7 @@ export function sendDirectMessage(
   }
 ): DirectMessageRecord {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   if (!user.emailVerified && !isStaffRole(user.role)) {
     throw new Error("Verify your email address before sending direct messages.");
   }
@@ -2616,6 +2772,31 @@ export function sendDirectMessage(
   syncDirectThreadToConvex(thread);
   syncDirectMessageToConvex(msg);
   emitPlatformEvent({ type: "dm:message", thread, message: msg });
+
+  for (const pid of thread.participantIds) {
+    if (pid === user.id) continue;
+    const recipient = getUserByIdUnsafe(pid);
+    if (!recipient || recipient.isBanned) continue;
+    if (recipient.notificationSettings && recipient.notificationSettings.directMessages === false) {
+      continue;
+    }
+    pushUserNotification(pid, "directMessages", {
+      kind: "direct_message",
+      bias: "Neutral",
+      action: "WAIT",
+      symbol: "DM",
+      timeframe: thread.department || "Direct",
+      title: `New message from ${user.displayName}`,
+      message: msg.text.slice(0, 180),
+      confidenceScore: 100,
+      source: "DPX Direct Messages",
+      sourceRefId: `dm:${msg.id}`,
+      targetTab: "team_dm",
+      targetContext: { threadId: thread.id },
+      dedupeMinutes: 1,
+    });
+  }
+
   return msg;
 }
 
@@ -2626,6 +2807,7 @@ export function editDirectMessage(
   newText: string
 ): DirectMessageRecord {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   const thread = state.directThreads.find((t) => t.id === threadId);
   if (!thread || !canUserAccessThread(user, thread)) {
     throw new Error("Conversation not found or access denied.");
@@ -2858,6 +3040,7 @@ export function upsertAcademyCourse(
   if (input.id) {
     const existing = state.courses.find((c) => c.id === input.id);
     if (!existing) throw new Error("Course not found.");
+    const wasPublished = existing.published;
     existing.title = title;
     existing.category = input.category;
     existing.level = input.level;
@@ -2869,6 +3052,27 @@ export function upsertAcademyCourse(
     existing.updatedAt = now;
     savePlatformState();
     syncCourseToConvex(existing);
+    if (!wasPublished && existing.published) {
+      broadcastAppNotification({
+        settingKey: "academy",
+        excludeUserId: actingUser.id,
+        buildForUser: () => ({
+          kind: "academy",
+          bias: "Neutral",
+          action: "WAIT",
+          symbol: "Academy",
+          timeframe: existing.level,
+          title: `New Course Released: ${existing.title}`,
+          message: existing.description.slice(0, 180),
+          confidenceScore: 100,
+          source: `DPX Academy · ${existing.category}`,
+          sourceRefId: `crs:${existing.id}`,
+          targetTab: "academy",
+          targetContext: { courseId: existing.id },
+          dedupeMinutes: 10,
+        }),
+      });
+    }
     return existing;
   }
 
@@ -2892,6 +3096,27 @@ export function upsertAcademyCourse(
   state.courses.unshift(created);
   savePlatformState();
   syncCourseToConvex(created);
+  if (created.published) {
+    broadcastAppNotification({
+      settingKey: "academy",
+      excludeUserId: actingUser.id,
+      buildForUser: () => ({
+        kind: "academy",
+        bias: "Neutral",
+        action: "WAIT",
+        symbol: "Academy",
+        timeframe: created.level,
+        title: `New Course Released: ${created.title}`,
+        message: created.description.slice(0, 180),
+        confidenceScore: 100,
+        source: `DPX Academy · ${created.category}`,
+        sourceRefId: `crs:${created.id}`,
+        targetTab: "academy",
+        targetContext: { courseId: created.id },
+        dedupeMinutes: 10,
+      }),
+    });
+  }
   return created;
 }
 
@@ -3110,6 +3335,7 @@ export function saveLessonNote(user: UserProfile, lessonId: string, note: string
 
 export function addLessonQuestion(user: UserProfile, courseId: string, lessonId: string, question: string): LessonQuestion {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   if (!user.emailVerified && !isStaffRole(user.role)) {
     throw new Error("Verify your email before asking lesson questions.");
   }
@@ -3141,6 +3367,28 @@ export function answerLessonQuestion(actingUser: UserProfile, questionId: string
   q.answeredAt = new Date().toISOString();
   savePlatformState();
   syncLessonQuestionToConvex(q);
+
+  if (q.userId && q.userId !== actingUser.id) {
+    const asker = getUserByIdUnsafe(q.userId);
+    if (asker && !asker.isBanned && (!asker.notificationSettings || asker.notificationSettings.academy !== false)) {
+      pushUserNotification(q.userId, "academy", {
+        kind: "academy",
+        bias: "Neutral",
+        action: "WAIT",
+        symbol: "Q&A",
+        timeframe: "Lesson",
+        title: `${actingUser.displayName} answered your Academy question`,
+        message: q.answer.slice(0, 180),
+        confidenceScore: 100,
+        source: "DPX Academy Q&A",
+        sourceRefId: `lq:${q.id}`,
+        targetTab: "academy",
+        targetContext: { courseId: q.courseId },
+        dedupeMinutes: 1,
+      });
+    }
+  }
+
   return q;
 }
 
@@ -3206,6 +3454,24 @@ export function upsertUpcomingClass(
   state.upcomingClasses.push(created);
   savePlatformState();
   syncUpcomingClassToConvex(created);
+  broadcastAppNotification({
+    settingKey: "academy",
+    excludeUserId: actingUser.id,
+    buildForUser: () => ({
+      kind: "academy",
+      bias: "Neutral",
+      action: "WAIT",
+      symbol: "Class",
+      timeframe: `${created.durationMinutes}m`,
+      title: `Live Class Scheduled: ${created.title}`,
+      message: `With ${created.instructorName} · ${new Date(created.scheduledAt).toLocaleString()}`,
+      confidenceScore: 100,
+      source: "DPX Live Classes",
+      sourceRefId: `cls:${created.id}`,
+      targetTab: "academy",
+      dedupeMinutes: 5,
+    }),
+  });
   return created;
 }
 
@@ -3341,6 +3607,7 @@ export function toggleStreamLike(user: UserProfile, videoId: string) {
 
 export function addStreamComment(user: UserProfile, videoId: string, text: string) {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   if (!user.emailVerified && !isStaffRole(user.role)) {
     throw new Error("Verify your email before commenting on Stream videos.");
   }
@@ -3612,6 +3879,24 @@ export function createAnnouncement(
   savePlatformState();
   syncAnnouncementToConvex(item);
   emitPlatformEvent({ type: "announcement:created", announcement: item });
+  broadcastAppNotification({
+    settingKey: "announcements",
+    excludeUserId: actingUser.id,
+    buildForUser: () => ({
+      kind: "announcement",
+      bias: "Neutral",
+      action: "WAIT",
+      symbol: item.tag,
+      timeframe: "Notice",
+      title: item.title,
+      message: item.body.slice(0, 180),
+      confidenceScore: 100,
+      source: `DPX Announcement · ${item.createdByName}`,
+      sourceRefId: `ann:${item.id}`,
+      targetTab: item.ctaTab || "home",
+      dedupeMinutes: 5,
+    }),
+  });
   return item;
 }
 
@@ -3911,6 +4196,7 @@ export function upsertUserNote(
   input: { text?: string; imageUrl?: string; symbolTag?: string; visibility?: NoteVisibility }
 ): UserNote {
   loadPlatformFromDisk();
+  assertUserNotMuted(user);
   purgeExpiredNotes();
   const cleanText = String(input.text || "").trim().slice(0, 140);
   const rawImage = isSafeMediaUrl(input.imageUrl);
@@ -4036,4 +4322,48 @@ export function getMemberActivitySummary(targetUserId: string, viewer: UserProfi
         createdAt: m.createdAt,
       })),
   };
+}
+
+export function purgeUserPlatformData(userId: string): void {
+  loadPlatformFromDisk();
+  const deletedNoteIds = state.notes.filter((n) => n.userId === userId).map((n) => n.id);
+  const deletedSessionIds = state.studentAiSessions
+    .filter((s) => s.userId === userId)
+    .map((s) => s.id);
+
+  state.notes = state.notes.filter((n) => n.userId !== userId);
+  state.enrollments = state.enrollments.filter((e) => e.userId !== userId);
+  state.lessonNotes = state.lessonNotes.filter((n) => n.userId !== userId);
+  state.studentAiSessions = state.studentAiSessions.filter((s) => s.userId !== userId);
+  state.challengeSubmissions = state.challengeSubmissions.filter((s) => s.userId !== userId);
+  delete state.spaceReadMap[userId];
+
+  const remainingThreads: DirectMessageThread[] = [];
+  const removedThreadIds = new Set<string>();
+  for (const t of state.directThreads) {
+    if (!t.participantIds.includes(userId)) {
+      remainingThreads.push(t);
+    } else {
+      removedThreadIds.add(t.id);
+    }
+  }
+  state.directThreads = remainingThreads;
+  if (removedThreadIds.size > 0) {
+    state.directMessages = state.directMessages.filter((m) => !removedThreadIds.has(m.threadId));
+  }
+
+  savePlatformState();
+
+  for (const noteId of deletedNoteIds) {
+    fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteNote, { noteId }), {
+      optionalSchema: true,
+      label: "deleteNote",
+    });
+  }
+  for (const sessionId of deletedSessionIds) {
+    fireConvexTableWrite(
+      (c) => c.mutation(anyApi.platformTables.deleteStudentAiSession, { sessionId }),
+      { label: "deleteStudentAiSession" }
+    );
+  }
 }

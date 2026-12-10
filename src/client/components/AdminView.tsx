@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  Ban,
   BarChart3,
   Bell,
   BookOpen,
@@ -31,8 +32,11 @@ import {
   Sparkles,
   Trash2,
   Trophy,
+  UserX,
   Users,
   Video,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -175,6 +179,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // User Moderation Modals (Ban, Mute, Delete)
+  const [muteTarget, setMuteTarget] = useState<AdminUserSummary | null>(null);
+  const [muteDurationHours, setMuteDurationHours] = useState<number | null>(24);
+  const [muteReason, setMuteReason] = useState("");
+  const [banTarget, setBanTarget] = useState<AdminUserSummary | null>(null);
+  const [banReason, setBanReason] = useState("");
+  const [deleteUserTarget, setDeleteUserTarget] = useState<AdminUserSummary | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
 
   // Signals CMS state
   const [signals, setSignals] = useState<AdminSignalRecord[]>([]);
@@ -966,6 +979,89 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleAdjustUserXp = async (target: AdminUserSummary, delta: number) => {
+    setBusyUserId(target.id);
+    try {
+      await apiRequest(`/api/admin/users/${encodeURIComponent(target.id)}/xp`, "POST", { delta });
+      await loadAllAdminData(true);
+      flashNotice(`${delta >= 0 ? `+${delta}` : delta} XP applied to ${target.displayName}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleSubmitBan = async (target: AdminUserSummary, ban: boolean, reasonText?: string) => {
+    setBusyUserId(target.id);
+    try {
+      await apiRequest(`/api/admin/users/${encodeURIComponent(target.id)}/ban`, "POST", {
+        action: ban ? "ban" : "unban",
+        banned: ban,
+        reason: reasonText?.trim() || undefined,
+      });
+      setBanTarget(null);
+      setBanReason("");
+      await loadAllAdminData(true);
+      flashNotice(
+        ban
+          ? `${target.displayName} has been banned and all active sessions revoked.`
+          : `Unbanned ${target.displayName}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleSubmitMute = async (
+    target: AdminUserSummary,
+    mute: boolean,
+    durationHrs?: number | null,
+    reasonText?: string
+  ) => {
+    setBusyUserId(target.id);
+    try {
+      await apiRequest(`/api/admin/users/${encodeURIComponent(target.id)}/mute`, "POST", {
+        action: mute ? "mute" : "unmute",
+        muted: mute,
+        durationHours: durationHrs === undefined ? 24 : durationHrs,
+        reason: reasonText?.trim() || undefined,
+      });
+      setMuteTarget(null);
+      setMuteReason("");
+      await loadAllAdminData(true);
+      flashNotice(
+        mute
+          ? `Muted ${target.displayName}${durationHrs ? ` for ${durationHrs}h` : " permanently"}.`
+          : `Unmuted ${target.displayName}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmDeleteUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteUserTarget) return;
+    setBusyUserId(deleteUserTarget.id);
+    try {
+      await apiRequest(`/api/admin/users/${encodeURIComponent(deleteUserTarget.id)}`, "DELETE");
+      const removedName = deleteUserTarget.displayName;
+      setDeleteUserTarget(null);
+      setDeleteConfirmText("");
+      await loadAllAdminData(true);
+      flashNotice(`Permanently deleted ${removedName} and purged associated content.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
   // --- Content Hub Handlers ---
   const handleCreateAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1117,6 +1213,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       } else if (roleFilter === "premium" && u.membershipTier !== "premium") {
         return false;
       } else if (roleFilter === "free" && u.membershipTier !== "free") {
+        return false;
+      } else if (roleFilter === "banned" && !u.isBanned) {
+        return false;
+      } else if (roleFilter === "muted" && !u.isMuted) {
         return false;
       }
       if (!q) return true;
@@ -1287,7 +1387,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {stats?.totalUsers ?? 0}
               </div>
               <div className="text-[11px] text-neutral-500 tabular-nums">
-                {stats?.verifiedCount ?? 0} verified · {stats?.premiumStudentCount ?? 0} Premium · {stats?.freeStudentCount ?? 0} Free
+                {stats?.verifiedCount ?? 0} verified · {stats?.premiumStudentCount ?? 0} Premium · {stats?.bannedCount ?? 0} banned · {stats?.mutedCount ?? 0} muted
               </div>
             </div>
 
@@ -2960,6 +3060,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   { id: "investor", label: "Investors" },
                   { id: "premium", label: "Premium" },
                   { id: "free", label: "Free" },
+                  { id: "muted", label: `Muted (${stats?.mutedCount ?? 0})` },
+                  { id: "banned", label: `Banned (${stats?.bannedCount ?? 0})` },
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -3021,8 +3123,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     {filteredUsers.map((u) => {
                       const busy = busyUserId === u.id;
                       const isSelf = u.id === currentUser.id;
+                      const canModerateTarget = !isSelf && (u.role !== "super_admin" || isSuperAdmin);
                       return (
-                        <tr key={u.id} className="hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40">
+                        <tr
+                          key={u.id}
+                          className={`hover:bg-neutral-50 dark:hover:bg-dpx-elevated/40 ${
+                            u.isBanned ? "bg-rose-500/5" : u.isMuted ? "bg-amber-500/5" : ""
+                          }`}
+                        >
                           <td className="py-3 px-4">
                             <div className="font-semibold text-neutral-950 dark:text-white inline-flex items-center gap-1.5 flex-wrap">
                               <span>{u.displayName}</span>
@@ -3031,11 +3139,31 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 membershipTier={u.membershipTier}
                                 premiumExpiresAt={u.premiumExpiresAt}
                               />
+                              {u.isBanned && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 font-mono text-[10px] font-bold">
+                                  BANNED
+                                </span>
+                              )}
+                              {u.isMuted && !u.isBanned && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 font-mono text-[10px] font-bold">
+                                  MUTED
+                                </span>
+                              )}
                               {isSelf && <span className="text-dpx-teal font-mono text-[11px]">(You)</span>}
                             </div>
                             <div className="text-[11px] text-neutral-500">
                               @{u.handle} · {u.email}
                             </div>
+                            {(u.banReason || u.muteReason) && (
+                              <div className="text-[10px] text-neutral-400 mt-0.5">
+                                {u.isBanned && u.banReason ? `Ban reason: ${u.banReason}` : ""}
+                                {u.isMuted && u.muteReason
+                                  ? `Mute: ${u.muteReason}${
+                                      u.mutedUntil ? ` (until ${new Date(u.mutedUntil).toLocaleDateString()})` : ""
+                                    }`
+                                  : ""}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-3">
                             <select
@@ -3069,28 +3197,122 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               {u.membershipTier === "premium" ? "Premium" : "Free"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums">
-                            {u.xpPoints}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleMembershipAction(u, "grant", 1)}
-                              className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
-                            >
-                              +1 Mo Premium
-                            </button>
-                            {u.membershipTier === "premium" && (
+                          <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void handleMembershipAction(u, "revoke")}
-                                className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-rose-500 cursor-pointer"
+                                onClick={() => void handleAdjustUserXp(u, -50)}
+                                title="Subtract 50 XP"
+                                className="w-5 h-5 rounded border border-neutral-300 dark:border-dpx-border text-[10px] hover:border-dpx-teal cursor-pointer disabled:opacity-40"
                               >
-                                Revoke
+                                -
                               </button>
-                            )}
+                              <span className="min-w-[36px] text-center">{u.xpPoints}</span>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleAdjustUserXp(u, 50)}
+                                title="Award +50 XP"
+                                className="w-5 h-5 rounded border border-neutral-300 dark:border-dpx-border text-[10px] hover:border-dpx-teal cursor-pointer disabled:opacity-40"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleMembershipAction(u, "grant", 1)}
+                                className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                +1 Mo
+                              </button>
+                              {u.membershipTier === "premium" && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleMembershipAction(u, "revoke")}
+                                  className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-rose-500 cursor-pointer disabled:opacity-50"
+                                >
+                                  Revoke
+                                </button>
+                              )}
+                              {canModerateTarget && (
+                                <>
+                                  {u.isMuted ? (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleSubmitMute(u, false)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10 cursor-pointer disabled:opacity-50"
+                                      title="Unmute account"
+                                    >
+                                      <Volume2 className="w-3 h-3" />
+                                      Unmute
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setMuteTarget(u);
+                                        setMuteDurationHours(24);
+                                        setMuteReason("");
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-500/40 text-amber-500 hover:bg-amber-500/10 cursor-pointer disabled:opacity-50"
+                                      title="Mute account from posting/messaging"
+                                    >
+                                      <VolumeX className="w-3 h-3" />
+                                      Mute
+                                    </button>
+                                  )}
+                                  {isExecutive &&
+                                    (u.isBanned ? (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void handleSubmitBan(u, false)}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10 cursor-pointer disabled:opacity-50"
+                                        title="Unban user"
+                                      >
+                                        Unban
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          setBanTarget(u);
+                                          setBanReason("");
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
+                                        title="Ban user from signing in"
+                                      >
+                                        <Ban className="w-3 h-3" />
+                                        Ban
+                                      </button>
+                                    ))}
+                                  {isExecutive && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setDeleteUserTarget(u);
+                                        setDeleteConfirmText("");
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-600/15 border border-rose-500/40 text-rose-500 hover:bg-rose-600 hover:text-white cursor-pointer disabled:opacity-50 transition"
+                                      title="Permanently delete user"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      Delete
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -4011,6 +4233,235 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Mute User Modal */}
+      {muteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmitMute(muteTarget, true, muteDurationHours, muteReason);
+            }}
+            className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+                  <VolumeX className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                    Mute {muteTarget.displayName}
+                  </h3>
+                  <p className="text-[11px] text-neutral-500">
+                    Blocks community posting, Stories, comments, DMs, and 24h notes.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMuteTarget(null)}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-dpx-border cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                Mute Duration
+              </label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {[
+                  { label: "1h", hours: 1 },
+                  { label: "24h", hours: 24 },
+                  { label: "7d", hours: 24 * 7 },
+                  { label: "30d", hours: 24 * 30 },
+                  { label: "Perm", hours: null },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setMuteDurationHours(opt.hours)}
+                    className={`py-2 rounded-xl border text-xs font-mono font-semibold cursor-pointer ${
+                      muteDurationHours === opt.hours
+                        ? "border-amber-500 bg-amber-500/15 text-amber-500"
+                        : "border-neutral-300 dark:border-dpx-border text-neutral-600 dark:text-neutral-300"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                Reason (shown to user)
+              </label>
+              <textarea
+                rows={2}
+                value={muteReason}
+                onChange={(e) => setMuteReason(e.target.value)}
+                placeholder="e.g. Spamming unverified external links..."
+                className="w-full rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated p-2.5 text-xs focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMuteTarget(null)}
+                className="min-h-[38px] px-4 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyUserId === muteTarget.id}
+                className="min-h-[38px] px-4 rounded-xl bg-amber-500 text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyUserId === muteTarget.id ? "Applying..." : "Mute Account"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Ban User Modal */}
+      {banTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmitBan(banTarget, true, banReason);
+            }}
+            className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-white dark:bg-dpx-surface p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
+                  <Ban className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                    Ban {banTarget.displayName}
+                  </h3>
+                  <p className="text-[11px] text-neutral-500">
+                    Revokes active tokens and blocks password &amp; Google sign-in.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBanTarget(null)}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-dpx-border cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                Suspension Reason
+              </label>
+              <textarea
+                rows={2}
+                required
+                value={banReason}
+                onChange={(e) => setBanReason(e.target.value)}
+                placeholder="Reason for account suspension..."
+                className="w-full rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated p-2.5 text-xs focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBanTarget(null)}
+                className="min-h-[38px] px-4 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyUserId === banTarget.id}
+                className="min-h-[38px] px-4 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyUserId === banTarget.id ? "Banning..." : "Ban Account"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete User Two-Step Confirmation Modal */}
+      {deleteUserTarget && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmDeleteUser}
+            className="w-full max-w-md rounded-2xl border border-rose-500/50 bg-white dark:bg-dpx-surface p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center">
+                  <UserX className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                    Delete {deleteUserTarget.displayName}?
+                  </h3>
+                  <p className="text-[11px] text-rose-500 font-medium">
+                    Irreversible: removes user, sessions, journal, wallet, DMs &amp; messages.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteUserTarget(null)}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-dpx-border cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] text-neutral-600 dark:text-neutral-300">
+                Type <span className="font-mono font-bold text-rose-500">@{deleteUserTarget.handle}</span> to confirm permanent deletion:
+              </label>
+              <input
+                type="text"
+                required
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder={`@${deleteUserTarget.handle}`}
+                className="w-full min-h-[38px] rounded-xl border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated px-3 text-xs font-mono focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteUserTarget(null)}
+                className="min-h-[38px] px-4 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  busyUserId === deleteUserTarget.id ||
+                  deleteConfirmText.trim().replace(/^@/, "").toLowerCase() !==
+                    deleteUserTarget.handle.toLowerCase()
+                }
+                className="min-h-[38px] px-4 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+              >
+                {busyUserId === deleteUserTarget.id ? "Deleting..." : "Delete Permanently"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

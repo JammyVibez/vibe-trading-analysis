@@ -74,6 +74,7 @@ import {
   RadarStatusSnapshot,
   TradeNotification,
   TradingMemory,
+  UserNotificationSettings,
   UserProfile,
 } from "./types";
 
@@ -361,7 +362,11 @@ export const App: React.FC = () => {
         setNotifications(nRes.data.notifications || []);
         setUnreadNotifCount(Number(nRes.data.unreadCount) || 0);
         if (nRes.data.preferences) setAlertPrefs(nRes.data.preferences);
-        if (nRes.data.radarStatus) setRadarStatus(nRes.data.radarStatus);
+        if (isExec && nRes.data.radarStatus) {
+          setRadarStatus(nRes.data.radarStatus);
+        } else {
+          setRadarStatus(null);
+        }
       }
       if (cRes.ok && cRes.data?.integrations) {
         setHasResendEmail(Boolean(cRes.data.integrations.resendEmail));
@@ -536,7 +541,7 @@ export const App: React.FC = () => {
         if (typeof payload.unreadCount === "number") {
           setUnreadNotifCount(payload.unreadCount);
         }
-        if (payload.radarStatus) {
+        if (payload.radarStatus && isClientExecutiveAdmin(user?.role)) {
           setRadarStatus(payload.radarStatus);
         }
         if (payload.type === "notification" && payload.notification) {
@@ -795,6 +800,38 @@ export const App: React.FC = () => {
     if (data.radarStatus) setRadarStatus(data.radarStatus);
   };
 
+  const handleUpdateUserNotificationSettings = async (
+    patch: Partial<UserNotificationSettings>
+  ) => {
+    if (!user) return;
+    const currentSettings: UserNotificationSettings = user.notificationSettings ?? {
+      signals: true,
+      community: true,
+      academy: true,
+      directMessages: true,
+      announcements: true,
+      emailAlerts: false,
+    };
+    const nextSettings: UserNotificationSettings = { ...currentSettings, ...patch };
+    const { ok, data } = await fetchJsonWithWarmup("/api/notifications/preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        notificationSettings: nextSettings,
+        ...(typeof patch.emailAlerts === "boolean"
+          ? { emailAlertsEnabled: patch.emailAlerts }
+          : {}),
+      }),
+    });
+    if (!ok) return;
+    if (data.preferences) setAlertPrefs(data.preferences);
+    if (data.user) {
+      setUser(data.user);
+    } else {
+      setUser((prev) => (prev ? { ...prev, notificationSettings: nextSettings } : prev));
+    }
+  };
+
   const handleInspectNotifChart = (symbol: string, timeframe: string) => {
     setNotifDrawerOpen(false);
     if (isClientExecutiveAdmin(user?.role)) {
@@ -803,6 +840,49 @@ export const App: React.FC = () => {
     } else {
       setNav("signals");
     }
+  };
+
+  const handleNavigateFromNotification = (n: TradeNotification) => {
+    if (!n.isRead) {
+      void handleMarkNotifRead(n.id, true);
+    }
+    setNotifDrawerOpen(false);
+
+    if (n.entryZone === "DPX Premium Required" && !isClientPremium(user)) {
+      handleNavigate("membership");
+      return;
+    }
+
+    if (n.targetTab) {
+      if (n.targetTab === "admin" && isClientExecutiveAdmin(user?.role) && n.symbol && n.timeframe) {
+        setIctFocusTarget({ symbol: n.symbol, timeframe: n.timeframe, key: Date.now() });
+      }
+      handleNavigate(n.targetTab, n.targetContext);
+      return;
+    }
+
+    if (n.kind === "signal_drop" || n.kind === "outcome_update") {
+      handleNavigate("signals");
+      return;
+    }
+    if (n.kind === "announcement") {
+      handleNavigate("home");
+      return;
+    }
+    if (n.kind === "community") {
+      handleNavigate("community", n.targetContext);
+      return;
+    }
+    if (n.kind === "direct_message") {
+      handleNavigate("team_dm", n.targetContext);
+      return;
+    }
+    if (n.kind === "academy") {
+      handleNavigate("academy", n.targetContext);
+      return;
+    }
+
+    handleInspectNotifChart(n.symbol, n.timeframe);
   };
 
   const handleLogAlertToJournal = async (n: TradeNotification) => {
@@ -1132,10 +1212,12 @@ export const App: React.FC = () => {
 
         <NotificationCenter
           open={notifDrawerOpen}
+          isAdmin={isExec}
           notifications={notifications}
           unreadCount={unreadNotifCount}
           preferences={alertPrefs}
-          radarStatus={radarStatus}
+          userNotificationSettings={user.notificationSettings}
+          radarStatus={isExec ? radarStatus : null}
           scanning={radarScanning}
           lastScanSummary={lastScanSummary}
           hasResendEmail={hasResendEmail}
@@ -1146,14 +1228,15 @@ export const App: React.FC = () => {
           onDeleteNotification={handleDeleteNotif}
           onClearAll={handleClearNotifs}
           onUpdatePreferences={handleUpdateAlertPrefs}
-          onInspectChart={handleInspectNotifChart}
+          onUpdateUserNotificationSettings={handleUpdateUserNotificationSettings}
+          onNavigateToNotification={handleNavigateFromNotification}
           onLogAlertToJournal={handleLogAlertToJournal}
         />
 
         <NotificationToast
           notification={toastNotif}
           onDismiss={() => setToastNotif(null)}
-          onInspect={handleInspectNotifChart}
+          onOpen={handleNavigateFromNotification}
         />
 
         {/* Active View Content */}

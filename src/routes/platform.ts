@@ -3,13 +3,17 @@ import { Request, Response, Router } from "express";
 import { formatProviderErrorMessage } from "../server/aiProviders.js";
 import {
   activatePremiumForUser,
+  adjustUserXpByAdmin,
   adminVerifyUserEmail,
+  banUserByAdmin,
+  deleteUserByAdmin,
   flushConvexWrites,
   getCurrentUserProfile,
   getPublicMemberProfile,
   issueEmailVerificationCode,
   listPublicMemberDirectory,
   listTeamMembersPublic,
+  muteUserByAdmin,
   revokePremiumForUser,
   toggleClassReminder,
   toggleFollowUser,
@@ -81,6 +85,7 @@ import {
   PREMIUM_MONTHLY_KOBO,
   PREMIUM_MONTHLY_NGN,
   publishStreamVideo,
+  purgeUserPlatformData,
   reactToDirectMessage,
   resolveContentReport,
   saveLessonNote,
@@ -221,7 +226,7 @@ platformRouter.post("/api/signals/:id/comments", async (req: Request, res: Respo
     res.status(201).json({ signal });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(msg.includes("Upgrade") ? 403 : 400).json({ detail: msg });
+    res.status(/Upgrade|muted|suspended|banned|verify/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -316,7 +321,11 @@ platformRouter.post("/api/community/spaces/:id/messages", async (req: Request, r
     res.status(201).json({ message });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(msg.includes("Only") || msg.includes("Upgrade") || msg.includes("configured") ? 403 : 400).json({ detail: msg });
+    res
+      .status(
+        /Only|Upgrade|configured|muted|suspended|banned|Verify/i.test(msg) ? 403 : 400
+      )
+      .json({ detail: msg });
   }
 });
 
@@ -334,7 +343,7 @@ platformRouter.patch("/api/community/spaces/:id/messages/:msgId", async (req: Re
     res.json({ message });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(msg.includes("only edit") ? 403 : 400).json({ detail: msg });
+    res.status(/only edit|muted|suspended|banned/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -492,7 +501,8 @@ platformRouter.post("/api/notes", async (req: Request, res: Response) => {
     await flushIfServerless();
     res.status(201).json({ note, notes: listActiveNotesForUser(user) });
   } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/muted|suspended|banned/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -581,7 +591,8 @@ platformRouter.post("/api/dm/threads", async (req: Request, res: Response) => {
     await flushIfServerless();
     res.status(201).json({ thread });
   } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/only|muted|suspended|banned|Verify/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -622,7 +633,9 @@ platformRouter.post("/api/dm/threads/:id/messages", async (req: Request, res: Re
     res.status(201).json({ message });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(msg.includes("only available") ? 403 : 400).json({ detail: msg });
+    res
+      .status(/only available|muted|suspended|banned|Verify/i.test(msg) ? 403 : 400)
+      .json({ detail: msg });
   }
 });
 
@@ -639,7 +652,8 @@ platformRouter.patch("/api/dm/threads/:id/messages/:msgId", async (req: Request,
     await flushIfServerless();
     res.json({ message });
   } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/only edit|muted|suspended|banned/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -751,7 +765,8 @@ platformRouter.post("/api/academy/courses/:id/lessons/:lessonId/questions", asyn
     await flushIfServerless();
     res.status(201).json({ question });
   } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/muted|suspended|banned|Verify/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -832,7 +847,8 @@ platformRouter.post("/api/stream/videos/:id/comments", async (req: Request, res:
     await flushIfServerless();
     res.status(201).json({ comments });
   } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/muted|suspended|banned|Verify/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 
@@ -1544,6 +1560,75 @@ platformRouter.post("/api/admin/users/:id/membership", async (req: Request, res:
     res.json({ user });
   } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/users/:id/ban", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const targetId = String(req.params.id);
+    const banned = req.body?.action !== "unban" && req.body?.banned !== false;
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+    const user = banUserByAdmin(admin.id, targetId, banned, reason);
+    await flushIfServerless();
+    res.json({ user });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/privileges/i.test(msg) ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.post("/api/admin/users/:id/mute", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const targetId = String(req.params.id);
+    const muted = req.body?.action !== "unmute" && req.body?.muted !== false;
+    const rawHours = req.body?.durationHours;
+    const durationHours =
+      rawHours === null || rawHours === "permanent"
+        ? null
+        : Number.isFinite(Number(rawHours))
+          ? Number(rawHours)
+          : 24;
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+    const user = muteUserByAdmin(staff.id, targetId, muted, { durationHours, reason });
+    await flushIfServerless();
+    res.json({ user });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/privileges/i.test(msg) ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.post("/api/admin/users/:id/xp", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const targetId = String(req.params.id);
+    const delta = Number(req.body?.delta || 0);
+    const user = adjustUserXpByAdmin(staff.id, targetId, delta);
+    await flushIfServerless();
+    res.json({ user });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/privileges/i.test(msg) ? 403 : 400).json({ detail: msg });
+  }
+});
+
+platformRouter.delete("/api/admin/users/:id", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const targetId = String(req.params.id);
+    const deleted = deleteUserByAdmin(admin.id, targetId);
+    purgeUserPlatformData(targetId);
+    await flushIfServerless();
+    res.json({ deleted });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(/privileges/i.test(msg) ? 403 : 400).json({ detail: msg });
   }
 });
 

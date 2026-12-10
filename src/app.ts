@@ -73,7 +73,6 @@ import {
   getCurrentUserId,
   getCurrentUserProfile,
   getStorageStatus,
-  getUnreadNotificationCount,
   getWalletSummary,
   importFullState,
   initMemoryStore,
@@ -103,6 +102,7 @@ import {
   setUserRoleByAdmin,
   signOAuthState,
   subscribeUserNotifications,
+  TradeNotification,
   updateAiProviderRoutingConfig,
   updateAlertPreferences,
   updateJournalEntry,
@@ -479,7 +479,9 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       await flushIfServerless();
       res.json(out);
     } catch (err) {
-      res.status(401).json({ detail: err instanceof Error ? err.message : String(err) });
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = /suspended|banned/i.test(msg) ? 403 : 401;
+      res.status(status).json({ detail: msg });
     }
   });
 
@@ -931,12 +933,12 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       res
-        .status(400)
+        .status(/suspended|banned/i.test(msg) ? 403 : 400)
         .type("html")
         .send(
           renderGoogleOAuthPopupHtml(
             { type: "DPX_GOOGLE_AUTH_ERROR", error: msg },
-            "Google Sign-In Failed",
+            /suspended|banned/i.test(msg) ? "Account Suspended" : "Google Sign-In Failed",
             safeReturnOrigin
           )
         );
@@ -2175,15 +2177,40 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     res.json(result);
   });
 
-  // --- Notifications & Autonomous 10-15 Min AI Market Radar ---
+  // --- Notifications & Admin-Only Autonomous AI Market Radar ---
+  const isRadarOnlyNotification = (n: TradeNotification): boolean => {
+    if (n.adminOnlyRadar) return true;
+    if (n.kind === "market_opportunity") return true;
+    if (n.kind === "trade_signal" && !n.targetTab) {
+      return Boolean(
+        n.source &&
+          (/AI \(/i.test(n.source) || /^(Binance|Yahoo|OANDA|Finnhub|Twelve)/i.test(n.source))
+      );
+    }
+    return false;
+  };
+
+  const listNotificationsForCurrentViewer = (limit: number) => {
+    const current = getCurrentUserProfile();
+    const isAdmin = Boolean(current && isExecutiveAdminRole(current.role));
+    const all = listNotifications(isAdmin ? limit : Math.min(200, Math.max(limit * 3, 120)));
+    const visible = isAdmin ? all : all.filter((n) => !isRadarOnlyNotification(n));
+    return {
+      isAdmin,
+      notifications: visible.slice(0, limit),
+      unreadCount: visible.filter((n) => !n.isRead).length,
+      radarStatus: isAdmin ? getRadarStatusForUser(getCurrentUserId()) : null,
+    };
+  };
+
   app.get("/api/notifications", (req: Request, res: Response) => {
-    const uid = getCurrentUserId();
     const limit = Math.max(10, Math.min(120, Number(req.query.limit) || 60));
+    const view = listNotificationsForCurrentViewer(limit);
     res.json({
-      notifications: listNotifications(limit),
-      unreadCount: getUnreadNotificationCount(),
+      notifications: view.notifications,
+      unreadCount: view.unreadCount,
       preferences: getAlertPreferences(),
-      radarStatus: getRadarStatusForUser(uid),
+      radarStatus: view.radarStatus,
     });
   });
 
@@ -2196,9 +2223,10 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         markNotificationRead(String(body.id), body.isRead !== false);
       }
       await flushIfServerless();
+      const view = listNotificationsForCurrentViewer(60);
       res.json({
-        unreadCount: getUnreadNotificationCount(),
-        notifications: listNotifications(60),
+        unreadCount: view.unreadCount,
+        notifications: view.notifications,
       });
     } catch (err) {
       const mapped = mapApiError(err);
@@ -2214,10 +2242,11 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         return;
       }
       await flushIfServerless();
+      const view = listNotificationsForCurrentViewer(60);
       res.json({
         deleted: true,
-        unreadCount: getUnreadNotificationCount(),
-        notifications: listNotifications(60),
+        unreadCount: view.unreadCount,
+        notifications: view.notifications,
       });
     } catch (err) {
       const mapped = mapApiError(err);
@@ -2239,26 +2268,44 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   app.put("/api/notifications/preferences", async (req: Request, res: Response) => {
     try {
       const uid = getCurrentUserId();
+      const current = getCurrentUserProfile();
+      const isAdmin = Boolean(current && isExecutiveAdminRole(current.role));
       const body = req.body ?? {};
-      const updated = updateAlertPreferences({
-        enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
-        intervalMinutes: Number.isFinite(Number(body.intervalMinutes))
-          ? Number(body.intervalMinutes)
-          : undefined,
-        minConfidence: Number.isFinite(Number(body.minConfidence))
-          ? Number(body.minConfidence)
-          : undefined,
-        markets: Array.isArray(body.markets) ? body.markets : undefined,
-        timeframes: Array.isArray(body.timeframes) ? body.timeframes : undefined,
-        browserPushEnabled:
-          typeof body.browserPushEnabled === "boolean" ? body.browserPushEnabled : undefined,
-        emailAlertsEnabled:
-          typeof body.emailAlertsEnabled === "boolean" ? body.emailAlertsEnabled : undefined,
-      });
+      const updated = updateAlertPreferences(
+        isAdmin
+          ? {
+              enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+              intervalMinutes: Number.isFinite(Number(body.intervalMinutes))
+                ? Number(body.intervalMinutes)
+                : undefined,
+              minConfidence: Number.isFinite(Number(body.minConfidence))
+                ? Number(body.minConfidence)
+                : undefined,
+              markets: Array.isArray(body.markets) ? body.markets : undefined,
+              timeframes: Array.isArray(body.timeframes) ? body.timeframes : undefined,
+              browserPushEnabled:
+                typeof body.browserPushEnabled === "boolean" ? body.browserPushEnabled : undefined,
+              emailAlertsEnabled:
+                typeof body.emailAlertsEnabled === "boolean" ? body.emailAlertsEnabled : undefined,
+            }
+          : {
+              browserPushEnabled:
+                typeof body.browserPushEnabled === "boolean" ? body.browserPushEnabled : undefined,
+              emailAlertsEnabled:
+                typeof body.emailAlertsEnabled === "boolean" ? body.emailAlertsEnabled : undefined,
+            }
+      );
+      let updatedUser = current;
+      if (current && body.notificationSettings && typeof body.notificationSettings === "object") {
+        updatedUser = updateUserProfile(current.id, {
+          notificationSettings: body.notificationSettings,
+        });
+      }
       await flushIfServerless();
       res.json({
         preferences: updated,
-        radarStatus: getRadarStatusForUser(uid),
+        user: updatedUser,
+        radarStatus: isAdmin ? getRadarStatusForUser(uid) : null,
       });
     } catch (err) {
       const mapped = mapApiError(err);
@@ -2268,15 +2315,21 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
   app.post("/api/notifications/scan-now", async (_req: Request, res: Response) => {
     try {
+      const current = getCurrentUserProfile();
+      if (!current || !isExecutiveAdminRole(current.role)) {
+        res.status(403).json({ detail: "AI Market Radar is restricted to DPX Administrators." });
+        return;
+      }
       const uid = getCurrentUserId();
       const summary = await runAutonomousAiMarketScanForUser(uid, { manual: true });
       await flushIfServerless();
+      const view = listNotificationsForCurrentViewer(60);
       res.json({
         summary,
-        notifications: listNotifications(60),
-        unreadCount: getUnreadNotificationCount(),
+        notifications: view.notifications,
+        unreadCount: view.unreadCount,
         preferences: getAlertPreferences(),
-        radarStatus: getRadarStatusForUser(uid),
+        radarStatus: view.radarStatus,
       });
     } catch (err) {
       const mapped = mapApiError(err);
@@ -2286,6 +2339,9 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
   app.get("/api/notifications/stream", (req: Request, res: Response) => {
     const uid = getCurrentUserId();
+    const initial = listNotificationsForCurrentViewer(60);
+    const viewerIsAdmin = initial.isAdmin;
+
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
@@ -2301,15 +2357,19 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
     sendEvent({
       type: "connected",
-      unreadCount: getUnreadNotificationCount(),
-      radarStatus: getRadarStatusForUser(uid),
+      unreadCount: initial.unreadCount,
+      radarStatus: initial.radarStatus,
     });
 
     const unsubscribe = subscribeUserNotifications(uid, (notification) => {
+      if (!viewerIsAdmin && isRadarOnlyNotification(notification)) {
+        return;
+      }
+      const refreshed = runWithUserContext(uid, () => listNotificationsForCurrentViewer(60));
       sendEvent({
         type: "notification",
         notification,
-        unreadCount: runWithUserContext(uid, () => getUnreadNotificationCount()),
+        unreadCount: refreshed.unreadCount,
       });
     });
 
