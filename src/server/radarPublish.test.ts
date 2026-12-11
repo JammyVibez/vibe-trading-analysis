@@ -298,8 +298,62 @@ test("Admin radar overview & direct publish-signal endpoints enforce RBAC and dr
 
       const storedAfter = runWithUserContext(adminAuth.user.id, () => getNotificationById(seeded!.id));
       assert.equal(storedAfter?.isRead, true);
+
+      // Signal action buttons: Mark TP_HIT, comment, archive, delete
+      const tpPatchResp = await fetch(`${baseUrl}/api/admin/signals/${pubBody.signal.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminAuth.token ? { "X-DPX-Session": adminAuth.token } : {}),
+        },
+        body: JSON.stringify({ outcomeStatus: "TP_HIT" }),
+      });
+      assert.equal(tpPatchResp.status, 200);
+      const tpPatchBody = (await tpPatchResp.json()) as {
+        signal: { id: string; outcomeStatus: string };
+      };
+      assert.equal(tpPatchBody.signal.outcomeStatus, "TP_HIT");
+
+      const commentResp = await fetch(`${baseUrl}/api/signals/${pubBody.signal.id}/comments`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminAuth.token ? { "X-DPX-Session": adminAuth.token } : {}),
+        },
+        body: JSON.stringify({ text: "TP1 hit cleanly from London sweep." }),
+      });
+      assert.equal(commentResp.status, 200);
+
+      const archiveResp = await fetch(`${baseUrl}/api/admin/signals/${pubBody.signal.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminAuth.token ? { "X-DPX-Session": adminAuth.token } : {}),
+        },
+        body: JSON.stringify({ status: "archived" }),
+      });
+      assert.equal(archiveResp.status, 200);
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("Convex schema mismatch / Server Error detection triggers legacy fallback cleanly", async () => {
+  const { isMissingConvexFunctionError } = await import("./journalStore.js");
+  const { buildCompactSnapshotJson } = await import("./platformStore.js");
+
+  assert.equal(
+    isMissingConvexFunctionError(new Error("[Request ID: 10878b0e1bd11aa0] Server Error")),
+    true
+  );
+  assert.equal(
+    isMissingConvexFunctionError(new Error("ArgumentValidationError: Object contains extra field `takeProfit3`")),
+    true
+  );
+  assert.equal(isMissingConvexFunctionError(new Error("ECONNREFUSED 127.0.0.1:443")), false);
+
+  const compact = buildCompactSnapshotJson();
+  assert.ok(Buffer.byteLength(compact, "utf8") <= 850_000);
+});
+

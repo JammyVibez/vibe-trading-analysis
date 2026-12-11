@@ -1352,12 +1352,12 @@ export function runWithConvexWriteBatch<T>(fn: () => T): T {
   return convexWriteBatchStorage.run(new Set<TrackedConvexWrite>(), fn);
 }
 
-function isMissingConvexFunctionError(err: unknown): boolean {
+export function isMissingConvexFunctionError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
     /could not find public function|function .* does not exist/i.test(msg) ||
     /ArgumentValidationError|extra field|Object contains extra field|does not match validator/i.test(msg) ||
-    /\[Request ID: [a-f0-9]+\]\s*Server Error/i.test(msg)
+    /\[Request ID:\s*[a-zA-Z0-9_-]+\]\s*Server Error/i.test(msg)
   );
 }
 
@@ -4040,13 +4040,21 @@ export function addNotification(
   saveLocalState();
 
   const convexKind = notif.kind;
+  const legacyKind: "trade_signal" | "market_opportunity" | "outcome_update" | "system" =
+    convexKind === "trade_signal" ||
+    convexKind === "market_opportunity" ||
+    convexKind === "outcome_update" ||
+    convexKind === "system"
+      ? convexKind
+      : convexKind === "signal_drop"
+        ? "trade_signal"
+        : "system";
   fireConvexWrite(
-    () =>
-      convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+    async () => {
+      const baseArgs = {
         notificationId: notif.id,
         userId: uid,
         createdAt: notif.createdAt,
-        kind: convexKind,
         bias: notif.bias,
         action: notif.action,
         symbol: notif.symbol,
@@ -4062,9 +4070,22 @@ export function addNotification(
         aiReasoning: notif.aiReasoning,
         targetTab: notif.targetTab,
         targetContextJson: notif.targetContext ? JSON.stringify(notif.targetContext) : undefined,
-        adminOnlyRadar: notif.adminOnlyRadar,
         isRead: notif.isRead,
-      }),
+      };
+      try {
+        await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+          ...baseArgs,
+          kind: convexKind,
+          adminOnlyRadar: notif.adminOnlyRadar,
+        });
+      } catch (err) {
+        if (!isMissingConvexFunctionError(err)) throw err;
+        await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+          ...baseArgs,
+          kind: legacyKind,
+        });
+      }
+    },
     { optionalSchema: true, label: "createNotification" }
   );
 
@@ -4144,11 +4165,13 @@ export function markNotificationRead(id: string, isRead = true): boolean {
   if (!item) return false;
   item.isRead = isRead;
   saveLocalState();
-  fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.markNotificationRead, {
-      notificationId: id,
-      isRead,
-    })
+  fireConvexWrite(
+    () =>
+      convexClient!.mutation(anyApi.tradingMemory.markNotificationRead, {
+        notificationId: id,
+        isRead,
+      }),
+    { optionalSchema: true, label: "markNotificationRead" }
   );
   return true;
 }
@@ -4160,8 +4183,9 @@ export function markAllNotificationsRead(): void {
     n.isRead = true;
   }
   saveLocalState();
-  fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.markAllNotificationsRead, { userId: uid })
+  fireConvexWrite(
+    () => convexClient!.mutation(anyApi.tradingMemory.markAllNotificationsRead, { userId: uid }),
+    { optionalSchema: true, label: "markAllNotificationsRead" }
   );
 }
 
@@ -4171,8 +4195,9 @@ export function deleteNotification(id: string): boolean {
   if (idx < 0) return false;
   ws.notifications.splice(idx, 1);
   saveLocalState();
-  fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.deleteNotification, { notificationId: id })
+  fireConvexWrite(
+    () => convexClient!.mutation(anyApi.tradingMemory.deleteNotification, { notificationId: id }),
+    { optionalSchema: true, label: "deleteNotification" }
   );
   return true;
 }
@@ -4182,8 +4207,9 @@ export function clearNotifications(): void {
   const ws = getWorkspace(uid);
   ws.notifications.splice(0, ws.notifications.length);
   saveLocalState();
-  fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.clearUserNotifications, { userId: uid })
+  fireConvexWrite(
+    () => convexClient!.mutation(anyApi.tradingMemory.clearUserNotifications, { userId: uid }),
+    { optionalSchema: true, label: "clearUserNotifications" }
   );
 }
 

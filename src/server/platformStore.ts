@@ -10,6 +10,7 @@ import {
   broadcastAppNotification,
   getPlatformConvexSync,
   getUserByIdUnsafe,
+  isMissingConvexFunctionError,
   listAllUsersSanitized,
   pushUserNotification,
   type UserProfile,
@@ -563,39 +564,74 @@ function loadPlatformFromDisk(): void {
   }
 }
 
-function buildCompactSnapshotJson(): string {
+export function buildCompactSnapshotJson(): string {
   const raw = JSON.stringify(state);
-  if (raw.length <= 750_000) return raw;
+  if (Buffer.byteLength(raw, "utf8") <= 750_000) return raw;
   // Strip large inline data: URIs from snapshot copy only (normalized tables still store full records)
   const trimDataUri = (val?: string) =>
     val && val.startsWith("data:") && val.length > 16_000 ? undefined : val;
-  const compact: PlatformStateData = {
-    ...state,
-    signals: state.signals.map((s) => ({ ...s, chartImageUrl: trimDataUri(s.chartImageUrl) })),
-    spaceMessages: state.spaceMessages.slice(-600).map((m) => ({
-      ...m,
-      avatarUrl: trimDataUri(m.avatarUrl),
-      imageUrl: trimDataUri(m.imageUrl),
-      videoUrl: trimDataUri(m.videoUrl),
-      voiceUrl: trimDataUri(m.voiceUrl),
-    })),
-    directMessages: state.directMessages.slice(-400).map((m) => ({
-      ...m,
-      attachmentUrl: trimDataUri(m.attachmentUrl),
-      voiceUrl: trimDataUri(m.voiceUrl),
-    })),
-    streamVideos: state.streamVideos.map((v) => ({
-      ...v,
-      videoUrl: trimDataUri(v.videoUrl) || v.videoUrl.slice(0, 500),
-      thumbnailUrl: trimDataUri(v.thumbnailUrl),
-    })),
-    notes: state.notes.map((n) => ({
-      ...n,
-      avatarUrl: trimDataUri(n.avatarUrl),
-      imageUrl: trimDataUri(n.imageUrl),
-    })),
+
+  const makeCompact = (opts: {
+    spaceLimit: number;
+    dmLimit: number;
+    noteLimit: number;
+    stripSignalImages?: boolean;
+  }) => {
+    const compact: PlatformStateData = {
+      ...state,
+      signals: state.signals.map((s) => ({
+        ...s,
+        chartImageUrl: opts.stripSignalImages ? undefined : trimDataUri(s.chartImageUrl),
+      })),
+      courses: state.courses.map((c) => ({
+        ...c,
+        coverImageUrl: trimDataUri(c.coverImageUrl),
+      })),
+      spaceMessages: state.spaceMessages.slice(-opts.spaceLimit).map((m) => ({
+        ...m,
+        avatarUrl: trimDataUri(m.avatarUrl),
+        imageUrl: trimDataUri(m.imageUrl),
+        videoUrl: trimDataUri(m.videoUrl),
+        voiceUrl: trimDataUri(m.voiceUrl),
+      })),
+      directMessages: state.directMessages.slice(-opts.dmLimit).map((m) => ({
+        ...m,
+        attachmentUrl: trimDataUri(m.attachmentUrl),
+        voiceUrl: trimDataUri(m.voiceUrl),
+      })),
+      streamVideos: state.streamVideos.map((v) => ({
+        ...v,
+        videoUrl: trimDataUri(v.videoUrl) || v.videoUrl.slice(0, 500),
+        thumbnailUrl: trimDataUri(v.thumbnailUrl),
+      })),
+      notes: state.notes.slice(-opts.noteLimit).map((n) => ({
+        ...n,
+        avatarUrl: trimDataUri(n.avatarUrl),
+        imageUrl: trimDataUri(n.imageUrl),
+      })),
+    };
+    return JSON.stringify(compact);
   };
-  return JSON.stringify(compact);
+
+  const tiers = [
+    { spaceLimit: 500, dmLimit: 350, noteLimit: 200, stripSignalImages: false },
+    { spaceLimit: 150, dmLimit: 120, noteLimit: 80, stripSignalImages: false },
+    { spaceLimit: 40, dmLimit: 30, noteLimit: 40, stripSignalImages: true },
+    { spaceLimit: 10, dmLimit: 10, noteLimit: 15, stripSignalImages: true },
+  ];
+
+  for (const tier of tiers) {
+    const candidate = makeCompact(tier);
+    if (Buffer.byteLength(candidate, "utf8") <= 850_000) {
+      return candidate;
+    }
+  }
+  return makeCompact({
+    spaceLimit: 0,
+    dmLimit: 0,
+    noteLimit: 0,
+    stripSignalImages: true,
+  });
 }
 
 function savePlatformState(syncRemote = true): void {
@@ -622,7 +658,7 @@ function savePlatformState(syncRemote = true): void {
             payloadJson,
             updatedAt,
           }),
-        { label: "upsertPlatformSnapshot" }
+        { optionalSchema: true, label: "upsertPlatformSnapshot" }
       );
     }
   }
@@ -638,6 +674,20 @@ function fireConvexTableWrite(
   }
 }
 
+async function mutateWithLegacyFallback(
+  runPrimary: () => Promise<unknown>,
+  runFallback?: () => Promise<unknown>
+): Promise<unknown> {
+  try {
+    return await runPrimary();
+  } catch (err) {
+    if (!runFallback || !isMissingConvexFunctionError(err)) {
+      throw err;
+    }
+    return await runFallback();
+  }
+}
+
 function isSafeMediaUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
@@ -649,39 +699,57 @@ function isSafeMediaUrl(raw: unknown): string | undefined {
 }
 
 function syncSignalToConvex(sig: PublishedSignalRecord): void {
-  fireConvexTableWrite((c) =>
-    c.mutation(anyApi.platformTables.upsertSignal, {
-      signalId: sig.id,
-      symbol: sig.symbol,
-      category: sig.category,
-      direction: sig.direction,
-      timeframe: sig.timeframe,
-      tier: sig.tier,
-      status: sig.status,
-      outcomeStatus: sig.outcomeStatus,
-      confidenceScore: sig.confidenceScore,
-      previewSummary: sig.previewSummary,
-      entryZone: sig.entryZone,
-      stopLoss: sig.stopLoss,
-      takeProfit1: sig.takeProfit1,
-      takeProfit2: sig.takeProfit2,
-      takeProfit3: sig.takeProfit3,
-      estimatedDuration: sig.estimatedDuration,
-      isLongTermSetup: sig.isLongTermSetup,
-      riskRewardRatio: sig.riskRewardRatio,
-      invalidationLevel: sig.invalidationLevel,
-      marketContext: sig.marketContext,
-      educationalExplanation: sig.educationalExplanation,
-      ictSmcEvidence: sig.ictSmcEvidence,
-      chartImageUrl: sig.chartImageUrl,
-      createdById: sig.createdById,
-      createdByName: sig.createdByName,
-      approvedById: sig.approvedById,
-      publishedAt: sig.publishedAt,
-      commentsJson: JSON.stringify(sig.comments || []),
-      createdAt: sig.createdAt,
-      updatedAt: sig.updatedAt,
-    })
+  const baseArgs = {
+    signalId: sig.id,
+    symbol: sig.symbol,
+    category: sig.category,
+    direction: sig.direction,
+    timeframe: sig.timeframe,
+    tier: sig.tier,
+    status: sig.status,
+    outcomeStatus: sig.outcomeStatus,
+    confidenceScore: sig.confidenceScore,
+    previewSummary: sig.previewSummary,
+    entryZone: sig.entryZone,
+    stopLoss: sig.stopLoss,
+    takeProfit1: sig.takeProfit1,
+    takeProfit2: sig.takeProfit2,
+    riskRewardRatio: sig.riskRewardRatio,
+    invalidationLevel: sig.invalidationLevel,
+    marketContext: sig.marketContext,
+    educationalExplanation: sig.educationalExplanation,
+    ictSmcEvidence: sig.ictSmcEvidence,
+    chartImageUrl: sig.chartImageUrl,
+    createdById: sig.createdById,
+    createdByName: sig.createdByName,
+    approvedById: sig.approvedById,
+    publishedAt: sig.publishedAt,
+    commentsJson: JSON.stringify(sig.comments || []),
+    createdAt: sig.createdAt,
+    updatedAt: sig.updatedAt,
+  };
+  const safeFallbackImage =
+    sig.chartImageUrl && sig.chartImageUrl.startsWith("data:") && sig.chartImageUrl.length > 200_000
+      ? undefined
+      : sig.chartImageUrl;
+
+  fireConvexTableWrite(
+    (c) =>
+      mutateWithLegacyFallback(
+        () =>
+          c.mutation(anyApi.platformTables.upsertSignal, {
+            ...baseArgs,
+            takeProfit3: sig.takeProfit3,
+            estimatedDuration: sig.estimatedDuration,
+            isLongTermSetup: sig.isLongTermSetup,
+          }),
+        () =>
+          c.mutation(anyApi.platformTables.upsertSignal, {
+            ...baseArgs,
+            chartImageUrl: safeFallbackImage,
+          })
+      ),
+    { optionalSchema: true, label: "upsertSignal" }
   );
 }
 
@@ -738,7 +806,7 @@ function syncReportToConvex(rep: ContentReport): void {
         createdAt: rep.createdAt,
         resolvedAt: rep.resolvedAt || undefined,
       }),
-    { label: "upsertContentReport" }
+    { optionalSchema: true, label: "upsertContentReport" }
   );
 }
 
@@ -761,7 +829,7 @@ function syncCourseToConvex(course: AcademyCourse): void {
         createdAt: course.createdAt,
         updatedAt: course.updatedAt,
       }),
-    { label: "upsertAcademyCourse" }
+    { optionalSchema: true, label: "upsertAcademyCourse" }
   );
 }
 
@@ -775,7 +843,7 @@ function syncModuleToConvex(mod: AcademyModule): void {
         description: mod.description,
         orderIndex: mod.orderIndex,
       }),
-    { label: "upsertAcademyModule" }
+    { optionalSchema: true, label: "upsertAcademyModule" }
   );
 }
 
@@ -794,7 +862,7 @@ function syncLessonToConvex(lesson: AcademyLesson): void {
         orderIndex: lesson.orderIndex,
         isFreePreview: lesson.isFreePreview,
       }),
-    { label: "upsertAcademyLesson" }
+    { optionalSchema: true, label: "upsertAcademyLesson" }
   );
 }
 
@@ -810,7 +878,7 @@ function syncEnrollmentToConvex(enr: CourseEnrollment): void {
         lastLessonId: enr.lastLessonId || undefined,
         completedAt: enr.completedAt || undefined,
       }),
-    { label: "upsertCourseEnrollment" }
+    { optionalSchema: true, label: "upsertCourseEnrollment" }
   );
 }
 
@@ -823,7 +891,7 @@ function syncLessonNoteToConvex(note: LessonNote): void {
         note: note.note,
         updatedAt: note.updatedAt,
       }),
-    { label: "upsertLessonNote" }
+    { optionalSchema: true, label: "upsertLessonNote" }
   );
 }
 
@@ -843,7 +911,7 @@ function syncLessonQuestionToConvex(q: LessonQuestion): void {
         createdAt: q.createdAt,
         answeredAt: q.answeredAt || undefined,
       }),
-    { label: "upsertLessonQuestion" }
+    { optionalSchema: true, label: "upsertLessonQuestion" }
   );
 }
 
@@ -864,7 +932,7 @@ function syncUpcomingClassToConvex(cls: UpcomingLiveClass): void {
         description: cls.description,
         createdAt: cls.createdAt,
       }),
-    { label: "upsertUpcomingClass" }
+    { optionalSchema: true, label: "upsertUpcomingClass" }
   );
 }
 
@@ -889,30 +957,37 @@ function syncStreamVideoToConvex(v: StreamVideoItem): void {
         commentsJson: JSON.stringify(v.comments || []),
         createdAt: v.createdAt,
       }),
-    { label: "upsertStreamVideo" }
+    { optionalSchema: true, label: "upsertStreamVideo" }
   );
 }
 
 function syncChallengeToConvex(ch: LearningChallenge): void {
+  const baseArgs = {
+    challengeId: ch.id,
+    title: ch.title,
+    description: ch.description,
+    type: ch.type,
+    status: ch.status,
+    accessTier: ch.accessTier,
+    xpReward: ch.xpReward,
+    badgeTitle: ch.badgeTitle,
+    startsAt: ch.startsAt,
+    endsAt: ch.endsAt,
+    questionsJson: JSON.stringify(ch.questions || []),
+    createdById: ch.createdById,
+    createdAt: ch.createdAt,
+  };
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertChallenge, {
-        challengeId: ch.id,
-        title: ch.title,
-        description: ch.description,
-        type: ch.type,
-        status: ch.status,
-        accessTier: ch.accessTier,
-        xpReward: ch.xpReward,
-        badgeTitle: ch.badgeTitle,
-        startsAt: ch.startsAt,
-        endsAt: ch.endsAt,
-        questionsJson: JSON.stringify(ch.questions || []),
-        taskChecklist: ch.taskChecklist || [],
-        createdById: ch.createdById,
-        createdAt: ch.createdAt,
-      }),
-    { label: "upsertChallenge" }
+      mutateWithLegacyFallback(
+        () =>
+          c.mutation(anyApi.platformTables.upsertChallenge, {
+            ...baseArgs,
+            taskChecklist: ch.taskChecklist || [],
+          }),
+        () => c.mutation(anyApi.platformTables.upsertChallenge, baseArgs)
+      ),
+    { optionalSchema: true, label: "upsertChallenge" }
   );
 }
 
@@ -931,7 +1006,7 @@ function syncChallengeSubmissionToConvex(sub: ChallengeSubmission): void {
         reflectionNote: sub.reflectionNote || undefined,
         submittedAt: sub.submittedAt,
       }),
-    { label: "upsertChallengeSubmission" }
+    { optionalSchema: true, label: "upsertChallengeSubmission" }
   );
 }
 
@@ -949,7 +1024,7 @@ function syncAnnouncementToConvex(ann: PlatformAnnouncement): void {
         createdByName: ann.createdByName,
         createdAt: ann.createdAt,
       }),
-    { label: "upsertAnnouncement" }
+    { optionalSchema: true, label: "upsertAnnouncement" }
   );
 }
 
@@ -972,7 +1047,7 @@ function syncPaymentTransactionToConvex(tx: PaystackTransactionRecord): void {
         verifiedAt: tx.verifiedAt || undefined,
         createdAt: tx.createdAt,
       }),
-    { label: "upsertPaymentTransaction" }
+    { optionalSchema: true, label: "upsertPaymentTransaction" }
   );
 }
 
@@ -987,99 +1062,128 @@ function syncStudentAiSessionToConvex(sess: StudentAiSession): void {
         createdAt: sess.createdAt,
         updatedAt: sess.updatedAt,
       }),
-    { label: "upsertStudentAiSession" }
+    { optionalSchema: true, label: "upsertStudentAiSession" }
   );
 }
 
 function syncCommunitySpaceToConvex(spc: CommunitySpace): void {
-  fireConvexTableWrite((c) =>
-    c.mutation(anyApi.platformTables.upsertCommunitySpace, {
-      spaceId: spc.id,
-      name: spc.name,
-      slug: spc.slug,
-      category: spc.category,
-      description: spc.description,
-      avatarUrl: spc.avatarUrl,
-      accessTier: spc.accessTier,
-      postPermission: spc.postPermission,
-      pinnedNotice: spc.pinnedNotice,
-      createdAt: spc.createdAt,
-      updatedAt: spc.updatedAt,
-    })
+  const baseArgs = {
+    spaceId: spc.id,
+    name: spc.name,
+    slug: spc.slug,
+    category: spc.category,
+    description: spc.description,
+    accessTier: spc.accessTier,
+    postPermission: spc.postPermission,
+    pinnedNotice: spc.pinnedNotice,
+    createdAt: spc.createdAt,
+    updatedAt: spc.updatedAt,
+  };
+  fireConvexTableWrite(
+    (c) =>
+      mutateWithLegacyFallback(
+        () =>
+          c.mutation(anyApi.platformTables.upsertCommunitySpace, {
+            ...baseArgs,
+            avatarUrl: spc.avatarUrl,
+          }),
+        () => c.mutation(anyApi.platformTables.upsertCommunitySpace, baseArgs)
+      ),
+    { optionalSchema: true, label: "upsertCommunitySpace" }
   );
 }
 
 function syncCommunityMessageToConvex(msg: CommunityMessage): void {
-  fireConvexTableWrite((c) =>
-    c.mutation(anyApi.platformTables.upsertCommunityMessage, {
-      messageId: msg.id,
-      spaceId: msg.spaceId,
-      userId: msg.userId,
-      userName: msg.userName,
-      userHandle: msg.userHandle,
-      userRole: msg.userRole,
-      avatarColor: msg.avatarColor,
-      avatarUrl: msg.avatarUrl,
-      text: msg.text,
-      imageUrl: msg.imageUrl,
-      videoUrl: msg.videoUrl,
-      voiceUrl: msg.voiceUrl,
-      voiceDurationSec: msg.voiceDurationSec,
-      fileName: msg.fileName,
-      fileSizeBytes: msg.fileSizeBytes,
-      replyToId: msg.replyToId,
-      replyPreviewJson: msg.replyPreview ? JSON.stringify(msg.replyPreview) : undefined,
-      reactionsJson: JSON.stringify(msg.reactions || {}),
-      repostedBy: msg.repostedBy,
-      bookmarkedBy: msg.bookmarkedBy,
-      forwardedFromJson: msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : undefined,
-      pollJson: msg.poll ? JSON.stringify(msg.poll) : undefined,
-      isPinned: msg.isPinned,
-      editedAt: msg.editedAt,
-      createdAt: msg.createdAt,
-    })
+  const coreArgs = {
+    messageId: msg.id,
+    spaceId: msg.spaceId,
+    userId: msg.userId,
+    userName: msg.userName,
+    userHandle: msg.userHandle,
+    userRole: msg.userRole,
+    avatarColor: msg.avatarColor,
+    avatarUrl: msg.avatarUrl,
+    text: msg.text,
+    imageUrl: msg.imageUrl,
+    reactionsJson: JSON.stringify(msg.reactions || {}),
+    isPinned: msg.isPinned,
+    editedAt: msg.editedAt,
+    createdAt: msg.createdAt,
+  };
+  fireConvexTableWrite(
+    (c) =>
+      mutateWithLegacyFallback(
+        () =>
+          c.mutation(anyApi.platformTables.upsertCommunityMessage, {
+            ...coreArgs,
+            videoUrl: msg.videoUrl,
+            voiceUrl: msg.voiceUrl,
+            voiceDurationSec: msg.voiceDurationSec,
+            fileName: msg.fileName,
+            fileSizeBytes: msg.fileSizeBytes,
+            replyToId: msg.replyToId,
+            replyPreviewJson: msg.replyPreview ? JSON.stringify(msg.replyPreview) : undefined,
+            repostedBy: msg.repostedBy,
+            bookmarkedBy: msg.bookmarkedBy,
+            forwardedFromJson: msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : undefined,
+            pollJson: msg.poll ? JSON.stringify(msg.poll) : undefined,
+          }),
+        () => c.mutation(anyApi.platformTables.upsertCommunityMessage, coreArgs)
+      ),
+    { optionalSchema: true, label: "upsertCommunityMessage" }
   );
 }
 
 function syncDirectThreadToConvex(thread: DirectMessageThread): void {
-  fireConvexTableWrite((c) =>
-    c.mutation(anyApi.platformTables.upsertDirectThread, {
-      threadId: thread.id,
-      participantIds: thread.participantIds,
-      subject: thread.subject,
-      department: thread.department,
-      lastMessageText: thread.lastMessageText,
-      lastMessageAt: thread.lastMessageAt,
-      unreadByUserJson: JSON.stringify(thread.unreadByUser || {}),
-      createdAt: thread.createdAt,
-    })
+  fireConvexTableWrite(
+    (c) =>
+      c.mutation(anyApi.platformTables.upsertDirectThread, {
+        threadId: thread.id,
+        participantIds: thread.participantIds,
+        subject: thread.subject,
+        department: thread.department,
+        lastMessageText: thread.lastMessageText,
+        lastMessageAt: thread.lastMessageAt,
+        unreadByUserJson: JSON.stringify(thread.unreadByUser || {}),
+        createdAt: thread.createdAt,
+      }),
+    { optionalSchema: true, label: "upsertDirectThread" }
   );
 }
 
 function syncDirectMessageToConvex(msg: DirectMessageRecord): void {
-  fireConvexTableWrite((c) =>
-    c.mutation(anyApi.platformTables.upsertDirectMessage, {
-      messageId: msg.id,
-      threadId: msg.threadId,
-      senderId: msg.senderId,
-      senderName: msg.senderName,
-      senderRole: msg.senderRole,
-      text: msg.text,
-      attachmentUrl: msg.attachmentUrl,
-      attachmentType: msg.attachmentType,
-      voiceUrl: msg.voiceUrl,
-      voiceDurationSec: msg.voiceDurationSec,
-      fileName: msg.fileName,
-      fileSizeBytes: msg.fileSizeBytes,
-      replyToId: msg.replyToId,
-      replyPreviewJson: msg.replyPreview ? JSON.stringify(msg.replyPreview) : undefined,
-      reactionsJson: msg.reactions ? JSON.stringify(msg.reactions) : undefined,
-      forwardedFromJson: msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : undefined,
-      isPinned: Boolean(msg.isPinned),
-      editedAt: msg.editedAt,
-      readBy: msg.readBy,
-      createdAt: msg.createdAt,
-    })
+  const coreArgs = {
+    messageId: msg.id,
+    threadId: msg.threadId,
+    senderId: msg.senderId,
+    senderName: msg.senderName,
+    senderRole: msg.senderRole,
+    text: msg.text,
+    attachmentUrl: msg.attachmentUrl,
+    attachmentType: msg.attachmentType,
+    readBy: msg.readBy,
+    createdAt: msg.createdAt,
+  };
+  fireConvexTableWrite(
+    (c) =>
+      mutateWithLegacyFallback(
+        () =>
+          c.mutation(anyApi.platformTables.upsertDirectMessage, {
+            ...coreArgs,
+            voiceUrl: msg.voiceUrl,
+            voiceDurationSec: msg.voiceDurationSec,
+            fileName: msg.fileName,
+            fileSizeBytes: msg.fileSizeBytes,
+            replyToId: msg.replyToId,
+            replyPreviewJson: msg.replyPreview ? JSON.stringify(msg.replyPreview) : undefined,
+            reactionsJson: msg.reactions ? JSON.stringify(msg.reactions) : undefined,
+            forwardedFromJson: msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : undefined,
+            isPinned: Boolean(msg.isPinned),
+            editedAt: msg.editedAt,
+          }),
+        () => c.mutation(anyApi.platformTables.upsertDirectMessage, coreArgs)
+      ),
+    { optionalSchema: true, label: "upsertDirectMessage" }
   );
 }
 
@@ -1183,38 +1287,49 @@ export async function initPlatformStore(): Promise<void> {
       }
 
       if (Array.isArray(tables.signals) && tables.signals.length > 0) {
-        const mappedSignals: PublishedSignalRecord[] = tables.signals.map((r) => ({
-          id: r.signalId,
-          symbol: r.symbol,
-          category: r.category,
-          direction: r.direction,
-          timeframe: r.timeframe,
-          tier: r.tier,
-          status: r.status,
-          outcomeStatus: r.outcomeStatus,
-          confidenceScore: r.confidenceScore,
-          previewSummary: r.previewSummary,
-          entryZone: r.entryZone,
-          stopLoss: r.stopLoss,
-          takeProfit1: r.takeProfit1,
-          takeProfit2: r.takeProfit2 || undefined,
-          takeProfit3: r.takeProfit3 || undefined,
-          estimatedDuration: r.estimatedDuration || undefined,
-          isLongTermSetup: Boolean(r.isLongTermSetup),
-          riskRewardRatio: r.riskRewardRatio,
-          invalidationLevel: r.invalidationLevel,
-          marketContext: r.marketContext,
-          educationalExplanation: r.educationalExplanation,
-          ictSmcEvidence: Array.isArray(r.ictSmcEvidence) ? r.ictSmcEvidence : [],
-          chartImageUrl: r.chartImageUrl || undefined,
-          createdById: r.createdById,
-          createdByName: r.createdByName,
-          approvedById: r.approvedById || undefined,
-          publishedAt: r.publishedAt || undefined,
-          comments: safeJsonParse(r.commentsJson, []),
-          createdAt: r.createdAt,
-          updatedAt: r.updatedAt,
-        }));
+        const existingById = new Map(state.signals.map((s) => [s.id, s]));
+        const mappedSignals: PublishedSignalRecord[] = tables.signals.map((r) => {
+          const snapSig = existingById.get(r.signalId);
+          const sameOrNewerSnap = Boolean(snapSig && (!r.updatedAt || snapSig.updatedAt >= r.updatedAt));
+          return {
+            id: r.signalId,
+            symbol: r.symbol,
+            category: r.category,
+            direction: r.direction,
+            timeframe: r.timeframe,
+            tier: r.tier,
+            status: r.status,
+            outcomeStatus: r.outcomeStatus,
+            confidenceScore: r.confidenceScore,
+            previewSummary: r.previewSummary,
+            entryZone: r.entryZone,
+            stopLoss: r.stopLoss,
+            takeProfit1: r.takeProfit1,
+            takeProfit2: r.takeProfit2 || undefined,
+            takeProfit3: r.takeProfit3 || (sameOrNewerSnap ? snapSig?.takeProfit3 : undefined) || undefined,
+            estimatedDuration:
+              r.estimatedDuration || (sameOrNewerSnap ? snapSig?.estimatedDuration : undefined) || undefined,
+            isLongTermSetup:
+              typeof r.isLongTermSetup === "boolean"
+                ? r.isLongTermSetup
+                : sameOrNewerSnap
+                  ? Boolean(snapSig?.isLongTermSetup)
+                  : false,
+            riskRewardRatio: r.riskRewardRatio,
+            invalidationLevel: r.invalidationLevel,
+            marketContext: r.marketContext,
+            educationalExplanation: r.educationalExplanation,
+            ictSmcEvidence: Array.isArray(r.ictSmcEvidence) ? r.ictSmcEvidence : [],
+            chartImageUrl: r.chartImageUrl || (sameOrNewerSnap ? snapSig?.chartImageUrl : undefined) || undefined,
+            createdById: r.createdById,
+            createdByName: r.createdByName,
+            approvedById: r.approvedById || undefined,
+            publishedAt: r.publishedAt || undefined,
+            comments: safeJsonParse(r.commentsJson, []),
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+          };
+        });
         state.signals = preferRemoteById(state.signals, mappedSignals);
       }
 
@@ -1876,7 +1991,10 @@ export function deleteAdminSignal(actingUser: UserProfile, signalId: string): bo
   if (idx < 0) return false;
   state.signals.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteSignal, { signalId }));
+  fireConvexTableWrite(
+    (c) => c.mutation(anyApi.platformTables.deleteSignal, { signalId }),
+    { optionalSchema: true, label: "deleteSignal" }
+  );
   emitPlatformEvent({ type: "signal:updated", signalId, action: "deleted" });
   return true;
 }
@@ -1917,6 +2035,7 @@ export function addSignalComment(
   });
   sig.updatedAt = new Date().toISOString();
   savePlatformState();
+  syncSignalToConvex(sig);
   emitPlatformEvent({ type: "signal:updated", signalId: sig.id, action: "updated" });
   return sanitizeSignalForUser(sig, hasPremium);
 }
