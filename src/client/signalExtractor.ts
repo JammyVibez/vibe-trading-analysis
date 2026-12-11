@@ -18,6 +18,9 @@ export interface AdminSignalDraft {
   stopLoss: string;
   takeProfit1: string;
   takeProfit2: string;
+  takeProfit3?: string;
+  estimatedDuration?: string;
+  isLongTermSetup?: boolean;
   riskRewardRatio: string;
   invalidationLevel: string;
   previewSummary: string;
@@ -58,7 +61,7 @@ export function buildSignalDraftFromBrief(
 ): AdminSignalDraft {
   const parts = brief.symbolAndTimeframe.split(/[\s—·-]+/).filter(Boolean);
   const symbol = cleanSymbol(quant?.symbol || parts[0] || "BTCUSDT");
-  const timeframe = (quant?.timeframe || parts[1] || "4h").toLowerCase();
+  const timeframe = (quant?.timeframe || parts[1] || "1h").toLowerCase();
   const isWait = brief.suggestedAction === "Wait";
   const direction: "BUY" | "SELL" =
     brief.suggestedAction === "Sell"
@@ -81,12 +84,17 @@ export function buildSignalDraftFromBrief(
     confidenceScore,
     entryZone: brief.howToPlaceTrade.entryZone || "Confirm entry on LTF BOS",
     stopLoss: brief.howToPlaceTrade.stopLossOrder || brief.keyLevels.invalidation || "Invalidation level",
-    takeProfit1: brief.howToPlaceTrade.takeProfitOrder || "Liquidity Draw TP1",
+    takeProfit1: brief.howToPlaceTrade.takeProfit1 || brief.howToPlaceTrade.takeProfitOrder || "Liquidity Draw TP1",
     takeProfit2:
+      brief.howToPlaceTrade.takeProfit2 ||
       (direction === "BUY" ? brief.keyLevels.resistance : brief.keyLevels.support)
         ?.split(/[,;\n|]+/)
         .map((s) => s.trim())
-        .filter((s) => s && s !== brief.howToPlaceTrade.takeProfitOrder)[0] || "",
+        .filter((s) => s && s !== brief.howToPlaceTrade.takeProfitOrder)[0] ||
+      "",
+    takeProfit3: brief.howToPlaceTrade.takeProfit3 || "",
+    estimatedDuration: brief.holdingPeriod?.approximateDuration || "",
+    isLongTermSetup: Boolean(brief.holdingPeriod?.isLongTermSetup || brief.holdingPeriod?.type === "Long-Term Setup"),
     riskRewardRatio: brief.riskRewardCheck.ratio || "1:2.0",
     invalidationLevel: brief.keyLevels.invalidation || brief.howToPlaceTrade.stopLossOrder || "",
     previewSummary: (brief.summary || `${symbol} ${timeframe.toUpperCase()} setup`).slice(0, 220),
@@ -117,7 +125,7 @@ export function buildSignalDraftFromIctSetup(
   report?: Partial<IctAnalysisReport>
 ): AdminSignalDraft {
   const symbol = cleanSymbol(setup.instrument || report?.symbol || "BTCUSDT");
-  const timeframe = (setup.timeframe || report?.timeframe || "4h").toLowerCase();
+  const timeframe = (setup.timeframe || report?.timeframe || "1h").toLowerCase();
   const isWait = setup.action === "NO TRADE";
   const direction: "BUY" | "SELL" =
     setup.action === "SELL"
@@ -132,6 +140,7 @@ export function buildSignalDraftFromIctSetup(
   const entryHigh = setup.entryZone?.high;
   const tp1 = setup.takeProfit1 !== null ? String(setup.takeProfit1) : "";
   const tp2 = setup.takeProfit2 !== null ? String(setup.takeProfit2) : "";
+  const tp3 = setup.takeProfit3 !== null && setup.takeProfit3 !== undefined ? String(setup.takeProfit3) : "";
   const sl = setup.stopLoss !== null ? String(setup.stopLoss) : "";
 
   const rrString =
@@ -150,6 +159,9 @@ export function buildSignalDraftFromIctSetup(
     stopLoss: sl || String(setup.keyInvalidationLevel ?? ""),
     takeProfit1: tp1 || "Liquidity Target 1",
     takeProfit2: tp2,
+    takeProfit3: tp3,
+    estimatedDuration: setup.estimatedDuration || "",
+    isLongTermSetup: Boolean(setup.isLongTermSetup),
     riskRewardRatio: rrString,
     invalidationLevel: setup.keyInvalidationLevel !== null ? String(setup.keyInvalidationLevel) : sl,
     previewSummary: `${symbol} ${timeframe.toUpperCase()} ${setup.setupType || "ICT/SMC"} · HTF ${setup.higherTimeframeBias}`.slice(

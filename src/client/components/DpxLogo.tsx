@@ -77,13 +77,11 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
     return (
       <div className="inline-flex flex-col items-center text-center select-none">
         <div className={`${boxSize} flex items-center justify-center mb-1.5`}>{svgIcon}</div>
-        <div
-          className={`${textSize} font-display font-bold bg-gradient-to-b from-[#5EEAD4] via-[#17C6B8] to-[#0B847A] bg-clip-text text-transparent`}
-        >
+        <div className={`${textSize} font-display font-bold text-[#0A7E74] dark:text-[#17C6B8]`}>
           DPX
         </div>
         {showSubtitle && (
-          <div className="mt-1 text-xs sm:text-sm font-medium text-[#5C6472] dark:text-[#8B93A1]">
+          <div className="mt-1 text-xs sm:text-sm font-medium text-[#5A6270] dark:text-[#8D95A3]">
             {subtitle}
           </div>
         )}
@@ -94,7 +92,7 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
   return (
     <div className="inline-flex items-center gap-2.5 shrink-0 select-none min-w-0">
       <div
-        className={`${boxSize} rounded-xl bg-[#0D1016] dark:bg-[#0E1014] border border-[#17C6B8]/30 flex items-center justify-center p-1.5 shadow-xs shrink-0`}
+        className={`${boxSize} rounded-lg bg-[#0D1015] border border-[#1E242E] flex items-center justify-center p-1.5 shrink-0`}
       >
         {svgIcon}
       </div>
@@ -102,15 +100,15 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
       {!compact && (
         <div className="leading-tight min-w-0">
           <div
-            className={`${textSize} font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] flex items-center gap-1.5 whitespace-nowrap`}
+            className={`${textSize} font-display font-bold text-[#0D1016] dark:text-[#F3F5F8] flex items-center gap-1.5 whitespace-nowrap`}
           >
-            <span className="text-[#0B847A] dark:text-[#17C6B8]">DPX</span>
-            <span className="font-semibold text-[#5C6472] dark:text-[#8B93A1] text-xs sm:text-sm hidden min-[420px]:inline">
+            <span className="text-[#0A7E74] dark:text-[#17C6B8]">DPX</span>
+            <span className="font-medium text-[#5A6270] dark:text-[#8D95A3] text-xs sm:text-sm hidden min-[420px]:inline">
               Academy &amp; Signals
             </span>
           </div>
           {showSubtitle && (
-            <div className="text-[11px] font-medium text-[#0B847A] dark:text-[#17C6B8] whitespace-nowrap truncate">
+            <div className="text-[11px] font-medium text-[#5A6270] dark:text-[#8D95A3] whitespace-nowrap truncate">
               {subtitle}
             </div>
           )}

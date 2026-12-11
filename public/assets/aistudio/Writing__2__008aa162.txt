@@ -1,0 +1,298 @@
+DPX — GLOBAL MARKET NEWS & AI ECONOMIC EVENT INTELLIGENCE
+
+Add a new feature to the existing DPX platform that fetches, verifies, analyses and displays real-time financial market news across multiple asset classes.
+
+The feature should cover:
+
+- Forex.
+- Cryptocurrency.
+- Stocks and equities.
+- Commodities.
+- Global financial markets.
+- Central bank announcements.
+- Economic indicators.
+- Major geopolitical and macroeconomic developments.
+
+1. GLOBAL MARKET NEWS
+
+Build a dedicated DPX Market News section.
+
+Automatically fetch genuine financial news from reliable, established and verifiable sources.
+
+News sources should include reputable financial publications, official central bank websites, government economic agencies, stock exchanges and recognised cryptocurrency news providers.
+
+Examples include:
+
+- Reuters.
+- Bloomberg.
+- Financial Times.
+- CNBC.
+- MarketWatch.
+- CoinDesk.
+- Cointelegraph.
+- Federal Reserve.
+- European Central Bank.
+- Bank of England.
+- U.S. Bureau of Labor Statistics.
+- U.S. Bureau of Economic Analysis.
+
+Requirements:
+
+- Fetch actual published news.
+- Display the original headline.
+- Show the publication and author where available.
+- Display publication date and time.
+- Include the original source attribution.
+- Provide a link to the original article.
+- Categorise news by asset class.
+- Allow users to filter by Forex, Crypto, Stocks and Commodities.
+- Display breaking news and major market developments.
+- Automatically refresh news.
+- Prevent duplicate articles.
+- Clearly distinguish original reporting from aggregated news.
+
+Never generate fictional news or fabricate headlines, sources, publication dates or URLs.
+
+If a news provider is unavailable, clearly indicate that rather than displaying fabricated information.
+
+2. PREMIUM MARKET NEWS ACCESS
+
+Make the DPX Market News feature accessible to users according to their membership permissions.
+
+Free users can see the news section and selected news previews.
+
+Premium members can access the complete market news experience, including:
+
+- Full news feed.
+- Advanced filtering.
+- AI-powered news summaries.
+- Market impact explanations.
+- Economic event analysis.
+- Important market alerts.
+
+3. ECONOMIC CALENDAR
+
+Add a dedicated Economic Calendar covering major global economic events.
+
+Include important releases such as:
+
+- CPI — Consumer Price Index.
+- Core CPI.
+- NFP — Non-Farm Payrolls.
+- Unemployment Rate.
+- FOMC Interest Rate Decisions.
+- Federal Reserve Speeches.
+- GDP.
+- PPI.
+- Retail Sales.
+- PMI.
+- Central Bank Interest Rate Decisions.
+- Other major economic releases.
+
+For every event, display:
+
+- Event name.
+- Country.
+- Currency affected.
+- Date and time.
+- Previous reading.
+- Forecast reading.
+- Actual reading once released.
+- Importance level.
+- Official source.
+
+Display upcoming events, live releases and historical results.
+
+Use accurate timestamps and automatically convert event times to the user's local timezone.
+
+4. CPI & NFP AI MARKET INTELLIGENCE
+
+Add an AI-powered economic news analysis system.
+
+The system should automatically monitor important economic releases, particularly CPI and NFP.
+
+When a major release becomes available:
+
+1. Fetch the actual economic result from a reliable source.
+2. Compare the actual figure against the forecast and previous reading.
+3. Analyse whether the result is stronger or weaker than expectations.
+4. Evaluate the potential implications for the affected currencies and markets.
+5. Cross-check relevant market data.
+6. Analyse possible bullish and bearish market scenarios.
+7. Identify potentially affected Forex pairs, cryptocurrencies, stocks and other relevant instruments.
+8. Generate an AI-powered market intelligence report.
+
+The analysis should consider:
+
+- Actual versus forecast.
+- Previous economic reading.
+- Inflation trends.
+- Employment conditions.
+- Central bank policy expectations.
+- Market expectations.
+- Dollar strength or weakness.
+- Relevant asset correlations.
+- Current market structure.
+- ICT and SMC technical confluence.
+- Existing market volatility.
+
+Do not assume that a higher CPI or NFP figure automatically means a currency will strengthen or weaken.
+
+Analyse the complete economic context and the market's expectations.
+
+5. AI BULLISH & BEARISH MARKET SCENARIOS
+
+For relevant economic events, generate structured market scenarios.
+
+Each analysis should include:
+
+- Economic event.
+- Actual result.
+- Forecast.
+- Previous result.
+- Overall economic interpretation.
+- Potential bullish instruments.
+- Potential bearish instruments.
+- Market reasoning.
+- Technical confirmation.
+- Relevant support and resistance.
+- Invalidation conditions.
+- Analysis timestamp.
+
+Where evidence supports a directional setup, the system may generate a proposed trade signal containing:
+
+- Instrument.
+- BUY or SELL direction.
+- Proposed entry.
+- Stop Loss.
+- Take Profit.
+- Risk/reward ratio.
+- Supporting economic evidence.
+- Supporting technical evidence.
+- Signal confidence and its meaning.
+- Conditions that invalidate the setup.
+
+If the economic data is contradictory, market reactions are unclear, or technical confirmation is missing, return:
+
+NO TRADE — INSUFFICIENT CONFIRMATION.
+
+Do not force bullish or bearish signals simply because an economic release has occurred.
+
+6. PREMIUM ECONOMIC EVENT ALERTS
+
+Create a dedicated notification system for Premium members.
+
+Send alerts for:
+
+- Upcoming CPI releases.
+- Upcoming NFP releases.
+- Major FOMC announcements.
+- Important interest rate decisions.
+- Breaking economic news.
+- Newly published AI economic analysis.
+- Approved economic-event signals.
+
+Example notification:
+
+DPX ECONOMIC ALERT
+
+Event: US CPI Release
+
+Currency: USD
+
+Status: Actual data released.
+
+AI Analysis: Market conditions indicate potential USD weakness, subject to price confirmation.
+
+Affected Instruments: Relevant USD pairs.
+
+Open DPX to view the complete analysis.
+
+Notifications should support:
+
+- In-app notifications.
+- Push notifications where configured.
+- Email notifications where enabled.
+
+Allow users to manage their notification preferences.
+
+7. ADMIN CONTROL CENTRE
+
+Integrate the new feature into the existing Admin Console.
+
+Administrators should be able to:
+
+- Monitor incoming news.
+- View economic calendar events.
+- Review AI economic analysis.
+- View bullish and bearish scenarios.
+- Review proposed economic-event signals.
+- Approve or reject proposed signals.
+- Publish approved analysis to Premium members.
+- Send urgent market alerts.
+- Manage news sources.
+- Configure economic event notifications.
+- View alert delivery history.
+
+AI-generated economic analysis must not automatically become an official DPX signal without the required administrative approval.
+
+8. STUDENT EXPERIENCE
+
+Add the following sections to the student application:
+
+- Market News.
+- Economic Calendar.
+- Breaking News.
+- AI Market Intelligence.
+- Economic Event Analysis.
+- Premium Alerts.
+
+Make the interface consistent with DPX's existing premium design system.
+
+Use clean news cards, clear market indicators, attractive event timelines and readable analysis layouts.
+
+9. DATA ACCURACY AND RELIABILITY
+
+This is a critical requirement.
+
+- Use genuine financial news APIs and official economic data sources.
+- Never fabricate news or economic figures.
+- Preserve original source attribution.
+- Store publication timestamps.
+- Display the latest successful data update.
+- Detect stale data.
+- Handle API failures gracefully.
+- Avoid duplicate news.
+- Validate economic data before analysis.
+- Distinguish confirmed data from forecasts and estimates.
+- Never present AI interpretations as confirmed market outcomes.
+
+All AI-generated market analysis must be clearly identified as AI-generated.
+
+10. CONVEX DATABASE INTEGRATION
+
+Persist the feature's data using the existing Convex database infrastructure.
+
+Store:
+
+- News articles.
+- News sources.
+- Economic calendar events.
+- Economic release results.
+- AI analysis reports.
+- Proposed signals.
+- Approved signals.
+- User notification preferences.
+- Alert delivery records.
+
+Ensure the data remains available after page refreshes and across user sessions.
+
+Do not use temporary frontend state as the permanent storage mechanism.
+
+FINAL REQUIREMENT
+
+Integrate this feature into the existing DPX application without removing or breaking existing functionality.
+
+Preserve the existing AI analysis engine, ICT/SMC capabilities, chart vision, backtester, Paper Journal, authentication, membership system and admin permissions.
+
+Build this as a complete DPX Global Market Intelligence system, not merely a basic news feed.

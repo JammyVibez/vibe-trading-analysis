@@ -16,6 +16,7 @@ import {
   FileText,
   Film,
   FlaskConical,
+  Globe,
   History,
   ImagePlus,
   Loader2,
@@ -29,7 +30,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Trophy,
   UserX,
@@ -58,7 +58,9 @@ import {
   AdminSignalRecord,
   AdminUserSummary,
   AgentSession,
+  AiEconomicAnalysisView,
   AiProviderStatusResponse,
+  AlertDeliveryRecordView,
   CommunityMessageView,
   CommunityPostPermission,
   CommunitySpaceView,
@@ -66,14 +68,18 @@ import {
   ContentReportView,
   DirectMessageView,
   DirectThreadView,
+  EconomicCalendarEventView,
+  EconomicEventImpact,
   HybridBrief,
   LearningChallengeView,
   LiveReadinessReport,
   MemoryStorageStatus,
+  NewsSourceStatus,
   PaperWalletState,
   PaystackTransactionView,
   PlatformAnnouncementView,
   PlatformViewTab,
+  ProposedEconomicSignalView,
   StreamVideoView,
   TradingMemory,
   UpcomingClassItem,
@@ -98,6 +104,7 @@ export interface AdminViewProps {
   storageStatus: MemoryStorageStatus | null;
   aiProvidersStatus: AiProviderStatusResponse | null;
   ictFocusTarget: { symbol: string; timeframe: string; key: number } | null;
+  radarComposerDraft?: { key: number; draft: AdminSignalDraft } | null;
   onCreateSession: () => Promise<void>;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string, e: React.MouseEvent) => Promise<void>;
@@ -119,6 +126,7 @@ type AdminModuleTab =
   | "overview"
   | "ai_studio"
   | "signals"
+  | "market_intel"
   | "academy"
   | "moderation"
   | "support_inbox"
@@ -149,6 +157,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   storageStatus,
   aiProvidersStatus,
   ictFocusTarget,
+  radarComposerDraft,
   onCreateSession,
   onSelectSession,
   onDeleteSession,
@@ -198,13 +207,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [sigSymbol, setSigSymbol] = useState("BTCUSDT");
   const [sigCategory, setSigCategory] = useState<AdminSignalRecord["category"]>("Crypto");
   const [sigDirection, setSigDirection] = useState<"BUY" | "SELL">("BUY");
-  const [sigTimeframe, setSigTimeframe] = useState("4h");
+  const [sigTimeframe, setSigTimeframe] = useState("1h");
   const [sigTier, setSigTier] = useState<"free" | "premium">("premium");
   const [sigConfidence, setSigConfidence] = useState(82);
   const [sigEntry, setSigEntry] = useState("");
   const [sigSl, setSigSl] = useState("");
   const [sigTp1, setSigTp1] = useState("");
   const [sigTp2, setSigTp2] = useState("");
+  const [sigTp3, setSigTp3] = useState("");
+  const [sigDuration, setSigDuration] = useState("1–4 hours");
+  const [sigIsLongTerm, setSigIsLongTerm] = useState(false);
   const [sigRr, setSigRr] = useState("1:2.5");
   const [sigInvalidation, setSigInvalidation] = useState("");
   const [sigSummary, setSigSummary] = useState("");
@@ -322,6 +334,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [mediaSearch, setMediaSearch] = useState("");
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
 
+  // Market Intelligence Control Console
+  const [miLastSync, setMiLastSync] = useState<string | undefined>(undefined);
+  const [miSources, setMiSources] = useState<NewsSourceStatus[]>([]);
+  const [miArticlesCount, setMiArticlesCount] = useState(0);
+  const [miBreakingCount, setMiBreakingCount] = useState(0);
+  const [miCalendarEvents, setMiCalendarEvents] = useState<EconomicCalendarEventView[]>([]);
+  const [miAnalyses, setMiAnalyses] = useState<AiEconomicAnalysisView[]>([]);
+  const [miProposals, setMiProposals] = useState<ProposedEconomicSignalView[]>([]);
+  const [miDeliveries, setMiDeliveries] = useState<AlertDeliveryRecordView[]>([]);
+  const [miSyncing, setMiSyncing] = useState(false);
+  const [miAnalyzingEventId, setMiAnalyzingEventId] = useState<string | null>(null);
+  const [miActualDrafts, setMiActualDrafts] = useState<Record<string, string>>({});
+  const [miBusyActionId, setMiBusyActionId] = useState<string | null>(null);
+  // New verified calendar event form
+  const [newEvTitle, setNewEvTitle] = useState("");
+  const [newEvCurrency, setNewEvCurrency] = useState("USD");
+  const [newEvImpact, setNewEvImpact] = useState<EconomicEventImpact>("High");
+  const [newEvDateUtc, setNewEvDateUtc] = useState("");
+  const [newEvPrev, setNewEvPrev] = useState("");
+  const [newEvForecast, setNewEvForecast] = useState("");
+  const [newEvActual, setNewEvActual] = useState("");
+  const [newEvSourceUrl, setNewEvSourceUrl] = useState("");
+  // Urgent alert broadcast form
+  const [alertTitle, setAlertTitle] = useState("");
+  const [alertSymbol, setAlertSymbol] = useState("USD");
+  const [alertTriggerKind, setAlertTriggerKind] = useState("breaking_news");
+  const [alertTier, setAlertTier] = useState<"premium" | "all">("premium");
+  const [alertMessage, setAlertMessage] = useState("");
+
   // Integration readiness
   const [paystackConfigured, setPaystackConfigured] = useState<boolean | null>(null);
   const [resendConfigured, setResendConfigured] = useState<boolean | null>(null);
@@ -353,6 +394,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
         fetchJsonWithWarmup<{ notes: UserNoteView[] }>("/api/admin/notes"),
         fetchJsonWithWarmup<{ messages: CommunityMessageView[] }>("/api/admin/community/messages"),
         fetchJsonWithWarmup<{ spaces: CommunitySpaceView[] }>("/api/community/spaces"),
+        fetchJsonWithWarmup<{
+          lastSuccessfulSyncAt?: string;
+          sources?: NewsSourceStatus[];
+          articlesCount?: number;
+          breakingCount?: number;
+          calendarEvents?: EconomicCalendarEventView[];
+          analyses?: AiEconomicAnalysisView[];
+          proposedSignals?: ProposedEconomicSignalView[];
+          deliveryRecords?: AlertDeliveryRecordView[];
+        }>("/api/admin/market-intelligence/overview"),
       ]);
 
       const unwrap = <T,>(idx: number) => {
@@ -376,6 +427,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const admNotesRes = unwrap<{ notes: UserNoteView[] }>(13);
       const admCommRes = unwrap<{ messages: CommunityMessageView[] }>(14);
       const spRes = unwrap<{ spaces: CommunitySpaceView[] }>(15);
+      const miRes = unwrap<{
+        lastSuccessfulSyncAt?: string;
+        sources?: NewsSourceStatus[];
+        articlesCount?: number;
+        breakingCount?: number;
+        calendarEvents?: EconomicCalendarEventView[];
+        analyses?: AiEconomicAnalysisView[];
+        proposedSignals?: ProposedEconomicSignalView[];
+        deliveryRecords?: AlertDeliveryRecordView[];
+      }>(16);
 
       if (ovRes?.ok && Array.isArray(ovRes.data?.users)) {
         setOverview(ovRes.data);
@@ -422,6 +483,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
       }
       if (spRes?.ok && Array.isArray(spRes.data?.spaces)) {
         setCommunitySpaces(spRes.data.spaces);
+      }
+      if (miRes?.ok && miRes.data) {
+        setMiLastSync(miRes.data.lastSuccessfulSyncAt);
+        setMiSources(miRes.data.sources || []);
+        setMiArticlesCount(Number(miRes.data.articlesCount) || 0);
+        setMiBreakingCount(Number(miRes.data.breakingCount) || 0);
+        setMiCalendarEvents(miRes.data.calendarEvents || []);
+        setMiAnalyses(miRes.data.analyses || []);
+        setMiProposals(miRes.data.proposedSignals || []);
+        setMiDeliveries(miRes.data.deliveryRecords || []);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -502,13 +573,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigSymbol("BTCUSDT");
     setSigCategory("Crypto");
     setSigDirection("BUY");
-    setSigTimeframe("4h");
+    setSigTimeframe("1h");
     setSigTier("premium");
     setSigConfidence(82);
     setSigEntry("");
     setSigSl("");
     setSigTp1("");
     setSigTp2("");
+    setSigTp3("");
+    setSigDuration("1–4 hours");
+    setSigIsLongTerm(false);
     setSigRr("1:2.5");
     setSigInvalidation("");
     setSigSummary("");
@@ -538,6 +612,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         stopLoss: sigSl,
         takeProfit1: sigTp1,
         takeProfit2: sigTp2,
+        takeProfit3: sigTp3 || undefined,
+        estimatedDuration: sigDuration || undefined,
+        isLongTermSetup: sigIsLongTerm,
         riskRewardRatio: sigRr,
         invalidationLevel: sigInvalidation || sigSl,
         previewSummary: sigSummary,
@@ -597,6 +674,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigSl(draft.stopLoss);
     setSigTp1(draft.takeProfit1);
     setSigTp2(draft.takeProfit2);
+    setSigTp3(draft.takeProfit3 || "");
+    setSigDuration(draft.estimatedDuration || "1–4 hours");
+    setSigIsLongTerm(Boolean(draft.isLongTermSetup));
     setSigRr(draft.riskRewardRatio || "1:2.0");
     setSigInvalidation(draft.invalidationLevel);
     setSigSummary(draft.previewSummary);
@@ -607,6 +687,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setModuleTab("signals");
     flashNotice(`Imported ${draft.symbol} setup from ${draft.sourceLabel} into Signals CMS.`);
   };
+
+  useEffect(() => {
+    if (!radarComposerDraft?.draft) return;
+    applyDraftToSignalsCms(radarComposerDraft.draft);
+  }, [radarComposerDraft?.key]);
 
   const openQuickSignalModal = (draft: AdminSignalDraft) => {
     setQuickSignalDraft(draft);
@@ -633,6 +718,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         stopLoss: quickSignalDraft.stopLoss,
         takeProfit1: quickSignalDraft.takeProfit1,
         takeProfit2: quickSignalDraft.takeProfit2,
+        takeProfit3: quickSignalDraft.takeProfit3 || undefined,
+        estimatedDuration: quickSignalDraft.estimatedDuration || undefined,
+        isLongTermSetup: Boolean(quickSignalDraft.isLongTermSetup),
         riskRewardRatio: quickSignalDraft.riskRewardRatio,
         invalidationLevel: quickSignalDraft.invalidationLevel || quickSignalDraft.stopLoss,
         previewSummary: quickSignalDraft.previewSummary,
@@ -1355,6 +1443,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
     },
     { id: "ai_studio", label: "Private AI Studio", icon: CandlestickChart, execOnly: true },
     { id: "signals", label: "Signals CMS", icon: Radio, badge: signals.length },
+    {
+      id: "market_intel",
+      label: "Market Intel",
+      icon: Globe,
+      badge: miProposals.filter((p) => p.approvalStatus === "pending_review").length,
+    },
     { id: "academy", label: "Academy & Classes", icon: BookOpen, badge: courses.length },
     {
       id: "moderation",
@@ -1552,7 +1646,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
               >
                 <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-dpx-teal" />
+                  <Brain className="w-4 h-4 text-dpx-teal" />
                   Open Private AI Signal Generator
                 </div>
                 <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
@@ -1928,12 +2022,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="text-[11px] text-neutral-500 block mb-1">Timeframe</label>
+                <label className="text-[11px] text-neutral-500 block mb-1">Timeframe (15m / 1h / 4h)</label>
                 <input
                   type="text"
                   value={sigTimeframe}
                   onChange={(e) => setSigTimeframe(e.target.value)}
-                  placeholder="4h"
+                  placeholder="1h"
                   className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
                 />
               </div>
@@ -1990,13 +2084,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-[11px] text-neutral-500 block mb-1">Take Profit 2 (opt)</label>
+                <label className="text-[11px] text-neutral-500 block mb-1">Take Profit 2</label>
                 <input
                   type="text"
                   value={sigTp2}
                   onChange={(e) => setSigTp2(e.target.value)}
                   placeholder="104,200"
                   className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Take Profit 3</label>
+                <input
+                  type="text"
+                  value={sigTp3}
+                  onChange={(e) => setSigTp3(e.target.value)}
+                  placeholder="105,000"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-neutral-500 block mb-1">Estimated Duration</label>
+                <input
+                  type="text"
+                  value={sigDuration}
+                  onChange={(e) => setSigDuration(e.target.value)}
+                  placeholder="1–4 hours (or 10–30 min)"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
                 />
               </div>
               <div>
@@ -2015,9 +2129,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="text"
                   value={sigInvalidation}
                   onChange={(e) => setSigInvalidation(e.target.value)}
-                  placeholder="4H close below 101,750"
+                  placeholder="1H close below 101,750"
                   className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
                 />
+              </div>
+              <div className="sm:col-span-2 flex items-center gap-2 pt-1">
+                <input
+                  id="sig-long-term-toggle"
+                  type="checkbox"
+                  checked={sigIsLongTerm}
+                  onChange={(e) => setSigIsLongTerm(e.target.checked)}
+                  className="w-4 h-4 accent-amber-500 cursor-pointer"
+                />
+                <label htmlFor="sig-long-term-toggle" className="text-[11px] text-neutral-600 dark:text-neutral-300 cursor-pointer">
+                  Label as <span className="font-semibold text-amber-500">Long-Term Setup (&gt;4 hours)</span>
+                </label>
               </div>
             </div>
 
@@ -2161,7 +2287,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </span>
                       <span className="text-[11px] text-neutral-500 uppercase">
                         {sig.timeframe} · {sig.category} · {sig.tier}
+                        {sig.estimatedDuration ? ` · ${sig.estimatedDuration}` : ""}
                       </span>
+                      {sig.isLongTermSetup && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-500 font-semibold text-[10px]">
+                          Long-Term Setup (&gt;4h)
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
@@ -2172,10 +2304,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </span>
                     </div>
                   </div>
-                  <div className="grid grid-cols-4 gap-2 font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
                     <div>Entry: {sig.entryZone}</div>
                     <div>SL: {sig.stopLoss}</div>
                     <div>TP1: {sig.takeProfit1}</div>
+                    <div>TP2: {sig.takeProfit2 || "—"}</div>
+                    <div>TP3: {sig.takeProfit3 || "—"}</div>
                     <div>R:R: {sig.riskRewardRatio}</div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -2221,6 +2355,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         setSigSl(sig.stopLoss);
                         setSigTp1(sig.takeProfit1);
                         setSigTp2(sig.takeProfit2 || "");
+                        setSigTp3(sig.takeProfit3 || "");
+                        setSigDuration(sig.estimatedDuration || "1–4 hours");
+                        setSigIsLongTerm(Boolean(sig.isLongTermSetup));
                         setSigRr(sig.riskRewardRatio);
                         setSigInvalidation(sig.invalidationLevel);
                         setSigSummary(sig.previewSummary);
@@ -4145,6 +4282,582 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
+      {/* MODULE: MARKET INTELLIGENCE & MACRO AI CONTROL CONSOLE */}
+      {moduleTab === "market_intel" && (
+        <div className="space-y-5">
+          {/* Top Sync & Summary Bar */}
+          <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-dpx-teal font-bold">
+                <Globe className="w-3.5 h-3.5" />
+                DPX News, Economic Calendar &amp; Macro AI Approval Queue
+              </div>
+              <h2 className="text-base font-display font-bold text-neutral-950 dark:text-white">
+                {miArticlesCount} Verified Headlines ({miBreakingCount} Breaking) · {miCalendarEvents.length} Calendar Events
+              </h2>
+              <p className="text-[11px] text-neutral-500 font-mono">
+                Last Sync: {miLastSync ? new Date(miLastSync).toUTCString() : "Pending"} · Pending AI Proposals:{" "}
+                {miProposals.filter((p) => p.approvalStatus === "pending_review").length}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={miSyncing}
+              onClick={async () => {
+                setMiSyncing(true);
+                setError(null);
+                try {
+                  const res = await apiRequest<{
+                    syncResult: { articlesAdded: number; eventsSynced: number; errors: string[] };
+                    overview: {
+                      lastSuccessfulSyncAt?: string;
+                      sources?: NewsSourceStatus[];
+                      articlesCount?: number;
+                      breakingCount?: number;
+                      calendarEvents?: EconomicCalendarEventView[];
+                      analyses?: AiEconomicAnalysisView[];
+                      proposedSignals?: ProposedEconomicSignalView[];
+                      deliveryRecords?: AlertDeliveryRecordView[];
+                    };
+                  }>("/api/admin/market-intelligence/sync", "POST");
+                  setMiLastSync(res.overview.lastSuccessfulSyncAt);
+                  setMiSources(res.overview.sources || []);
+                  setMiArticlesCount(Number(res.overview.articlesCount) || 0);
+                  setMiBreakingCount(Number(res.overview.breakingCount) || 0);
+                  setMiCalendarEvents(res.overview.calendarEvents || []);
+                  setMiAnalyses(res.overview.analyses || []);
+                  setMiProposals(res.overview.proposedSignals || []);
+                  setMiDeliveries(res.overview.deliveryRecords || []);
+                  flashNotice(
+                    `Synced ${res.syncResult.articlesAdded} new headlines & ${res.syncResult.eventsSynced} calendar prints.`
+                  );
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setMiSyncing(false);
+                }
+              }}
+              className="min-h-[40px] px-4 rounded-xl bg-dpx-teal text-black font-bold text-xs inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              {miSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              {miSyncing ? "Syncing Live Feeds..." : "Sync Live Feeds & Calendar"}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Column: AI Proposals Approval Queue + Event AI Trigger */}
+            <div className="lg:col-span-7 space-y-5">
+              {/* Pending & Published AI Analyses + Proposed Signals */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-2">
+                  <Brain className="w-4 h-4 text-dpx-teal" />
+                  AI Economic Analyses &amp; Proposed Signals ({miAnalyses.length})
+                </h3>
+                {miAnalyses.length === 0 ? (
+                  <p className="text-xs text-neutral-500 py-4">
+                    No CPI, NFP, or FOMC AI analyses generated yet. Enter a verified actual value on a calendar event below and click Run AI Analysis.
+                  </p>
+                ) : (
+                  <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
+                    {miAnalyses.map((an) => {
+                      const prop =
+                        an.proposedSignal ||
+                        miProposals.find((p) => p.id === an.proposedSignalId) ||
+                        null;
+                      return (
+                        <div
+                          key={an.id}
+                          className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/50 p-3.5 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-bold text-neutral-950 dark:text-white">
+                                {an.eventTitle} ({an.currency} · {an.category})
+                              </div>
+                              <div className="text-[11px] font-mono text-neutral-500">
+                                Actual: {an.actualValue || "Pending"} · Fcst: {an.forecastValue || "—"} · Prev: {an.previousValue || "—"}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
+                                an.status === "published"
+                                  ? "bg-emerald-500/15 text-emerald-500"
+                                  : "bg-amber-500/15 text-amber-500"
+                              }`}
+                            >
+                              {an.status === "published" ? "Published to Premium" : "Draft Pending Review"}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                            {an.overallInterpretation}
+                          </p>
+
+                          {prop && (
+                            <div className="rounded-lg border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-2.5 space-y-1.5 text-[11px] font-mono">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-bold text-neutral-950 dark:text-white">
+                                  Proposed: {prop.symbol} {prop.direction} ({prop.timeframe} · {prop.estimatedDuration})
+                                  {prop.isLongTermSetup ? " [Long-Term >4h]" : ""}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded uppercase text-[10px] font-bold ${
+                                    prop.approvalStatus === "approved_published"
+                                      ? "bg-emerald-500/15 text-emerald-500"
+                                      : prop.approvalStatus === "rejected"
+                                        ? "bg-rose-500/15 text-rose-500"
+                                        : prop.approvalStatus === "no_trade"
+                                          ? "bg-neutral-200 dark:bg-neutral-800 text-neutral-500"
+                                          : "bg-amber-500/15 text-amber-500"
+                                  }`}
+                                >
+                                  {prop.approvalStatus.replace(/_/g, " ")}
+                                </span>
+                              </div>
+                              {prop.direction !== "NO TRADE" && (
+                                <div className="text-neutral-600 dark:text-neutral-300">
+                                  Entry {prop.entryZone} · SL {prop.stopLoss} · TP1 {prop.takeProfit1} · TP2 {prop.takeProfit2} · TP3 {prop.takeProfit3} · Conf {prop.confidenceScore}%
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {an.status !== "published" && (
+                              <button
+                                type="button"
+                                disabled={miBusyActionId === an.id}
+                                onClick={async () => {
+                                  setMiBusyActionId(an.id);
+                                  setError(null);
+                                  try {
+                                    await apiRequest(
+                                      `/api/admin/market-intelligence/analyses/${encodeURIComponent(an.id)}/publish`,
+                                      "POST",
+                                      { notifyPremium: true }
+                                    );
+                                    flashNotice(`Published AI macro briefing for ${an.eventTitle} to Premium members.`);
+                                    await loadAllAdminData(true);
+                                  } catch (err) {
+                                    setError(err instanceof Error ? err.message : String(err));
+                                  } finally {
+                                    setMiBusyActionId(null);
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-dpx-teal text-black font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                              >
+                                Publish Briefing to Premium
+                              </button>
+                            )}
+
+                            {prop && prop.approvalStatus === "pending_review" && prop.direction !== "NO TRADE" && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={miBusyActionId === prop.id}
+                                  onClick={async () => {
+                                    setMiBusyActionId(prop.id);
+                                    setError(null);
+                                    try {
+                                      await apiRequest(
+                                        `/api/admin/market-intelligence/proposals/${encodeURIComponent(prop.id)}/review`,
+                                        "POST",
+                                        { decision: "approve", tier: "premium" }
+                                      );
+                                      flashNotice(`Approved & published ${prop.symbol} ${prop.direction} to Signals Centre.`);
+                                      await loadAllAdminData(true);
+                                    } catch (err) {
+                                      setError(err instanceof Error ? err.message : String(err));
+                                    } finally {
+                                      setMiBusyActionId(null);
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                                >
+                                  Approve &amp; Publish Signal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={miBusyActionId === prop.id}
+                                  onClick={async () => {
+                                    setMiBusyActionId(prop.id);
+                                    setError(null);
+                                    try {
+                                      await apiRequest(
+                                        `/api/admin/market-intelligence/proposals/${encodeURIComponent(prop.id)}/review`,
+                                        "POST",
+                                        { decision: "reject" }
+                                      );
+                                      flashNotice(`Rejected proposed setup for ${prop.symbol}.`);
+                                      await loadAllAdminData(true);
+                                    } catch (err) {
+                                      setError(err instanceof Error ? err.message : String(err));
+                                    } finally {
+                                      setMiBusyActionId(null);
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-500 font-semibold text-[11px] cursor-pointer disabled:opacity-50"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Economic Calendar Events + Manual Verified Print / AI Trigger */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-3">
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                  High &amp; Medium Impact Economic Releases ({miCalendarEvents.filter((e) => e.impact === "High" || e.impact === "Medium").length})
+                </h3>
+                <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                  {miCalendarEvents
+                    .filter((e) => e.impact === "High" || e.impact === "Medium")
+                    .slice(0, 40)
+                    .map((ev) => {
+                      const draftVal = miActualDrafts[ev.id] ?? ev.actualValue ?? "";
+                      const running = miAnalyzingEventId === ev.id;
+                      return (
+                        <div
+                          key={ev.id}
+                          className="rounded-xl border border-neutral-200 dark:border-dpx-border p-3 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-neutral-950 dark:text-white truncate">
+                              [{ev.currency}] {ev.title}
+                            </div>
+                            <div className="text-[11px] font-mono text-neutral-500">
+                              {new Date(ev.scheduledAtUtc).toISOString().slice(0, 16).replace("T", " ")} UTC · {ev.impact} · Fcst: {ev.forecastValue || "—"} · Prev: {ev.previousValue || "—"}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <input
+                              type="text"
+                              value={draftVal}
+                              onChange={(e) =>
+                                setMiActualDrafts((prev) => ({ ...prev, [ev.id]: e.target.value }))
+                              }
+                              placeholder="Verified Actual"
+                              className="w-28 min-h-[32px] px-2 rounded-lg border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              disabled={running}
+                              onClick={async () => {
+                                setMiAnalyzingEventId(ev.id);
+                                setError(null);
+                                try {
+                                  const res = await apiRequest<{
+                                    analysis: AiEconomicAnalysisView;
+                                  }>(
+                                    `/api/admin/market-intelligence/events/${encodeURIComponent(ev.id)}/analyze`,
+                                    "POST",
+                                    {
+                                      verifiedActual: draftVal.trim() || undefined,
+                                      triggerType: draftVal.trim() ? "actual_release" : "manual_trigger",
+                                    }
+                                  );
+                                  flashNotice(
+                                    `Generated private AI draft briefing for ${res.analysis.eventTitle}. Review above before publishing.`
+                                  );
+                                  await loadAllAdminData(true);
+                                } catch (err) {
+                                  setError(err instanceof Error ? err.message : String(err));
+                                } finally {
+                                  setMiAnalyzingEventId(null);
+                                }
+                              }}
+                              className="min-h-[32px] px-2.5 rounded-lg bg-dpx-teal text-black font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Brain className="w-3 h-3" />}
+                              {running ? "Analyzing..." : "Run AI Analysis"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Record Verified Official Event + Broadcast Alert + Source Toggles */}
+            <div className="lg:col-span-5 space-y-5">
+              {/* Record Verified Official Event */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError(null);
+                  try {
+                    const iso = newEvDateUtc
+                      ? new Date(newEvDateUtc).toISOString()
+                      : new Date().toISOString();
+                    await apiRequest("/api/admin/market-intelligence/events", "POST", {
+                      title: newEvTitle,
+                      currency: newEvCurrency,
+                      impact: newEvImpact,
+                      scheduledAtUtc: iso,
+                      previousValue: newEvPrev || undefined,
+                      forecastValue: newEvForecast || undefined,
+                      actualValue: newEvActual || undefined,
+                      sourceUrl: newEvSourceUrl || undefined,
+                    });
+                    setNewEvTitle("");
+                    setNewEvPrev("");
+                    setNewEvForecast("");
+                    setNewEvActual("");
+                    setNewEvSourceUrl("");
+                    flashNotice("Recorded official verified economic event.");
+                    await loadAllAdminData(true);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                }}
+                className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2.5"
+              >
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                  Add Verified Official Release (CPI / NFP / FOMC)
+                </h3>
+                <input
+                  type="text"
+                  required
+                  value={newEvTitle}
+                  onChange={(e) => setNewEvTitle(e.target.value)}
+                  placeholder="Event title (e.g., US CPI y/y)"
+                  className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={newEvCurrency}
+                    onChange={(e) => setNewEvCurrency(e.target.value.toUpperCase())}
+                    placeholder="USD"
+                    className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono uppercase"
+                  />
+                  <select
+                    value={newEvImpact}
+                    onChange={(e) => setNewEvImpact(e.target.value as EconomicEventImpact)}
+                    className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                  >
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                  <input
+                    type="datetime-local"
+                    value={newEvDateUtc}
+                    onChange={(e) => setNewEvDateUtc(e.target.value)}
+                    className="min-h-[36px] px-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={newEvPrev}
+                    onChange={(e) => setNewEvPrev(e.target.value)}
+                    placeholder="Prev (2.9%)"
+                    className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={newEvForecast}
+                    onChange={(e) => setNewEvForecast(e.target.value)}
+                    placeholder="Fcst (2.8%)"
+                    className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={newEvActual}
+                    onChange={(e) => setNewEvActual(e.target.value)}
+                    placeholder="Actual (opt)"
+                    className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
+                  />
+                </div>
+                <input
+                  type="url"
+                  value={newEvSourceUrl}
+                  onChange={(e) => setNewEvSourceUrl(e.target.value)}
+                  placeholder="Official source URL (bls.gov, federalreserve.gov...)"
+                  className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+                <button
+                  type="submit"
+                  className="w-full min-h-[36px] rounded-xl bg-dpx-teal text-black font-bold cursor-pointer"
+                >
+                  Save Verified Event
+                </button>
+              </form>
+
+              {/* Urgent Market Alert Broadcast */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError(null);
+                  try {
+                    const res = await apiRequest<{ delivery: AlertDeliveryRecordView }>(
+                      "/api/admin/market-intelligence/alerts/broadcast",
+                      "POST",
+                      {
+                        title: alertTitle,
+                        symbol: alertSymbol,
+                        triggerKind: alertTriggerKind,
+                        kind: alertTriggerKind === "breaking_news" ? "breaking_news" : "economic_alert",
+                        targetTier: alertTier,
+                        message: alertMessage,
+                      }
+                    );
+                    setAlertTitle("");
+                    setAlertMessage("");
+                    flashNotice(
+                      `Dispatched urgent market alert to ${res.delivery.recipientCount} matching user(s).`
+                    );
+                    await loadAllAdminData(true);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                }}
+                className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2.5"
+              >
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white flex items-center gap-1.5">
+                  <Megaphone className="w-4 h-4 text-dpx-teal" />
+                  Broadcast Urgent News / Economic Alert
+                </h3>
+                <input
+                  type="text"
+                  required
+                  value={alertTitle}
+                  onChange={(e) => setAlertTitle(e.target.value)}
+                  placeholder="Alert headline (e.g., US CPI Prints Hotter at 3.1%)"
+                  className="w-full min-h-[36px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={alertSymbol}
+                    onChange={(e) => setAlertSymbol(e.target.value.toUpperCase())}
+                    placeholder="USD"
+                    className="min-h-[36px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono uppercase"
+                  />
+                  <select
+                    value={alertTriggerKind}
+                    onChange={(e) => setAlertTriggerKind(e.target.value)}
+                    className="min-h-[36px] px-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                  >
+                    <option value="breaking_news">Breaking News</option>
+                    <option value="cpi_release">CPI Release</option>
+                    <option value="nfp_release">NFP Release</option>
+                    <option value="fomc_release">FOMC / Rate</option>
+                  </select>
+                  <select
+                    value={alertTier}
+                    onChange={(e) => setAlertTier(e.target.value as "premium" | "all")}
+                    className="min-h-[36px] px-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
+                  >
+                    <option value="premium">Premium Only</option>
+                    <option value="all">All Users</option>
+                  </select>
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={alertMessage}
+                  onChange={(e) => setAlertMessage(e.target.value)}
+                  placeholder="Concise verified context & watch levels..."
+                  className="w-full p-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent"
+                />
+                <button
+                  type="submit"
+                  className="w-full min-h-[36px] rounded-xl bg-neutral-950 dark:bg-dpx-teal text-white dark:text-black font-bold cursor-pointer"
+                >
+                  Send Urgent Alert
+                </button>
+              </form>
+
+              {/* RSS Feed Health & Toggle */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2.5">
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                  Live RSS / Atom Sources ({miSources.length})
+                </h3>
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {miSources.map((src) => (
+                    <div
+                      key={src.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-neutral-200 dark:border-dpx-border text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-neutral-900 dark:text-white truncate">
+                          {src.name}
+                        </div>
+                        <div className="text-[10px] text-neutral-500 truncate">
+                          {src.status === "ok"
+                            ? `${src.articleCount} articles`
+                            : src.lastError || src.status}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await apiRequest(
+                              `/api/admin/market-intelligence/sources/${encodeURIComponent(src.id)}`,
+                              "PATCH",
+                              { enabled: !src.enabled }
+                            );
+                            await loadAllAdminData(true);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        className={`px-2 py-1 rounded font-mono text-[10px] font-bold cursor-pointer shrink-0 ${
+                          src.enabled
+                            ? "bg-emerald-500/15 text-emerald-500"
+                            : "bg-neutral-200 dark:bg-neutral-800 text-neutral-500"
+                        }`}
+                      >
+                        {src.enabled ? "Enabled" : "Disabled"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Delivery Audit Log */}
+              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2.5">
+                <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                  Alert Delivery Log ({miDeliveries.length})
+                </h3>
+                {miDeliveries.length === 0 ? (
+                  <p className="text-[11px] text-neutral-500">No macro alerts dispatched yet.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {miDeliveries.slice(0, 15).map((rec) => (
+                      <div
+                        key={rec.id}
+                        className="rounded-lg bg-neutral-50 dark:bg-dpx-elevated/60 px-2.5 py-2 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold text-neutral-900 dark:text-white">
+                          <span className="truncate">{rec.title}</span>
+                          <span className="font-mono text-[10px] text-dpx-teal shrink-0">
+                            {rec.recipientCount} users
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-neutral-500">
+                          {rec.triggerKind} · {rec.channels.join(", ")} · {new Date(rec.createdAt).toLocaleString()}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODULE 9: AI PROVIDERS & SYSTEM INTEGRATIONS */}
       {moduleTab === "system_ai" && isExecutive && (
         <div className="space-y-4">
@@ -4384,7 +5097,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
               <div>
                 <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
                   Take Profit 2
@@ -4398,6 +5111,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
                 />
               </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Take Profit 3
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.takeProfit3 || ""}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, takeProfit3: e.target.value })
+                  }
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                  Est. Duration
+                </label>
+                <input
+                  type="text"
+                  value={quickSignalDraft.estimatedDuration || ""}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, estimatedDuration: e.target.value })
+                  }
+                  placeholder="10–30 min / 1–4 hours"
+                  className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent text-neutral-950 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs items-end">
               <div>
                 <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
                   Risk:Reward · Confidence %
@@ -4426,6 +5169,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   />
                 </div>
               </div>
+              <label className="flex items-center gap-2 min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-dpx-border cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(quickSignalDraft.isLongTermSetup)}
+                  onChange={(e) =>
+                    setQuickSignalDraft({ ...quickSignalDraft, isLongTermSetup: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-amber-500 cursor-pointer"
+                />
+                <span className="text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                  Long-Term Setup (&gt;4h)
+                </span>
+              </label>
             </div>
 
             <div className="text-xs">

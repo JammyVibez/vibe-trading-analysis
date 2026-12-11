@@ -196,6 +196,8 @@ export interface UserNotificationSettings {
   academy: boolean;
   directMessages: boolean;
   announcements: boolean;
+  economicAlerts?: boolean;
+  breakingNews?: boolean;
   emailAlerts: boolean;
 }
 
@@ -302,7 +304,60 @@ export type NotificationKind =
   | "announcement"
   | "community"
   | "direct_message"
-  | "academy";
+  | "academy"
+  | "economic_alert"
+  | "breaking_news";
+
+export interface RadarScannedAnalysisSnapshot {
+  symbol: string;
+  timeframe: string;
+  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  source: string;
+  lastPrice: number;
+  scannedAt: string;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  action: "BUY" | "SELL" | "WAIT";
+  setupType: string;
+  confidenceScore: number;
+  htfBias: "Bullish" | "Bearish" | "Neutral";
+  htfTimeframe: string;
+  dailyBias: "Bullish" | "Bearish" | "Neutral";
+  weeklyBias: "Bullish" | "Bearish" | "Neutral";
+  marketStructureTrend: string;
+  latestStructureEvent: string;
+  currentZone: string;
+  inOteZone: boolean;
+  equilibrium50: number;
+  amdPhase: string;
+  entryZone: string;
+  entryLow: number | null;
+  entryHigh: number | null;
+  triggerPrice: number | null;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2?: string;
+  takeProfit3?: string;
+  riskRewardRatio?: number;
+  invalidationLevel?: string;
+  estimatedDuration?: string;
+  horizonCategory?: "scalp_10_30m" | "intraday_1_4h" | "long_term_gt_4h" | "no_trade";
+  isLongTermSetup?: boolean;
+  longTermExplanation?: string;
+  reasonsFor: string[];
+  reasonsAgainst: string[];
+  supportingConcepts: string[];
+  entryConfirmations: string[];
+  nearestTarget: string;
+  pdh?: number | null;
+  pdl?: number | null;
+  recommendedLotsOrUnitsText?: string;
+  aiHeadline?: string;
+  aiReasoning?: string;
+  aiProviderLabel?: string;
+  publishedSignalId?: string;
+  publishedTier?: "free" | "premium";
+  publishedAt?: string;
+}
 
 export interface TradeNotification {
   id: string;
@@ -326,6 +381,7 @@ export interface TradeNotification {
   targetContext?: Record<string, string>;
   adminOnlyRadar?: boolean;
   sourceRefId?: string;
+  radarAnalysisSnapshot?: RadarScannedAnalysisSnapshot;
   isRead: boolean;
 }
 
@@ -536,6 +592,8 @@ function defaultNotificationSettings(): UserNotificationSettings {
     academy: true,
     directMessages: true,
     announcements: true,
+    economicAlerts: true,
+    breakingNews: true,
     emailAlerts: true,
   };
 }
@@ -3852,9 +3910,13 @@ async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Pr
 
   const headerTag = notif.adminOnlyRadar
     ? `DPX AI Market Radar · ${notif.bias} ${notif.action}`
-    : notif.kind === "signal_drop" || notif.kind === "outcome_update" || notif.kind === "trade_signal"
-      ? `DPX Signal Alert · ${notif.symbol} ${notif.timeframe}`
-      : `DPX Platform Notification`;
+    : notif.kind === "economic_alert"
+      ? `DPX Economic Event Alert · ${notif.symbol} ${notif.timeframe}`
+      : notif.kind === "breaking_news"
+        ? `DPX Breaking Market News · ${notif.symbol}`
+        : notif.kind === "signal_drop" || notif.kind === "outcome_update" || notif.kind === "trade_signal"
+          ? `DPX Signal Alert · ${notif.symbol} ${notif.timeframe}`
+          : `DPX Platform Notification`;
 
   const html = `
     <div style="font-family:system-ui,-apple-system,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#0a0a0a;color:#f5f5f5;border-radius:12px;border:1px solid #262626">
@@ -3918,7 +3980,9 @@ export function addNotification(
     input.kind === "community" ||
     input.kind === "direct_message" ||
     input.kind === "academy" ||
-    input.kind === "signal_drop";
+    input.kind === "signal_drop" ||
+    input.kind === "economic_alert" ||
+    input.kind === "breaking_news";
   const defaultDedupeMin = isSocialOrSystemKind ? 1 : 45;
   const dedupeWindowMs = (input.dedupeMinutes ?? defaultDedupeMin) * 60_000;
 
@@ -3965,6 +4029,7 @@ export function addNotification(
     targetContext: input.targetContext,
     adminOnlyRadar: input.adminOnlyRadar,
     sourceRefId: input.sourceRefId,
+    radarAnalysisSnapshot: input.radarAnalysisSnapshot,
     isRead: false,
   };
 
@@ -4053,6 +4118,24 @@ export function broadcastAppNotification(params: {
     if (created) delivered += 1;
   }
   return delivered;
+}
+
+export function getNotificationById(id: string): TradeNotification | null {
+  const ws = getWorkspace();
+  return ws.notifications.find((n) => n.id === id) ?? null;
+}
+
+export function updateNotificationById(
+  id: string,
+  updater: (notif: TradeNotification) => TradeNotification
+): TradeNotification | null {
+  const ws = getWorkspace();
+  const idx = ws.notifications.findIndex((n) => n.id === id);
+  if (idx < 0) return null;
+  const updated = updater(ws.notifications[idx]);
+  ws.notifications[idx] = updated;
+  saveLocalState();
+  return updated;
 }
 
 export function markNotificationRead(id: string, isRead = true): boolean {

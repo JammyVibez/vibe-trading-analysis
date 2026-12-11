@@ -587,27 +587,26 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-20 lg:pb-6">
       {/* Hero Banner */}
-      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#0E1014] text-[#F5F5F5] overflow-hidden grid grid-cols-1 md:grid-cols-12 items-center">
+      <div className="rounded-lg border border-[#1E242E] bg-[#0D1015] text-[#F0F2F5] overflow-hidden grid grid-cols-1 md:grid-cols-12 items-center">
         <div className="md:col-span-7 p-6 sm:p-8 space-y-3">
-          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#17C6B8]">
+          <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#17C6B8]">
             DPX Academy
           </div>
           <h1 className="text-2xl sm:text-3xl font-display font-bold leading-tight text-balance">
-            Start Your Trading Journey — From beginner to systematic mastery.
+            Structured courses from foundations to systematic execution.
           </h1>
-          <p className="text-xs sm:text-sm text-[#9299A3] max-w-lg leading-relaxed">
-            Follow structured courses built by DPX Educators, track lesson completion, save personal
+          <p className="text-xs sm:text-sm text-[#8E96A4] max-w-lg leading-relaxed">
+            Follow modules authored by DPX Educators, track lesson completion, save personal
             study notes, and ask questions inside every lesson.
           </p>
         </div>
-        <div className="md:col-span-5 h-48 md:h-full relative">
+        <div className="md:col-span-5 h-48 md:h-full border-t md:border-t-0 md:border-l border-[#1E242E]">
           <img
             src={analystPortraitImg}
             alt="DPX Academy trading course mentor"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-[#111317] via-transparent to-transparent" />
         </div>
       </div>
 
@@ -674,19 +673,19 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           {[0, 1, 2].map((n) => (
             <div
               key={n}
-              className="h-44 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] "
+              className="h-44 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015]"
             />
           ))}
         </div>
       ) : filteredCourses.length === 0 ? (
-        <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-10 text-center space-y-2">
-          <GraduationCap className="w-8 h-8 text-[#17C6B8] mx-auto" />
-          <div className="text-base font-display font-semibold">
+        <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-10 text-center space-y-2">
+          <GraduationCap className="w-8 h-8 text-[#0B847A] dark:text-[#17C6B8] mx-auto" />
+          <div className="text-base font-display font-semibold text-[#111318] dark:text-white">
             {tab === "my_learning"
               ? "You have not enrolled in any courses yet"
               : "No courses published in this track yet"}
           </div>
-          <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] max-w-md mx-auto">
+          <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] max-w-md mx-auto">
             DPX Instructors and Admins publish structured courses from the Admin Academy CMS.
           </p>
         </div>
@@ -695,10 +694,10 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
           {filteredCourses.map((course) => (
             <div
               key={course.id}
-              className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-5 flex flex-col justify-between gap-4"
+              className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-5 flex flex-col justify-between gap-4"
             >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-xs text-[#5C6472] dark:text-[#8B93A1]">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-mono text-[#5A6270] dark:text-[#8E96A4]">
                   <span>
                     {course.category} · {course.level}
                   </span>
@@ -706,25 +705,25 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                     {course.accessTier === "premium" ? "Premium" : "Free"}
                   </span>
                 </div>
-                <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
+                <h2 className="text-base font-display font-bold text-[#111318] dark:text-white">
                   {course.title}
                 </h2>
-                <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] line-clamp-2 leading-relaxed">
+                <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] line-clamp-2 leading-relaxed">
                   {course.description}
                 </p>
               </div>
 
               <div className="space-y-3">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#5C6472] dark:text-[#8B93A1]">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#5A6270] dark:text-[#8E96A4]">
                     <span>
                       {course.lessonCount} lessons · {course.totalMinutes} min
                     </span>
                     <span>{course.progressPct}%</span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#F1F3F7] dark:bg-[#161920] overflow-hidden">
+                  <div className="h-1 rounded-full bg-[#E4E7EC] dark:bg-[#1E242E] overflow-hidden">
                     <div
-                      className="h-full bg-[#17C6B8] rounded-full"
+                      className="h-full bg-[#17C6B8]"
                       style={{ width: `${course.progressPct}%` }}
                     />
                   </div>
@@ -734,7 +733,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigate("membership")}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#17C6B8] text-[#08090B] text-xs font-semibold cursor-pointer"
+                    className="w-full h-10 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold cursor-pointer"
                   >
                     <Lock className="w-3.5 h-3.5" />
                     Unlock with Premium
@@ -743,9 +742,9 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void openCourse(course.id)}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] hover:border-[#17C6B8] text-xs font-semibold cursor-pointer"
+                    className="w-full h-10 inline-flex items-center justify-center gap-1.5 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] hover:border-[#17C6B8] text-xs font-semibold text-[#111318] dark:text-white cursor-pointer"
                   >
-                    <PlayCircle className="w-4 h-4 text-[#17C6B8]" />
+                    <PlayCircle className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8]" />
                     {course.enrolled ? "Continue Course" : "Open Curriculum"}
                   </button>
                 )}
@@ -758,22 +757,22 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
       {/* Upcoming Live Classes */}
       {classes.length > 0 && (
         <section className="space-y-3 pt-2">
-          <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
+          <h2 className="text-base font-display font-bold text-[#111318] dark:text-white">
             Upcoming Live Classes
           </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] divide-y divide-[#E4E7EC] dark:divide-[#1E242E]">
             {classes.map((cls) => (
               <div
                 key={cls.id}
-                className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-4 flex items-center justify-between gap-3"
+                className="p-4 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#17C6B8]/14 text-[#0B847A] dark:text-[#17C6B8] flex items-center justify-center shrink-0">
-                    <Calendar className="w-4 h-4" />
-                  </div>
+                  <Calendar className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8] shrink-0" />
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{cls.title}</div>
-                    <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate">
+                    <div className="text-sm font-semibold text-[#111318] dark:text-white truncate">
+                      {cls.title}
+                    </div>
+                    <div className="text-xs text-[#5A6270] dark:text-[#8E96A4] truncate">
                       {new Date(cls.scheduledAt).toLocaleString()} · {cls.instructorName}
                     </div>
                   </div>
@@ -781,10 +780,10 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleToggleClassRemind(cls.id)}
-                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-8 px-3.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                     cls.reminded
-                      ? "bg-[#17C6B8]/15 text-[#0B847A] dark:text-[#17C6B8]"
-                      : "bg-[#17C6B8] text-[#08090B]"
+                      ? "border border-[#17C6B8]/40 bg-[#17C6B8]/10 text-[#0B847A] dark:text-[#17C6B8]"
+                      : "bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E]"
                   }`}
                 >
                   {cls.reminded ? "Reminded" : "Remind Me"}

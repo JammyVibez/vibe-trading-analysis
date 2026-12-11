@@ -163,19 +163,19 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
   return (
     <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 pb-20 lg:pb-6">
       {/* Study Session History */}
-      <div className="lg:col-span-3 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-4 space-y-3">
+      <div className="lg:col-span-3 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-4 space-y-3">
         <button
           type="button"
           onClick={() => void handleNewChat()}
-          className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-xs font-semibold cursor-pointer"
+          className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold cursor-pointer"
         >
           <MessageSquarePlus className="w-4 h-4" />
           New Study Thread
         </button>
 
-        <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
+        <div className="space-y-1 max-h-[380px] overflow-y-auto">
           {sessions.length === 0 ? (
-            <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] py-4 text-center">
+            <div className="text-xs text-[#5A6270] dark:text-[#8E96A4] py-4 text-center">
               Your DPX AI study threads appear here.
             </div>
           ) : (
@@ -183,10 +183,10 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
               <div
                 key={s.id}
                 onClick={() => setActiveId(s.id)}
-                className={`group rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
+                className={`group rounded-md px-3 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
                   s.id === activeSession?.id
-                    ? "bg-[#17C6B8]/14 text-[#0D1016] dark:text-[#F5F5F5] font-semibold"
-                    : "text-[#5C6472] dark:text-[#8B93A1] hover:bg-[#F8F9FB] dark:hover:bg-[#15181D]"
+                    ? "bg-[#F2F4F7] dark:bg-[#171C24] text-[#111318] dark:text-white font-semibold"
+                    : "text-[#5A6270] dark:text-[#8E96A4] hover:bg-[#F7F8FA] dark:hover:bg-[#11151B]"
                 }`}
               >
                 <span className="truncate">{s.title}</span>
@@ -197,7 +197,7 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
                     void handleDeleteSession(s.id);
                   }}
                   aria-label="Delete chat"
-                  className="p-1 rounded hover:text-[#E05C65] shrink-0 cursor-pointer"
+                  className="p-1 rounded hover:text-[#DC2626] shrink-0 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -208,16 +208,16 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
       </div>
 
       {/* Main DPX AI Conversation */}
-      <div className="lg:col-span-9 rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] flex flex-col min-h-[560px] max-h-[78dvh]">
+      <div className="lg:col-span-9 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] flex flex-col min-h-[560px] max-h-[78dvh]">
         <div className="flex-1 overflow-y-auto p-5 sm:p-8 space-y-5">
           {!activeSession || activeSession.turns.length === 0 ? (
             <div className="max-w-xl mx-auto text-center py-6 space-y-6">
               <DpxAiEmblem size="lg" />
               <div className="space-y-2">
-                <h1 className="text-2xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5]">
+                <h1 className="text-2xl font-display font-bold text-[#111318] dark:text-white">
                   DPX AI Assistant
                 </h1>
-                <p className="text-sm text-[#5C6472] dark:text-[#8B93A1]">
+                <p className="text-sm text-[#5A6270] dark:text-[#8E96A4]">
                   Ask me anything about trading concepts, risk discipline, market structure, or using DPX, {user.displayName.split(" ")[0]}.
                 </p>
               </div>
@@ -228,7 +228,7 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
                     key={prompt}
                     type="button"
                     onClick={() => void sendQuestion(prompt)}
-                    className="min-h-[40px] px-4 py-2 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] hover:border-[#17C6B8] text-xs font-medium text-[#0D1016] dark:text-[#F5F5F5] transition cursor-pointer"
+                    className="h-9 px-3.5 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] hover:border-[#17C6B8] text-xs font-medium text-[#111318] dark:text-white transition cursor-pointer"
                   >
                     {prompt}
                   </button>
@@ -306,19 +306,19 @@ export const StudentAiView: React.FC<StudentAiViewProps> = ({ user, onNavigate }
             e.preventDefault();
             void sendQuestion(input);
           }}
-          className="p-4 border-t border-[#E3E7EE] dark:border-[#20242C] flex items-center gap-2"
+          className="p-4 border-t border-[#E4E7EC] dark:border-[#1E242E] flex items-center gap-2"
         >
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask a question..."
-            className="flex-1 min-h-[46px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-4 text-sm text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#17C6B8]"
+            className="flex-1 h-11 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] px-4 text-sm text-[#111318] dark:text-white focus:outline-none focus:border-[#17C6B8]"
           />
           <button
             type="submit"
             disabled={sending || !input.trim()}
-            className="min-h-[46px] min-w-[46px] rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] disabled:opacity-45 text-[#08090B] inline-flex items-center justify-center cursor-pointer shrink-0"
+            className="h-11 w-11 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] disabled:opacity-45 text-[#090B0E] inline-flex items-center justify-center cursor-pointer shrink-0"
             aria-label="Send study question"
           >
             <Send className="w-4 h-4" />

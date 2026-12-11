@@ -557,7 +557,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       {activeTab === "posts" && (
         <div>
           {recentPosts.length === 0 ? (
-            <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] py-14 text-center space-y-3">
+            <div className="rounded-lg border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] py-14 text-center space-y-3">
               <div className="w-14 h-14 rounded-full border-2 border-[#0D1016]/20 dark:border-white/20 flex items-center justify-center mx-auto text-[#5C6472]">
                 <Camera className="w-6 h-6" />
               </div>
@@ -861,7 +861,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           <form
             onSubmit={handleSaveProfile}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-lg border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-display font-bold">Edit Profile</h3>
@@ -969,7 +969,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
           onClick={() => setSelectedPost(null)}
         >
           <div
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#0E1014] border border-white/10 overflow-hidden shadow-2xl"
+            className="w-full max-w-md rounded-lg bg-white dark:bg-[#0E1014] border border-white/10 overflow-hidden shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center justify-between">

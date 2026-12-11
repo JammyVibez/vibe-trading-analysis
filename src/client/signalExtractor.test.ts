@@ -58,12 +58,16 @@ test("buildSignalDraftFromBrief extracts entry, SL, TP1, and ICT evidence cleanl
       entryZone: "2696 – 2701",
       stopLossOrder: "2684.5",
       takeProfitOrder: "2738",
+      takeProfit1: "2720",
+      takeProfit2: "2738",
+      takeProfit3: "2755",
       positionSizingRule: "1% max risk",
       recommendedUnits: "0.05 lots",
     },
     holdingPeriod: {
-      type: "Swing",
+      type: "Long-Term Setup",
       approximateDuration: "1-2 days",
+      isLongTermSetup: true,
       reasoningAndExample: "Wait for NY session sweep.",
     },
     exitLogic: {
@@ -81,7 +85,11 @@ test("buildSignalDraftFromBrief extracts entry, SL, TP1, and ICT evidence cleanl
   assert.equal(draft.direction, "BUY");
   assert.equal(draft.entryZone, "2696 – 2701");
   assert.equal(draft.stopLoss, "2684.5");
-  assert.equal(draft.takeProfit1, "2738");
+  assert.equal(draft.takeProfit1, "2720");
+  assert.equal(draft.takeProfit2, "2738");
+  assert.equal(draft.takeProfit3, "2755");
+  assert.equal(draft.estimatedDuration, "1-2 days");
+  assert.equal(draft.isLongTermSetup, true);
   assert.equal(draft.wasWaitOrNoTrade, false);
   assert.ok(draft.ictSmcEvidence.length >= 2);
 });
@@ -98,6 +106,10 @@ test("buildSignalDraftFromIctSetup flags NO TRADE setups as caution while derivi
     stopLoss: 1.0875,
     takeProfit1: 1.079,
     takeProfit2: 1.076,
+    takeProfit3: 1.0725,
+    estimatedDuration: "1–4 hours",
+    horizonCategory: "intraday_1_4h",
+    isLongTermSetup: false,
     riskRewardRatio: 1.8,
     keyInvalidationLevel: 1.088,
     confidenceScore: 61,
@@ -114,6 +126,9 @@ test("buildSignalDraftFromIctSetup flags NO TRADE setups as caution while derivi
   assert.equal(draft.direction, "SELL");
   assert.equal(draft.wasWaitOrNoTrade, true);
   assert.equal(draft.stopLoss, "1.0875");
+  assert.equal(draft.takeProfit3, "1.0725");
+  assert.equal(draft.estimatedDuration, "1–4 hours");
+  assert.equal(draft.isLongTermSetup, false);
 });
 
 test("buildSignalDraftFromScreenshot wraps Chart Vision setup", () => {
@@ -131,6 +146,9 @@ test("buildSignalDraftFromScreenshot wraps Chart Vision setup", () => {
       stopLoss: 97400,
       takeProfit1: 99800,
       takeProfit2: 101200,
+      takeProfit3: 102400,
+      estimatedDuration: "10–30 minutes",
+      isLongTermSetup: false,
       riskRewardRatio: "1:2.4",
       keyInvalidationLevel: 97350,
       confidenceScore: 84,
@@ -152,5 +170,6 @@ test("buildSignalDraftFromScreenshot wraps Chart Vision setup", () => {
   assert.equal(draft.symbol, "BTCUSDT");
   assert.equal(draft.category, "Crypto");
   assert.equal(draft.direction, "BUY");
+  assert.equal(draft.takeProfit3, "102400");
   assert.equal(draft.sourceLabel, "Chart Vision AI");
 });

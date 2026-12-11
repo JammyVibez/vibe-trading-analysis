@@ -335,16 +335,16 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const isAuthMode = mode === "login" || mode === "register";
 
   return (
-    <div className="min-h-[100dvh] bg-[#F8F9FB] text-[#0D1016] dark:bg-[#000000] dark:text-[#F5F5F5] grid grid-cols-1 lg:grid-cols-12 overflow-x-clip">
+    <div className="min-h-[100dvh] bg-[#F7F8FA] text-[#0D1016] dark:bg-[#090B0E] dark:text-[#F3F5F8] grid grid-cols-1 lg:grid-cols-12 overflow-x-clip">
       {/* Left Context Panel */}
-      <div className="hidden lg:flex lg:col-span-5 relative bg-[#000000] border-r border-[#20242C] flex-col justify-between p-10 overflow-hidden">
+      <div className="hidden lg:flex lg:col-span-5 relative bg-[#090B0E] border-r border-[#1E242E] flex-col justify-between p-10 overflow-hidden">
         <img
           src={heroTerminalImg}
           alt="DPX financial education platform"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-30"
+          className="absolute inset-0 w-full h-full object-cover opacity-25"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#08090B]/85 via-[#08090B]/80 to-[#08090B]" />
+        <div className="absolute inset-0 bg-[#090B0E]/82" />
 
         <div className="relative z-10">
           <DpxLogo size="md" showSubtitle subtitle="Trading · Learning · Growth" />
@@ -410,7 +410,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="min-h-[40px] min-w-[40px] shrink-0 inline-flex items-center justify-center p-2 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] transition cursor-pointer"
+            className="min-h-[40px] min-w-[40px] shrink-0 inline-flex items-center justify-center p-2 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#FFFFFF] dark:bg-[#11151B] text-[#5A6270] dark:text-[#8D95A3] hover:text-[#0D1016] dark:hover:text-[#F3F5F8] transition cursor-pointer"
             aria-label="Toggle theme"
           >
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -422,9 +422,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
             <DpxLogo size="lg" stacked showSubtitle subtitle="Trading · Learning · Growth" />
           </div>
 
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 space-y-5 shadow-xs min-w-0">
+          <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-[#FFFFFF] dark:bg-[#11151B] p-6 sm:p-8 space-y-5 min-w-0">
             <div className="space-y-1 text-center sm:text-left">
-              <h1 className="text-2xl font-display font-bold tracking-tight text-[#0D1016] dark:text-[#F5F5F5]">
+              <h1 className="text-2xl font-display font-bold tracking-tight text-[#0D1016] dark:text-[#F3F5F8]">
                 {mode === "register"
                   ? "Create your account"
                   : mode === "forgot"
@@ -433,7 +433,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       ? "Set a new password"
                       : "Welcome Back"}
               </h1>
-              <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#8B93A1]">
+              <p className="text-xs sm:text-sm text-[#5A6270] dark:text-[#8D95A3]">
                 {mode === "register"
                   ? "Join a growing community of learners and traders."
                   : mode === "forgot"
@@ -446,7 +446,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
             {isAuthMode ? (
               <>
-                <div className="grid grid-cols-2 p-1 rounded-xl bg-[#F1F3F7] dark:bg-[#000000] border border-[#E3E7EE] dark:border-[#20242C]">
+                <div className="grid grid-cols-2 p-1 rounded-md bg-[#F1F3F6] dark:bg-[#090B0E] border border-[#E4E7EC] dark:border-[#1E242E]">
                   <button
                     type="button"
                     onClick={() => {
@@ -454,10 +454,10 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       setError(null);
                       setStatusMessage(null);
                     }}
-                    className={`min-h-[40px] rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    className={`min-h-[38px] rounded-[5px] text-xs font-semibold transition cursor-pointer ${
                       mode === "login"
-                        ? "bg-[#FFFFFF] dark:bg-[#161920] text-[#0D1016] dark:text-[#F5F5F5] shadow-xs"
-                        : "text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-[#F5F5F5]"
+                        ? "bg-[#FFFFFF] dark:bg-[#171C24] text-[#0D1016] dark:text-[#F3F5F8]"
+                        : "text-[#5A6270] dark:text-[#8D95A3] hover:text-[#0D1016] dark:hover:text-[#F3F5F8]"
                     }`}
                   >
                     Sign In
@@ -469,10 +469,10 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       setError(null);
                       setStatusMessage(null);
                     }}
-                    className={`min-h-[40px] rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    className={`min-h-[38px] rounded-[5px] text-xs font-semibold transition cursor-pointer ${
                       mode === "register"
-                        ? "bg-[#FFFFFF] dark:bg-[#161920] text-[#0D1016] dark:text-[#F5F5F5] shadow-xs"
-                        : "text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-[#F5F5F5]"
+                        ? "bg-[#FFFFFF] dark:bg-[#171C24] text-[#0D1016] dark:text-[#F3F5F8]"
+                        : "text-[#5A6270] dark:text-[#8D95A3] hover:text-[#0D1016] dark:hover:text-[#F3F5F8]"
                     }`}
                   >
                     Create Account
@@ -485,7 +485,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     type="button"
                     onClick={handleGoogleSignIn}
                     disabled={googleBusy || submitting}
-                    className="w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] hover:border-[#17C6B8]/60 text-sm font-semibold text-[#0D1016] dark:text-[#F5F5F5] transition cursor-pointer disabled:opacity-50"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#0D1015] hover:border-[#17C6B8]/60 text-sm font-semibold text-[#0D1016] dark:text-[#F3F5F8] transition cursor-pointer disabled:opacity-50"
                   >
                     {googleBusy ? (
                       <>

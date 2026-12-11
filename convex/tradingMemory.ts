@@ -1038,7 +1038,9 @@ export const createNotification = mutation({
       v.literal("announcement"),
       v.literal("community"),
       v.literal("direct_message"),
-      v.literal("academy")
+      v.literal("academy"),
+      v.literal("economic_alert"),
+      v.literal("breaking_news")
     ),
     bias: v.union(v.literal("Bullish"), v.literal("Bearish"), v.literal("Neutral")),
     action: v.union(v.literal("BUY"), v.literal("SELL"), v.literal("WAIT")),

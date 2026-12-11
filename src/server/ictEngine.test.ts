@@ -155,6 +155,48 @@ describe("ictEngine pure detectors & position sizing", () => {
       assert.equal(d.timeframe, "4h");
     }
     assert.ok(["BUY", "SELL", "NO TRADE"].includes(report.setup.action));
+    assert.ok(typeof report.setup.takeProfit3 === "number");
+    assert.ok(typeof report.setup.estimatedDuration === "string" && report.setup.estimatedDuration.length > 0);
+    assert.equal(report.setup.isLongTermSetup, false);
+
+    // Construct a daily series with steady macro uptrend + sweep + displacement + FVG and Discount positioning
+    const longBars: OHLCVBar[] = [];
+    const dailyStart = Date.UTC(2024, 0, 1, 0, 0, 0);
+    let prev = 100;
+    for (let i = 0; i < 300; i++) {
+      let close = prev + 0.6;
+      if (i === 288) close = prev - 1.5;
+      if (i >= 289 && i <= 293) close = prev + 4.5;
+      if (i >= 294 && i <= 296) close = prev - 1.2;
+      if (i >= 297 && i <= 299) close = prev + 0.8;
+      const open = prev;
+      const high = Math.max(open, close) + (i === 293 ? 45 : 0.25);
+      const low = Math.min(open, close) - (i === 288 ? 3.5 : 0.25);
+      const t = dailyStart + i * 24 * 3600_000;
+      longBars.push({
+        time: t,
+        date: new Date(t).toISOString().slice(0, 16).replace("T", " "),
+        open: Number(open.toFixed(2)),
+        high: Number(high.toFixed(2)),
+        low: Number(low.toFixed(2)),
+        close: Number(close.toFixed(2)),
+        volume: i >= 289 && i <= 293 ? 8500 : 1800,
+      });
+      prev = close;
+    }
+    const dailyReport = analyzeIctOnBars({
+      instrument: normalizeSymbol("BTCUSDT"),
+      timeframe: "1d",
+      source: "Synthetic-Test",
+      bars: longBars,
+      accountBalance: 10000,
+      riskPct: 1.0,
+      accountCurrency: "USD",
+      analysisMode: "ict_only",
+    });
+    assert.equal(dailyReport.setup.action, "BUY");
+    assert.equal(dailyReport.setup.isLongTermSetup, true);
+    assert.ok((dailyReport.setup.longTermExplanation || "").length > 10);
     assert.ok(report.pineScript.includes("//@version=5"));
     assert.ok(report.pineScript.includes("DPX Trading Signals ICT"));
   });

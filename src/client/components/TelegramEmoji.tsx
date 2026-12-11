@@ -27,7 +27,7 @@ const PICKER_CATEGORIES: Array<{ label: string; emojis: string[] }> = [
   },
   {
     label: "Wins & Status",
-    emojis: ["✨", "🎉", "🥂", "👑", "🛡️", "🧠", "✅", "❌", "⚠️", "👀", "💬", "📌"],
+    emojis: ["⭐", "🎉", "🥂", "👑", "🛡️", "🧠", "✅", "❌", "⚠️", "👀", "💬", "📌"],
   },
 ];
 

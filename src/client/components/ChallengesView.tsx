@@ -138,43 +138,34 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20 lg:pb-6">
-      {/* THE ARENA Aurora Hero (matching reference screenshot) */}
-      <div className="relative overflow-hidden rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#05080A] p-6 sm:p-8 space-y-5">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(85% 90% at 75% 65%, rgba(23,198,184,0.22) 0%, rgba(16,185,129,0.08) 45%, rgba(0,0,0,0) 75%)",
-          }}
-        />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-5">
+      {/* Arena Header */}
+      <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 sm:p-7">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
           <div className="space-y-2 max-w-xl">
-            <div className="text-[11px] font-mono font-bold uppercase tracking-[0.22em] text-[#0B847A] dark:text-[#17C6B8]">
-              THE ARENA
+            <div className="text-[11px] font-mono font-semibold uppercase tracking-[0.18em] text-[#0B847A] dark:text-[#17C6B8]">
+              DPX Arena
             </div>
-            <h1 className="text-3xl sm:text-4xl font-display font-extrabold tracking-tight text-[#0D1016] dark:text-white">
-              {arenaMode === "leaderboard" ? "Leaderboard." : "Challenges."}
+            <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-[#111318] dark:text-white">
+              {arenaMode === "leaderboard" ? "Rankings & Streaks" : "Weekly Challenges"}
             </h1>
-            <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#8B93A1] leading-relaxed">
+            <p className="text-xs sm:text-sm text-[#5A6270] dark:text-[#8E96A4] leading-relaxed">
               {arenaMode === "leaderboard"
-                ? "Climb the ranks across XP, study streaks, and Academy mastery. Refreshed in real time."
-                : "Test your grasp of market structure, liquidity concepts, and risk discipline in weekly quizzes."}
+                ? "Climb the ranks across XP, study streaks, and Academy mastery."
+                : "Test your grasp of market structure, liquidity concepts, and risk discipline."}
             </p>
-            <div className="text-xs font-mono text-[#0B847A] dark:text-[#17C6B8] tabular-nums pt-1">
+            <div className="text-xs font-mono text-[#0B847A] dark:text-[#17C6B8] tabular-nums pt-0.5">
               Your Score: {(user.xpPoints || 0).toLocaleString()} XP · {user.streakDays || 1} day streak
             </div>
           </div>
 
-          {/* Segmented Pill Switch matching screenshot */}
-          <div className="inline-flex items-center p-1 rounded-full border border-[#E3E7EE] dark:border-[#20242C] bg-[#F1F3F7] dark:bg-[#0B0D10] self-start md:self-auto">
+          <div className="inline-flex items-center p-1 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] self-start md:self-auto">
             <button
               type="button"
               onClick={() => setArenaMode("challenges")}
-              className={`min-h-[40px] px-5 rounded-full text-xs font-bold transition cursor-pointer ${
+              className={`h-9 px-4 rounded text-xs font-semibold transition cursor-pointer ${
                 arenaMode === "challenges"
-                  ? "bg-[#17C6B8] text-black shadow-sm"
-                  : "text-[#5C6472] dark:text-[#8B93A1] hover:text-white"
+                  ? "bg-[#17C6B8] text-[#090B0E]"
+                  : "text-[#5A6270] dark:text-[#8E96A4] hover:text-[#111318] dark:hover:text-white"
               }`}
             >
               Challenges
@@ -182,10 +173,10 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
             <button
               type="button"
               onClick={() => setArenaMode("leaderboard")}
-              className={`min-h-[40px] px-5 rounded-full text-xs font-bold transition cursor-pointer ${
+              className={`h-9 px-4 rounded text-xs font-semibold transition cursor-pointer ${
                 arenaMode === "leaderboard"
-                  ? "bg-[#17C6B8] text-black shadow-sm"
-                  : "text-[#5C6472] dark:text-[#8B93A1] hover:text-white"
+                  ? "bg-[#17C6B8] text-[#090B0E]"
+                  : "text-[#5A6270] dark:text-[#8E96A4] hover:text-[#111318] dark:hover:text-white"
               }`}
             >
               Leaderboard
@@ -223,14 +214,14 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           </div>
 
           {loading ? (
-            <div className="h-44 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]" />
+            <div className="h-44 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015]" />
           ) : filtered.length === 0 ? (
-            <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-10 text-center space-y-2">
-              <Trophy className="w-7 h-7 text-[#17C6B8] mx-auto" />
-              <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
+            <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-10 text-center space-y-2">
+              <Trophy className="w-7 h-7 text-[#0B847A] dark:text-[#17C6B8] mx-auto" />
+              <div className="text-sm font-semibold text-[#111318] dark:text-white">
                 No {tab} challenges right now
               </div>
-              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
+              <p className="text-xs text-[#5A6270] dark:text-[#8E96A4]">
                 Weekly quizzes and study tasks published by DPX Educators appear here.
               </p>
             </div>
@@ -239,24 +230,24 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
               {filtered.map((ch) => (
                 <div
                   key={ch.id}
-                  className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-5 flex flex-col justify-between gap-4"
+                  className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-5 flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                      <span className="text-[#0B847A] dark:text-[#17C6B8] capitalize">
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                      <span className="text-[#0B847A] dark:text-[#17C6B8] capitalize font-semibold">
                         {ch.type.replace("_", " ")} · +{ch.xpReward} XP
                       </span>
-                      <span className="text-[10px] font-mono uppercase text-[#17C6B8]">
+                      <span className="text-[10px] uppercase text-[#5A6270] dark:text-[#8E96A4]">
                         {ch.accessTier === "premium" ? "Premium" : "Open"}
                       </span>
                     </div>
-                    <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-white">
+                    <h2 className="text-base font-display font-bold text-[#111318] dark:text-white">
                       {ch.title}
                     </h2>
-                    <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] leading-relaxed">
+                    <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] leading-relaxed">
                       {ch.description}
                     </p>
-                    <div className="text-[11px] font-mono text-[#5C6472] dark:text-[#8B93A1] tabular-nums pt-1">
+                    <div className="text-[11px] font-mono text-[#5A6270] dark:text-[#8E96A4] tabular-nums pt-1">
                       Ends {new Date(ch.endsAt).toLocaleDateString()} · {ch.participantsCount}{" "}
                       submissions
                       {ch.mySubmission ? ` · Your score: ${ch.mySubmission.scorePct}%` : ""}
@@ -267,7 +258,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onNavigate("membership")}
-                      className="min-h-[42px] w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#17C6B8] text-black text-xs font-bold cursor-pointer"
+                      className="h-10 w-full inline-flex items-center justify-center gap-1.5 px-4 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" />
                       Upgrade to Join
@@ -276,7 +267,7 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openChallengeModal(ch)}
-                      className="min-h-[42px] w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#17C6B8] hover:opacity-90 text-black text-xs font-bold cursor-pointer"
+                      className="h-10 w-full inline-flex items-center justify-center gap-1.5 px-4 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold cursor-pointer"
                     >
                       {ch.mySubmission ? "Review / Retake" : "Join Challenge"}
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -330,40 +321,38 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
 
           {sortedLeaderboard.length === 0 ? (
             <div className="py-16 text-center space-y-1.5">
-              <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
+              <div className="text-sm font-semibold text-[#111318] dark:text-white">
                 No rankings yet
               </div>
-              <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
+              <p className="text-xs text-[#5A6270] dark:text-[#8E96A4]">
                 Be the first to put yourself on the board this week.
               </p>
             </div>
           ) : (
-            <div className="space-y-2 font-mono tabular-nums">
+            <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] divide-y divide-[#E4E7EC] dark:divide-[#1E242E] font-mono tabular-nums overflow-hidden">
               {sortedLeaderboard.slice(0, 20).map((row, idx) => (
                 <button
                   key={row.userId}
                   type="button"
                   onClick={() => onNavigate("member_profile", { memberId: row.userId })}
-                  className={`w-full rounded-2xl border p-3.5 flex items-center justify-between gap-3 text-left transition hover:border-[#17C6B8]/70 cursor-pointer ${
-                    row.userId === user.id
-                      ? "border-[#17C6B8] bg-[#17C6B8]/10"
-                      : "border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
+                  className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-left transition hover:bg-[#F7F8FA] dark:hover:bg-[#11151B] cursor-pointer ${
+                    row.userId === user.id ? "bg-[#17C6B8]/8" : ""
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0 font-sans">
-                    <span className="w-6 text-xs font-mono font-bold text-[#0B847A] dark:text-[#17C6B8] shrink-0">
+                    <span className="w-7 text-xs font-mono font-bold text-[#0B847A] dark:text-[#17C6B8] shrink-0">
                       #{idx + 1}
                     </span>
-                    {idx === 0 && <Crown className="w-4 h-4 text-[#17C6B8] shrink-0" />}
+                    {idx === 0 && <Crown className="w-4 h-4 text-[#D6A63D] shrink-0" />}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-sm font-semibold text-[#0D1016] dark:text-white truncate">
+                        <span className="text-sm font-semibold text-[#111318] dark:text-white truncate">
                           {row.displayName}
                         </span>
                         <RoleBadge role={row.role} membershipTier={row.membershipTier} />
                       </div>
-                      <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1] inline-flex items-center gap-1.5">
-                        <Flame className="w-3 h-3 text-[#17C6B8]" />
+                      <div className="text-[11px] text-[#5A6270] dark:text-[#8E96A4] inline-flex items-center gap-1.5">
+                        <Flame className="w-3 h-3 text-[#0B847A] dark:text-[#17C6B8]" />
                         {row.streakDays}d streak · {row.lessonsCompleted} lessons ·{" "}
                         {row.challengesCompleted} challenges
                       </div>
@@ -379,23 +368,21 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
         </div>
       )}
 
-      {/* Goal Vault Card matching bottom of reference screenshot */}
-      <div className="rounded-3xl border border-[#17C6B8]/25 bg-white dark:bg-gradient-to-r dark:from-[#0C1414] dark:to-[#0E1014] p-4 sm:p-5 flex items-center justify-between gap-4">
+      {/* Goal Vault Footer Row */}
+      <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-4 sm:p-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-12 h-12 rounded-2xl bg-[#17C6B8]/15 border border-[#17C6B8]/30 text-[#17C6B8] flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-6 h-6" />
-          </div>
+          <ShieldCheck className="w-5 h-5 text-[#0B847A] dark:text-[#17C6B8] shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-sm sm:text-base font-display font-bold text-[#0D1016] dark:text-white">
-                Goal Vault
+              <span className="text-sm sm:text-base font-display font-bold text-[#111318] dark:text-white">
+                Goal Vault &amp; Paper Journal
               </span>
-              <span className="px-2 py-0.5 rounded-full border border-[#17C6B8]/40 bg-[#17C6B8]/10 text-[#0B847A] dark:text-[#17C6B8] text-[10px] font-bold uppercase">
-                NEW
+              <span className="text-[10px] font-mono font-bold uppercase text-[#0B847A] dark:text-[#17C6B8]">
+                · Journal
               </span>
             </div>
-            <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate mt-0.5">
-              Discipline-first. Stay steady, track rules and equity in Paper Journal.
+            <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] truncate mt-0.5">
+              Track trade rules, equity drawdown, and consistency inside your Paper Journal.
             </p>
           </div>
         </div>
@@ -404,16 +391,17 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({
           type="button"
           onClick={() => onNavigate("journal")}
           aria-label="Open Paper Journal Goal Vault"
-          className="w-11 h-11 rounded-full bg-[#17C6B8] hover:opacity-90 text-black flex items-center justify-center shrink-0 cursor-pointer"
+          className="h-9 px-3.5 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
         >
-          <ArrowRight className="w-5 h-5" />
+          <span>Open</span>
+          <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* Interactive Challenge Modal */}
       {activeChallenge && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-xl max-h-[85dvh] overflow-y-auto rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-5">
+          <div className="w-full max-w-xl max-h-[85dvh] overflow-y-auto rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 space-y-5 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-[#17C6B8]">

@@ -707,10 +707,10 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
               className="group rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#17212B] hover:border-[#2AABEE] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
             >
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="relative w-12 h-12 rounded-2xl bg-gradient-to-br from-[#2AABEE]/25 to-[#17C6B8]/15 border border-[#2AABEE]/35 text-[#2AABEE] flex items-center justify-center shrink-0 group-hover:scale-105 transition">
-                  <Icon className="w-5.5 h-5.5" />
+                <div className="relative w-10 h-10 rounded-lg bg-[#2AABEE]/10 border border-[#2AABEE]/30 text-[#2AABEE] flex items-center justify-center shrink-0">
+                  <Icon className="w-5 h-5" />
                   {matched?.availability === "Online" && (
-                    <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#20B879] border-2 border-white dark:border-[#17212B]" />
+                    <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#20B879] border-2 border-white dark:border-[#17212B]" />
                   )}
                 </div>
                 <div className="min-w-0">
@@ -825,7 +825,7 @@ export const TeamAndMessagesView: React.FC<TeamAndMessagesViewProps> = ({
       )}
 
       {/* Telegram Web Split DM Window */}
-      <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#242F3D] bg-white dark:bg-[#17212B] overflow-hidden shadow-xl flex h-[640px] max-h-[78dvh]">
+      <div className="rounded-lg border border-[#E4E7EC] dark:border-[#242F3D] bg-white dark:bg-[#17212B] overflow-hidden flex h-[640px] max-h-[78dvh]">
         {/* Left Sidebar: Chat Folders + Thread Search + Thread List */}
         <aside
           className={`w-full lg:w-[320px] xl:w-[340px] shrink-0 border-r border-[#E3E7EE] dark:border-[#242F3D] flex flex-col bg-white dark:bg-[#17212B] ${

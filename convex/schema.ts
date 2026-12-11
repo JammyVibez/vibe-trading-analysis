@@ -266,7 +266,9 @@ export default defineSchema({
       v.literal("announcement"),
       v.literal("community"),
       v.literal("direct_message"),
-      v.literal("academy")
+      v.literal("academy"),
+      v.literal("economic_alert"),
+      v.literal("breaking_news")
     ),
     bias: v.union(v.literal("Bullish"), v.literal("Bearish"), v.literal("Neutral")),
     action: v.union(v.literal("BUY"), v.literal("SELL"), v.literal("WAIT")),
@@ -333,6 +335,9 @@ export default defineSchema({
     stopLoss: v.string(),
     takeProfit1: v.string(),
     takeProfit2: v.optional(v.string()),
+    takeProfit3: v.optional(v.string()),
+    estimatedDuration: v.optional(v.string()),
+    isLongTermSetup: v.optional(v.boolean()),
     riskRewardRatio: v.string(),
     invalidationLevel: v.string(),
     marketContext: v.string(),
@@ -725,4 +730,165 @@ export default defineSchema({
   })
     .index("by_asset_id", ["assetId"])
     .index("by_uploader_id", ["uploaderId"]),
+
+  newsSources: defineTable({
+    sourceId: v.string(),
+    name: v.string(),
+    url: v.string(),
+    category: v.string(),
+    reportingType: v.string(),
+    enabled: v.boolean(),
+    status: v.string(),
+    lastFetchedAt: v.optional(v.string()),
+    lastSuccessAt: v.optional(v.string()),
+    lastError: v.optional(v.string()),
+    articleCount: v.number(),
+    updatedAt: v.string(),
+  }).index("by_source_id", ["sourceId"]),
+
+  newsArticles: defineTable({
+    articleId: v.string(),
+    sourceId: v.string(),
+    sourceName: v.string(),
+    author: v.optional(v.string()),
+    title: v.string(),
+    summary: v.string(),
+    url: v.string(),
+    imageUrl: v.optional(v.string()),
+    category: v.string(),
+    reportingType: v.string(),
+    isBreaking: v.boolean(),
+    publishedAt: v.string(),
+    fetchedAt: v.string(),
+    aiSummary: v.optional(v.string()),
+    aiMarketImpactJson: v.optional(v.string()),
+    dedupeKey: v.string(),
+  })
+    .index("by_article_id", ["articleId"])
+    .index("by_published_at", ["publishedAt"])
+    .index("by_category", ["category"])
+    .index("by_dedupe_key", ["dedupeKey"]),
+
+  economicCalendarEvents: defineTable({
+    eventId: v.string(),
+    title: v.string(),
+    country: v.string(),
+    currency: v.string(),
+    category: v.string(),
+    impact: v.string(),
+    scheduledAtUtc: v.string(),
+    previousValue: v.optional(v.string()),
+    forecastValue: v.optional(v.string()),
+    actualValue: v.optional(v.string()),
+    actualVerified: v.boolean(),
+    status: v.string(),
+    sourceName: v.string(),
+    sourceUrl: v.optional(v.string()),
+    aiAnalysisId: v.optional(v.string()),
+    updatedAt: v.string(),
+  })
+    .index("by_event_id", ["eventId"])
+    .index("by_scheduled_at", ["scheduledAtUtc"])
+    .index("by_category", ["category"]),
+
+  aiEconomicAnalyses: defineTable({
+    analysisId: v.string(),
+    eventId: v.string(),
+    eventTitle: v.string(),
+    currency: v.string(),
+    category: v.string(),
+    triggerType: v.string(),
+    status: v.string(),
+    isAiGenerated: v.boolean(),
+    actualValue: v.optional(v.string()),
+    forecastValue: v.optional(v.string()),
+    previousValue: v.optional(v.string()),
+    overallInterpretation: v.string(),
+    bullishInstrumentsJson: v.string(),
+    bearishInstrumentsJson: v.string(),
+    bullishScenario: v.string(),
+    bearishScenario: v.string(),
+    marketReasoning: v.string(),
+    technicalConfirmation: v.string(),
+    supportResistanceJson: v.string(),
+    invalidationConditions: v.string(),
+    proposedSignalId: v.optional(v.string()),
+    publishedSignalId: v.optional(v.string()),
+    createdById: v.string(),
+    approvedById: v.optional(v.string()),
+    publishedAt: v.optional(v.string()),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+  })
+    .index("by_analysis_id", ["analysisId"])
+    .index("by_event_id", ["eventId"])
+    .index("by_status", ["status"]),
+
+  proposedEconomicSignals: defineTable({
+    proposalId: v.string(),
+    analysisId: v.string(),
+    eventId: v.string(),
+    symbol: v.string(),
+    category: v.string(),
+    direction: v.string(),
+    timeframe: v.string(),
+    entryZone: v.string(),
+    stopLoss: v.string(),
+    takeProfit1: v.string(),
+    takeProfit2: v.string(),
+    takeProfit3: v.string(),
+    riskRewardRatio: v.string(),
+    estimatedDuration: v.string(),
+    isLongTermSetup: v.boolean(),
+    longTermExplanation: v.optional(v.string()),
+    invalidationConditions: v.string(),
+    economicRationale: v.string(),
+    technicalEvidence: v.string(),
+    confidenceScore: v.number(),
+    confidenceMeaning: v.string(),
+    approvalStatus: v.string(),
+    publishedSignalId: v.optional(v.string()),
+    reviewedById: v.optional(v.string()),
+    reviewedByName: v.optional(v.string()),
+    reviewedAt: v.optional(v.string()),
+    reviewNote: v.optional(v.string()),
+    createdAt: v.string(),
+    updatedAt: v.string(),
+  })
+    .index("by_proposal_id", ["proposalId"])
+    .index("by_analysis_id", ["analysisId"])
+    .index("by_approval_status", ["approvalStatus"]),
+
+  marketAlertPreferences: defineTable({
+    userId: v.string(),
+    cpiAlerts: v.boolean(),
+    nfpAlerts: v.boolean(),
+    fomcAlerts: v.boolean(),
+    rateDecisionAlerts: v.boolean(),
+    breakingNewsAlerts: v.boolean(),
+    aiAnalysisPublishedAlerts: v.boolean(),
+    approvedSignalAlerts: v.boolean(),
+    inAppEnabled: v.boolean(),
+    browserPushEnabled: v.boolean(),
+    emailEnabled: v.boolean(),
+    updatedAt: v.string(),
+  }).index("by_user_id", ["userId"]),
+
+  alertDeliveryRecords: defineTable({
+    deliveryId: v.string(),
+    triggerKind: v.string(),
+    title: v.string(),
+    summary: v.string(),
+    targetTier: v.string(),
+    recipientCount: v.number(),
+    channels: v.array(v.string()),
+    eventId: v.optional(v.string()),
+    analysisId: v.optional(v.string()),
+    signalId: v.optional(v.string()),
+    status: v.string(),
+    createdByName: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_delivery_id", ["deliveryId"])
+    .index("by_created_at", ["createdAt"]),
 });

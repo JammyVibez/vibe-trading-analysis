@@ -524,7 +524,7 @@ export const NotesBarAndModal: React.FC<NotesBarAndModalProps> = ({
           <form
             onSubmit={handleSaveNote}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#11151E] border border-[#E3E7EE] dark:border-[#242B38] p-5 sm:p-6 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-lg bg-white dark:bg-[#11151E] border border-[#E4E7EC] dark:border-[#242B38] p-5 sm:p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -727,7 +727,7 @@ export const NotesBarAndModal: React.FC<NotesBarAndModalProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#11151E] border border-[#E3E7EE] dark:border-[#242B38] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm rounded-lg bg-white dark:bg-[#11151E] border border-[#E4E7EC] dark:border-[#242B38] p-5 space-y-4 shadow-xl"
           >
             <div className="flex items-start justify-between gap-3">
               <button

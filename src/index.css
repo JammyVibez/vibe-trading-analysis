@@ -18,17 +18,17 @@
 
 :root {
   color-scheme: light;
-  --dpx-bg-primary: #f8f9fb;
+  --dpx-bg-primary: #f7f8fa;
   --dpx-bg-secondary: #ffffff;
   --dpx-bg-card: #ffffff;
-  --dpx-bg-elevated: #f1f3f7;
-  --dpx-teal: #0b847a;
-  --dpx-teal-soft: rgba(11, 132, 122, 0.14);
+  --dpx-bg-elevated: #f1f3f6;
+  --dpx-teal: #0a7e74;
+  --dpx-teal-soft: rgba(10, 126, 116, 0.1);
   --dpx-gold: var(--dpx-teal);
   --dpx-gold-soft: var(--dpx-teal-soft);
   --dpx-text-primary: #0d1016;
-  --dpx-text-secondary: #5c6472;
-  --dpx-border: #e3e7ee;
+  --dpx-text-secondary: #5a6270;
+  --dpx-border: #e4e7ec;
   --dpx-success: #169c65;
   --dpx-warning: #c88d1d;
   --dpx-error: #cf444e;
@@ -36,17 +36,17 @@
 
 .dark {
   color-scheme: dark;
-  --dpx-bg-primary: #000000;
-  --dpx-bg-secondary: #08090b;
-  --dpx-bg-card: #0e1014;
-  --dpx-bg-elevated: #161920;
+  --dpx-bg-primary: #090b0e;
+  --dpx-bg-secondary: #0d1015;
+  --dpx-bg-card: #11151b;
+  --dpx-bg-elevated: #171c24;
   --dpx-teal: #17c6b8;
-  --dpx-teal-soft: rgba(23, 198, 184, 0.14);
+  --dpx-teal-soft: rgba(23, 198, 184, 0.12);
   --dpx-gold: var(--dpx-teal);
   --dpx-gold-soft: var(--dpx-teal-soft);
-  --dpx-text-primary: #f5f7fa;
-  --dpx-text-secondary: #8b93a1;
-  --dpx-border: #20242c;
+  --dpx-text-primary: #f3f5f8;
+  --dpx-text-secondary: #8d95a3;
+  --dpx-border: #1e242e;
   --dpx-success: #20b879;
   --dpx-warning: #e6ad43;
   --dpx-error: #e05c65;
@@ -56,8 +56,12 @@
   html.dark,
   .dark body {
     color-scheme: dark;
-    background-color: #000000;
-    color: #f5f7fa;
+    background-color: #090b0e;
+    color: #f3f5f8;
+  }
+
+  html {
+    scroll-behavior: smooth;
   }
 
   html,
@@ -65,6 +69,7 @@
     overflow-x: clip;
     max-width: 100%;
     -webkit-tap-highlight-color: transparent;
+    -webkit-overflow-scrolling: touch;
     background-color: var(--dpx-bg-primary);
     color: var(--dpx-text-primary);
   }
@@ -85,6 +90,25 @@
   .font-mono {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+}
+
+:root {
+  --dpx-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes dpxFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dpx-view-enter {
+  animation: dpxFadeIn 180ms var(--dpx-ease) both;
 }
 
 .tabular-nums {
@@ -120,10 +144,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(146, 153, 163, 0.25);
+  background: rgba(141, 149, 163, 0.24);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(23, 198, 184, 0.55);
+  background: rgba(23, 198, 184, 0.45);
 }

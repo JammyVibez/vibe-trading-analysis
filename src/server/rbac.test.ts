@@ -71,6 +71,9 @@ test("sanitizeSignalForUser strips locked premium fields from Free students", ()
     stopLoss: "101,800",
     takeProfit1: "103,800",
     takeProfit2: "104,500",
+    takeProfit3: "105,400",
+    estimatedDuration: "1–4 hours",
+    isLongTermSetup: false,
     riskRewardRatio: "1:3.2",
     invalidationLevel: "101,750",
     marketContext: "4H Discount FVG + SSL Sweep",
@@ -102,6 +105,7 @@ test("sanitizeSignalForUser strips locked premium fields from Free students", ()
   assert.equal(freeView.stopLoss, null);
   assert.equal(freeView.takeProfit1, null);
   assert.equal(freeView.takeProfit2, null);
+  assert.equal(freeView.takeProfit3, null);
   assert.equal(freeView.riskRewardRatio, null);
   assert.equal(freeView.invalidationLevel, null);
   assert.equal(freeView.educationalExplanation, null);
@@ -115,6 +119,8 @@ test("sanitizeSignalForUser strips locked premium fields from Free students", ()
   assert.equal(premiumView.entryZone, "102,450 - 102,700");
   assert.equal(premiumView.stopLoss, "101,800");
   assert.equal(premiumView.takeProfit1, "103,800");
+  assert.equal(premiumView.takeProfit3, "105,400");
+  assert.equal(premiumView.estimatedDuration, "1–4 hours");
   assert.equal(premiumView.ictSmcEvidence.length, 3);
   assert.equal(premiumView.comments.length, 1);
 });

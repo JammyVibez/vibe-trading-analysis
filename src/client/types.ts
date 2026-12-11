@@ -148,6 +148,9 @@ export interface HybridBrief {
     entryZone: string;
     stopLossOrder: string;
     takeProfitOrder: string;
+    takeProfit1?: string;
+    takeProfit2?: string;
+    takeProfit3?: string;
     positionSizingRule: string;
     recommendedUnits: string;
   };
@@ -176,8 +179,10 @@ export interface HybridBrief {
     };
   };
   holdingPeriod: {
-    type: "Scalp" | "Intraday" | "Swing" | "Position" | "None";
+    type: "Scalp" | "Intraday" | "Short-Term" | "Long-Term Setup" | "Swing" | "Position" | "None";
     approximateDuration: string;
+    isLongTermSetup?: boolean;
+    longTermReason?: string;
     reasoningAndExample: string;
   };
   keyLevels: {
@@ -234,6 +239,8 @@ export interface UserNotificationSettings {
   academy: boolean;
   directMessages: boolean;
   announcements: boolean;
+  economicAlerts?: boolean;
+  breakingNews?: boolean;
   emailAlerts: boolean;
 }
 
@@ -939,7 +946,12 @@ export interface IctTradeSetup {
   stopLoss: number | null;
   takeProfit1: number | null;
   takeProfit2: number | null;
+  takeProfit3?: number | null;
   riskRewardRatio: number | null;
+  estimatedDuration?: string;
+  horizonCategory?: "scalp_10_30m" | "intraday_1_4h" | "long_term_gt_4h" | "no_trade";
+  isLongTermSetup?: boolean;
+  longTermExplanation?: string;
   positionSizing: PositionSizingResult | null;
   keyInvalidationLevel: number | null;
   supportingConcepts: string[];
@@ -1216,7 +1228,60 @@ export type NotificationKind =
   | "community"
   | "direct_message"
   | "academy"
+  | "economic_alert"
+  | "breaking_news"
   | "system";
+
+export interface RadarScannedAnalysisSnapshot {
+  symbol: string;
+  timeframe: string;
+  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  source: string;
+  lastPrice: number;
+  scannedAt: string;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  action: "BUY" | "SELL" | "WAIT";
+  setupType: string;
+  confidenceScore: number;
+  htfBias: "Bullish" | "Bearish" | "Neutral";
+  htfTimeframe: string;
+  dailyBias: "Bullish" | "Bearish" | "Neutral";
+  weeklyBias: "Bullish" | "Bearish" | "Neutral";
+  marketStructureTrend: string;
+  latestStructureEvent: string;
+  currentZone: string;
+  inOteZone: boolean;
+  equilibrium50: number;
+  amdPhase: string;
+  entryZone: string;
+  entryLow: number | null;
+  entryHigh: number | null;
+  triggerPrice: number | null;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2?: string;
+  takeProfit3?: string;
+  riskRewardRatio?: number;
+  invalidationLevel?: string;
+  estimatedDuration?: string;
+  horizonCategory?: "scalp_10_30m" | "intraday_1_4h" | "long_term_gt_4h" | "no_trade";
+  isLongTermSetup?: boolean;
+  longTermExplanation?: string;
+  reasonsFor: string[];
+  reasonsAgainst: string[];
+  supportingConcepts: string[];
+  entryConfirmations: string[];
+  nearestTarget: string;
+  pdh?: number | null;
+  pdl?: number | null;
+  recommendedLotsOrUnitsText?: string;
+  aiHeadline?: string;
+  aiReasoning?: string;
+  aiProviderLabel?: string;
+  publishedSignalId?: string;
+  publishedTier?: "free" | "premium";
+  publishedAt?: string;
+}
 
 export interface TradeNotification {
   id: string;
@@ -1245,6 +1310,7 @@ export interface TradeNotification {
     memberId?: string;
   };
   adminOnlyRadar?: boolean;
+  radarAnalysisSnapshot?: RadarScannedAnalysisSnapshot;
   isRead: boolean;
 }
 
@@ -1292,6 +1358,7 @@ export type PlatformViewTab =
   | "dpx_ai"
   | "stream"
   | "team_dm"
+  | "market_intel"
   | "membership"
   | "profile"
   | "member_profile"
@@ -1315,6 +1382,9 @@ export interface PublicSignalView {
   stopLoss: string | null;
   takeProfit1: string | null;
   takeProfit2: string | null;
+  takeProfit3?: string | null;
+  estimatedDuration?: string | null;
+  isLongTermSetup?: boolean;
   riskRewardRatio: string | null;
   invalidationLevel: string | null;
   marketContext: string | null;
@@ -1351,6 +1421,9 @@ export interface AdminSignalRecord {
   stopLoss: string;
   takeProfit1: string;
   takeProfit2?: string;
+  takeProfit3?: string;
+  estimatedDuration?: string;
+  isLongTermSetup?: boolean;
   riskRewardRatio: string;
   invalidationLevel: string;
   marketContext: string;
@@ -1793,5 +1866,217 @@ export interface PublicMemberProfile extends PublicMemberSummary {
     }>;
   };
 }
+
+// --- DPX Global Market News & AI Economic Event Intelligence ---
+
+export type MarketNewsCategory =
+  | "Forex"
+  | "Crypto"
+  | "Stocks"
+  | "Commodities"
+  | "Central Banks"
+  | "Macro";
+
+export type NewsReportingType = "original" | "aggregated";
+
+export interface NewsSourceStatus {
+  id: string;
+  name: string;
+  url: string;
+  category: MarketNewsCategory;
+  reportingType: NewsReportingType;
+  enabled: boolean;
+  status: "ok" | "unavailable" | "disabled" | "pending";
+  lastFetchedAt?: string;
+  lastSuccessAt?: string;
+  lastError?: string;
+  articleCount: number;
+  updatedAt: string;
+}
+
+export interface NewsArticleMarketImpact {
+  summary: string;
+  affectedAssets: string[];
+  biasNote: string;
+  generatedAt: string;
+}
+
+export interface NewsArticleView {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  author?: string;
+  title: string;
+  summary: string;
+  url: string;
+  imageUrl?: string;
+  category: MarketNewsCategory;
+  reportingType: NewsReportingType;
+  isBreaking: boolean;
+  publishedAt: string;
+  fetchedAt: string;
+  aiSummary?: string;
+  aiMarketImpact?: NewsArticleMarketImpact | null;
+  lockedForFree?: boolean;
+}
+
+export type EconomicEventImpact = "High" | "Medium" | "Low" | "Holiday";
+export type EconomicEventStatus = "upcoming" | "live_window" | "released" | "historical";
+export type EconomicEventCategory =
+  | "CPI"
+  | "Core CPI"
+  | "NFP"
+  | "Unemployment"
+  | "FOMC"
+  | "Interest Rate"
+  | "Central Bank"
+  | "GDP"
+  | "PPI"
+  | "Retail Sales"
+  | "PMI"
+  | "Macro";
+
+export interface EconomicCalendarEventView {
+  id: string;
+  title: string;
+  country: string;
+  currency: string;
+  category: EconomicEventCategory;
+  impact: EconomicEventImpact;
+  scheduledAtUtc: string;
+  previousValue?: string;
+  forecastValue?: string;
+  actualValue?: string;
+  actualVerified: boolean;
+  status: EconomicEventStatus;
+  sourceName: string;
+  sourceUrl?: string;
+  aiAnalysisId?: string;
+  updatedAt: string;
+}
+
+export interface InstrumentDirectionalBrief {
+  symbol: string;
+  assetClass: string;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  rationale: string;
+}
+
+export interface SupportResistanceItem {
+  symbol: string;
+  support: string;
+  resistance: string;
+}
+
+export interface ProposedEconomicSignalView {
+  id: string;
+  analysisId: string;
+  eventId: string;
+  symbol: string;
+  category: AdminSignalRecord["category"];
+  direction: "BUY" | "SELL" | "NO TRADE";
+  timeframe: string;
+  entryZone: string;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2: string;
+  takeProfit3: string;
+  riskRewardRatio: string;
+  estimatedDuration: string;
+  isLongTermSetup: boolean;
+  longTermExplanation?: string;
+  invalidationConditions: string;
+  economicRationale: string;
+  technicalEvidence: string;
+  confidenceScore: number;
+  confidenceMeaning: string;
+  approvalStatus: "pending_review" | "approved_published" | "rejected" | "no_trade";
+  publishedSignalId?: string;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiEconomicAnalysisView {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  currency: string;
+  category: EconomicEventCategory;
+  triggerType: "actual_release" | "manual_trigger" | "pre_release_brief";
+  status: "draft_pending_review" | "published" | "rejected";
+  isAiGenerated: true;
+  actualValue?: string;
+  forecastValue?: string;
+  previousValue?: string;
+  overallInterpretation: string;
+  bullishInstruments: InstrumentDirectionalBrief[];
+  bearishInstruments: InstrumentDirectionalBrief[];
+  bullishScenario: string;
+  bearishScenario: string;
+  marketReasoning: string;
+  technicalConfirmation: string;
+  supportResistance: SupportResistanceItem[];
+  invalidationConditions: string;
+  proposedSignalId?: string;
+  proposedSignal?: ProposedEconomicSignalView | null;
+  publishedSignalId?: string;
+  createdById: string;
+  approvedById?: string;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  lockedForFree?: boolean;
+}
+
+export interface MarketAlertPreferencesView {
+  userId: string;
+  cpiAlerts: boolean;
+  nfpAlerts: boolean;
+  fomcAlerts: boolean;
+  rateDecisionAlerts: boolean;
+  breakingNewsAlerts: boolean;
+  aiAnalysisPublishedAlerts: boolean;
+  approvedSignalAlerts: boolean;
+  inAppEnabled: boolean;
+  browserPushEnabled: boolean;
+  emailEnabled: boolean;
+  updatedAt: string;
+}
+
+export interface AlertDeliveryRecordView {
+  id: string;
+  triggerKind: string;
+  title: string;
+  summary: string;
+  targetTier: "premium" | "all";
+  recipientCount: number;
+  channels: string[];
+  eventId?: string;
+  analysisId?: string;
+  signalId?: string;
+  status: "sent" | "partial" | "skipped";
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface MarketIntelligenceSnapshot {
+  hasPremiumAccess: boolean;
+  lastSuccessfulSyncAt?: string;
+  staleDataWarning: string | null;
+  sourcesOnlineCount: number;
+  sourcesTotalCount: number;
+  sources: NewsSourceStatus[];
+  breakingNews: NewsArticleView[];
+  articles: NewsArticleView[];
+  calendarEvents: EconomicCalendarEventView[];
+  publishedAnalyses: AiEconomicAnalysisView[];
+  preferences: MarketAlertPreferencesView;
+  recentEconomicAlerts: TradeNotification[];
+}
+
 
 

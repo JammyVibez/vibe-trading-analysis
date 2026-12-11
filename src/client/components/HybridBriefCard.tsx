@@ -302,21 +302,29 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
               <dd className="font-medium text-neutral-900 dark:text-neutral-100">{brief.howToPlaceTrade.orderType}</dd>
             </div>
             <div>
-              <dt className="text-xs text-neutral-500 dark:text-neutral-400">Entry Zone</dt>
+              <dt className="text-xs text-neutral-500 dark:text-neutral-400">Entry</dt>
               <dd className="font-mono tabular-nums font-medium text-neutral-900 dark:text-neutral-100">
                 {brief.howToPlaceTrade.entryZone}
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-neutral-500 dark:text-neutral-400">Stop-Loss</dt>
+              <dt className="text-xs text-neutral-500 dark:text-neutral-400">Stop-Loss (SL)</dt>
               <dd className="font-mono tabular-nums font-medium text-rose-700 dark:text-rose-400">
                 {brief.howToPlaceTrade.stopLossOrder}
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-neutral-500 dark:text-neutral-400">Take-Profit</dt>
-              <dd className="font-mono tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
-                {brief.howToPlaceTrade.takeProfitOrder}
+              <dt className="text-xs text-neutral-500 dark:text-neutral-400">Take-Profit Levels</dt>
+              <dd className="font-mono tabular-nums font-medium text-emerald-700 dark:text-emerald-400 space-y-0.5">
+                {brief.howToPlaceTrade.takeProfit1 || brief.howToPlaceTrade.takeProfit2 || brief.howToPlaceTrade.takeProfit3 ? (
+                  <>
+                    <div>TP1: {brief.howToPlaceTrade.takeProfit1 || brief.howToPlaceTrade.takeProfitOrder}</div>
+                    {brief.howToPlaceTrade.takeProfit2 && <div>TP2: {brief.howToPlaceTrade.takeProfit2}</div>}
+                    {brief.howToPlaceTrade.takeProfit3 && <div>TP3: {brief.howToPlaceTrade.takeProfit3}</div>}
+                  </>
+                ) : (
+                  <div>{brief.howToPlaceTrade.takeProfitOrder}</div>
+                )}
               </dd>
             </div>
             <div>
@@ -338,13 +346,25 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
         </div>
 
         <div className="p-4 space-y-3">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-            Holding Period, Key Levels & Exit Logic
-          </h4>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Estimated Duration, Key Levels &amp; Invalidation
+            </h4>
+            {(brief.holdingPeriod.isLongTermSetup || brief.holdingPeriod.type === "Long-Term Setup") && (
+              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-semibold">
+                Long-Term Setup (&gt;4h)
+              </span>
+            )}
+          </div>
           <div className="text-sm space-y-1">
             <div className="font-medium text-neutral-900 dark:text-neutral-100">
               {brief.holdingPeriod.type} · <span className="font-mono">{brief.holdingPeriod.approximateDuration}</span>
             </div>
+            {brief.holdingPeriod.longTermReason && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">
+                <strong>Expected Holding Window:</strong> {brief.holdingPeriod.longTermReason}
+              </p>
+            )}
             <p className="text-neutral-700 dark:text-neutral-300 text-xs leading-relaxed">
               {brief.holdingPeriod.reasoningAndExample}
             </p>

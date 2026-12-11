@@ -78,6 +78,9 @@ export interface HybridBrief {
     entryZone: string;
     stopLossOrder: string;
     takeProfitOrder: string;
+    takeProfit1?: string;
+    takeProfit2?: string;
+    takeProfit3?: string;
     positionSizingRule: string;
     recommendedUnits: string;
   };
@@ -106,8 +109,10 @@ export interface HybridBrief {
     };
   };
   holdingPeriod: {
-    type: "Scalp" | "Intraday" | "Swing" | "Position" | "None";
+    type: "Scalp" | "Intraday" | "Short-Term" | "Long-Term Setup" | "Swing" | "Position" | "None";
     approximateDuration: string;
+    isLongTermSetup?: boolean;
+    longTermReason?: string;
     reasoningAndExample: string;
   };
   keyLevels: {
@@ -204,6 +209,9 @@ const HYBRID_BRIEF_SCHEMA = {
         entryZone: { type: Type.STRING },
         stopLossOrder: { type: Type.STRING },
         takeProfitOrder: { type: Type.STRING },
+        takeProfit1: { type: Type.STRING },
+        takeProfit2: { type: Type.STRING },
+        takeProfit3: { type: Type.STRING },
         positionSizingRule: { type: Type.STRING },
         recommendedUnits: { type: Type.STRING },
       },
@@ -212,6 +220,9 @@ const HYBRID_BRIEF_SCHEMA = {
         "entryZone",
         "stopLossOrder",
         "takeProfitOrder",
+        "takeProfit1",
+        "takeProfit2",
+        "takeProfit3",
         "positionSizingRule",
         "recommendedUnits",
       ],
@@ -263,11 +274,13 @@ const HYBRID_BRIEF_SCHEMA = {
     holdingPeriod: {
       type: Type.OBJECT,
       properties: {
-        type: { type: Type.STRING, enum: ["Scalp", "Intraday", "Swing", "Position", "None"] },
+        type: { type: Type.STRING, enum: ["Scalp", "Intraday", "Short-Term", "Long-Term Setup", "Swing", "Position", "None"] },
         approximateDuration: { type: Type.STRING },
+        isLongTermSetup: { type: Type.BOOLEAN },
+        longTermReason: { type: Type.STRING },
         reasoningAndExample: { type: Type.STRING },
       },
-      required: ["type", "approximateDuration", "reasoningAndExample"],
+      required: ["type", "approximateDuration", "isLongTermSetup", "longTermReason", "reasoningAndExample"],
     },
     keyLevels: {
       type: Type.OBJECT,
@@ -441,12 +454,19 @@ ${memoryContextText}`;
 1. Never invent prices/indicators/Footprint/TPO. If Footprint/TPO is absent, note "Footprint/TPO not plotted — using OHLCV volume, OBV, VWAP, and Volume-by-Price POC."
 2. Anti-Clutter Pillars: Market Structure (S/R, HH/HL/LH/LL, BOS, CHOCH), Institutional SMC (OB, FVG, Liquidity Sweeps, PDH/PDL, PWH/PWL, Premium/Discount), Indicators (EMA 20/50/SMA200, RSI 14, MACD, ADX 14, ATR 14, BB, VWAP, OBV), Volume Profile POC/HVN, Fib (0.382/0.5/0.618/0.786/1.272/1.618, R:R >= 2.0:1), and HTF Context.
 3. Memory Guardrail: Check Memory & Past Mistakes; if this setup repeats a prior loss/conflict/counter-HTF mistake, call it out in riskNotes & teachingNote and lean Wait.
-4. Strict 80–100% Gate (Buy / Sell / Wait): NEVER force weak trades. Output SuggestedAction="Buy"/"Sell" ONLY when ALL pillars align (Confidence="High" >=80%, R:R >=2.0:1, not overextended, ADX>=16, zero Visual/Quant conflict). Otherwise firmly set SuggestedAction="Wait" (NO TRADE), riskRewardCheck.acceptable=false, and state the exact trigger to wait for.
-5. Wallet Sizing ($${accountBalance.toFixed(2)} · ${riskPct}% = $${maxRiskUsd.toFixed(2)} max risk):
-   - howToPlaceTrade: exact Order Type, Entry Zone, Stop-Loss, TP1/TP2, and units for $${maxRiskUsd.toFixed(2)}/|Entry-SL| (warn if 0.01 lot exceeds max risk on $15-$100 accounts; suggest cent/nano or fractional crypto). If Wait: "NO TRADE — Do NOT place any order right now" + price alert trigger.
-   - platformExecutionGuides: concrete wallet-sized steps for metaTrader5, bybit (Spot or Isolated 1x-3x), exness (Cent if <=$50), and otherApps (OKX/Binance/TradingView/stocks).
+4. SHORT-TERM PRIORITY & STRICT 80–100% NO-TRADE GATE:
+   - Prioritize short-term opportunities targeting 10–30 minutes (5m/15m) or 1–4 hours max (15m/1h preferred; 4h is the upper limit for normal setups).
+   - Do NOT default to multi-day Swing/Position trades when clean 15m/1h intraday setups exist.
+   - NEVER force short-term setups when market conditions are choppy, overextended, or conflicted — output SuggestedAction="Wait" (NO TRADE) instead of a weak setup!
+   - Output SuggestedAction="Buy"/"Sell" ONLY when ALL pillars align (Confidence="High" >=80%, R:R >=2.0:1, ADX>=16, zero Visual/Quant conflict).
+5. REQUIRED SETUP STRUCTURE & WALLET SIZING ($${accountBalance.toFixed(2)} · ${riskPct}% = $${maxRiskUsd.toFixed(2)} max risk):
+   - Every proposed Buy/Sell setup MUST include: ONE clear Entry (entryZone), ONE clear Stop Loss (stopLossOrder), THREE Take Profit levels (takeProfit1, takeProfit2, takeProfit3 — and summarize them in takeProfitOrder), clear trade direction + timeframe (symbolAndTimeframe), estimated duration (holdingPeriod.approximateDuration), and clear invalidation conditions (keyLevels.invalidation & exitLogic.stopInvalidationIdea).
+   - If Wait (NO TRADE): set orderType="NO TRADE — Do NOT place any order right now", takeProfit1/2/3="None", and state what confirmation would invalidate waiting.
+   - platformExecutionGuides: concrete wallet-sized steps for metaTrader5, bybit (Spot or Isolated 1x-3x), exness (Cent if <=$50), and otherApps.
 6. howAnalysisWasDone: 4-6 concise steps; whyPriceMayMoveThisWay: causal market mechanics.
-7. Holding Period for ${params.resolvedTf}: 5m-15m Scalp (30m-3h), 30m-1h Intraday (hrs-1d), 4h Short Swing (1-3d), 1d Swing (4d-2w), 1w Position (3-10w), Wait="None".`;
+7. LONG-TERM SETUP LABEL (> 4 HOURS):
+   - Normal preferred setups take 10–30 min (Scalp) or 1–4 hours max (Short-Term / Intraday) on 15m/1h (max 4h).
+   - If a setup is expected to take LONGER than 4 hours (e.g., 6h+, 1d, 1w), you MUST set holdingPeriod.type="Long-Term Setup", holdingPeriod.isLongTermSetup=true, prefix approximateDuration with "Long-Term Setup · ", and explain the expected holding period in holdingPeriod.longTermReason. Otherwise set holdingPeriod.isLongTermSetup=false and holdingPeriod.longTermReason="".`;
 
   const { data, providerMeta } = await runProviderStructuredJson<HybridBrief>({
     label: "Hybrid brief synthesizer",
@@ -523,7 +543,39 @@ function enforceStrictHybridBriefGate(
   }
 
   if (reasonsToBlock.length === 0 && brief.suggestedAction !== "Wait") {
-    return brief;
+    const durText = `${brief.holdingPeriod?.approximateDuration || ""} ${brief.holdingPeriod?.type || ""}`.toLowerCase();
+    const exceedsFourHours =
+      Boolean(brief.holdingPeriod?.isLongTermSetup) ||
+      /\b(day|days|week|weeks|swing|position|long[-\s]*term|6h|8h|12h|24h|48h)\b/i.test(durText) ||
+      quant?.timeframe === "1d" ||
+      quant?.timeframe === "1w" ||
+      quant?.timeframe === "1M";
+
+    if (exceedsFourHours) {
+      return {
+        ...brief,
+        holdingPeriod: {
+          ...brief.holdingPeriod,
+          type: "Long-Term Setup",
+          isLongTermSetup: true,
+          approximateDuration: brief.holdingPeriod.approximateDuration.startsWith("Long-Term Setup")
+            ? brief.holdingPeriod.approximateDuration
+            : `Long-Term Setup · ${brief.holdingPeriod.approximateDuration}`,
+          longTermReason:
+            brief.holdingPeriod.longTermReason ||
+            brief.holdingPeriod.reasoningAndExample ||
+            "This setup targets higher-timeframe liquidity expected to take longer than 4 hours to complete.",
+        },
+      };
+    }
+    return {
+      ...brief,
+      holdingPeriod: {
+        ...brief.holdingPeriod,
+        isLongTermSetup: false,
+        longTermReason: brief.holdingPeriod.longTermReason || "",
+      },
+    };
   }
 
   const firmBlockReason =
@@ -544,11 +596,16 @@ function enforceStrictHybridBriefGate(
     howToPlaceTrade: {
       ...brief.howToPlaceTrade,
       orderType: "NO TRADE — Do NOT Enter (Fails 80–100% Accuracy Gate)",
+      takeProfit1: "None",
+      takeProfit2: "None",
+      takeProfit3: "None",
       recommendedUnits: "0 units (Stand aside — own risk if entered)",
     },
     holdingPeriod: {
       type: "None",
       approximateDuration: "None while waiting",
+      isLongTermSetup: false,
+      longTermReason: "",
       reasoningAndExample:
         "Setup rejected under DPX strict 80–100% institutional conviction gate. Entering anyway is strictly at your own risk.",
     },
@@ -630,7 +687,7 @@ export async function runHybridChartAnalysis(params: {
 
   const knownSymbol = (params.symbolInput || inferSymbolFromMessage(params.userMessage)).trim();
   const inferredTf = inferTimeframeFromMessage(params.userMessage);
-  let resolvedTf = normalizeTimeframe(inferredTf || params.timeframeInput || "4h");
+  let resolvedTf = normalizeTimeframe(inferredTf || params.timeframeInput || "1h");
   let vision: VisionExtraction | null = null;
   let lastProviderMeta: ProviderExecutionMeta | undefined;
 
@@ -647,7 +704,7 @@ export async function runHybridChartAnalysis(params: {
       vision = visionOut.vision;
       lastProviderMeta = visionOut.providerMeta;
       resolvedTf = normalizeTimeframe(
-        params.timeframeInput || inferredTf || vision.detectedTimeframe || "4h"
+        params.timeframeInput || inferredTf || vision.detectedTimeframe || "1h"
       );
     }
   }
@@ -699,6 +756,9 @@ export async function runHybridChartAnalysis(params: {
           entryZone: "Upload a sharper TradingView chart showing candlesticks, right price axis, and symbol/timeframe.",
           stopLossOrder: "None",
           takeProfitOrder: "None",
+          takeProfit1: "None",
+          takeProfit2: "None",
+          takeProfit3: "None",
           positionSizingRule: `Risk max 1% ($${maxRiskUsd} on $${accountBalance} paper equity) once a clear setup qualifies.`,
           recommendedUnits: "0",
         },
@@ -729,6 +789,8 @@ export async function runHybridChartAnalysis(params: {
         holdingPeriod: {
           type: "None",
           approximateDuration: "None while waiting",
+          isLongTermSetup: false,
+          longTermReason: "",
           reasoningAndExample: "Never trade off an unreadable or cropped chart.",
         },
         keyLevels: {
@@ -811,7 +873,7 @@ const analyzeMarketSymbolDeclaration: FunctionDeclaration = {
       },
       timeframe: {
         type: Type.STRING,
-        description: "Chart timeframe: 5m, 15m, 30m, 1h, 4h, 1d, or 1w.",
+        description: "Preferred short-term timeframe: 15m or 1h (with 4h as upper normal limit). Supports 5m, 15m, 30m, 1h, 4h, 1d, or 1w.",
       },
       exchange: {
         type: Type.STRING,
@@ -837,7 +899,7 @@ const scanMarketWatchlistDeclaration: FunctionDeclaration = {
       },
       timeframe: {
         type: Type.STRING,
-        description: "Timeframe to scan: 1h, 4h, or 1d (use 1d or 4h for stocks).",
+        description: "Timeframe to scan: prefer 15m or 1h (with 4h as normal upper limit; use 1h/4h/1d for stocks).",
       },
     },
     required: ["category", "timeframe"],
@@ -1205,8 +1267,11 @@ Rules:
 1. NEVER invent prices, indicator values, wallet balances, or fills — cite real tool outputs.
 2. Size all setups to exact $${accountBalance.toFixed(2)} wallet (${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk; warn if 0.01 lot exceeds max risk on $15–$100 accounts and suggest cent/nano or fractional crypto). Warn if consecutive losses >= 3 or drawdown > 10%, or if setup matches a past mistake.
 3. Live-trade readiness requires all 5 gates: 15+ closed trades, Profit Factor >= 1.25, positive net profit, Max Drawdown <= 15%, < 3 consecutive losses.
-4. For any trade idea, explain: tools & levels found, WHY price may move that way, clear Buy/Sell/Wait + Entry/SL/TP/R:R, and step-by-step entry for MetaTrader 5, Bybit, Exness, and general apps.
-5. FIRM 80–100% DISCIPLINE: Only endorse Buy/Sell when >=80% ICT/SMC + Quant + HTF + >=2.0:1 R:R align. Otherwise state **"DO NOT TRADE THIS SETUP (Stand Aside)"** and explain why waiting protects capital.`;
+4. SHORT-TERM PRIORITY & MANDATORY SETUP FORMAT:
+   - Prioritize short-term opportunities targeting 10–30 minutes (5m/15m) or 1–4 hours max (15m/1h preferred; 4h is upper limit for normal setups). Do not default to multi-day swings when 15m/1h setups exist.
+   - Every proposed trade MUST clearly list: Trade Direction + Timeframe, ONE Entry, ONE Stop Loss (SL), THREE Take Profit levels (TP1, TP2, TP3), Estimated Duration, Invalidation Conditions, plus step-by-step MT5/Bybit/Exness execution.
+   - If a setup is expected to take longer than 4 hours, clearly label it **"Long-Term Setup"** and explain the expected holding period.
+5. FIRM NO-TRADE DISCIPLINE: Do NOT force weak short-term setups when conditions are unsuitable. Only endorse Buy/Sell when >=80% ICT/SMC + Quant + HTF + >=2.0:1 R:R align. Otherwise state **"NO TRADE — Stand Aside"** and explain why.`;
 
   let latestQuant: ConfluenceReport | undefined;
   let latestHtfQuant: ConfluenceReport | undefined;
@@ -1228,7 +1293,7 @@ Rules:
     executeTool: async (name, args) => {
       if (name === "analyze_market_symbol") {
         const sym = String(args.symbol || "BTCUSDT").trim();
-        const tf = normalizeTimeframe(String(args.timeframe || "4h"));
+        const tf = normalizeTimeframe(String(args.timeframe || "1h"));
         const ex = (["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "yahoo"].includes(String(args.exchange))
           ? String(args.exchange)
           : "auto") as PreferredExchange;

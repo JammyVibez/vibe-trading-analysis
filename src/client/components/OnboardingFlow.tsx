@@ -248,7 +248,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   if (completedPayload) {
     return (
       <div className="min-h-[100dvh] bg-[#F8F9FB] text-[#0D1016] dark:bg-[#000000] dark:text-[#F5F5F5] flex flex-col justify-between p-4 sm:p-10">
-        <div className="max-w-lg w-full mx-auto my-auto rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-10 text-center space-y-6">
+        <div className="max-w-lg w-full mx-auto my-auto rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 sm:p-10 text-center space-y-6">
           <div className="flex justify-center">
             <PremiumCrownArtwork size="lg" />
           </div>
@@ -315,7 +315,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       <div className="max-w-xl w-full mx-auto my-auto py-6">
         {/* Screen 9: Email Verification Gate */}
         {!isVerified ? (
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 space-y-6">
+          <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 sm:p-8 space-y-6">
             <div className="flex items-start gap-3.5">
               <div className="w-11 h-11 rounded-2xl bg-[#17C6B8]/14 text-[#0B847A] dark:text-[#17C6B8] flex items-center justify-center shrink-0">
                 <MailCheck className="w-5 h-5" />
@@ -405,7 +405,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           /* Screen 10: Profile Setup */
           <form
             onSubmit={handleProfileSubmit}
-            className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 space-y-6"
+            className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 sm:p-8 space-y-6"
           >
             <div className="space-y-1">
               <div className="text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8]">

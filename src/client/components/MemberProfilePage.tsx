@@ -646,7 +646,7 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
           onClick={() => setSelectedPost(null)}
         >
           <div
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#0E1014] border border-white/10 overflow-hidden shadow-2xl"
+            className="w-full max-w-md rounded-lg bg-white dark:bg-[#0D1015] border border-[#1E242E] overflow-hidden shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center justify-between">

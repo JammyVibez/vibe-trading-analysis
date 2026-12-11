@@ -123,6 +123,11 @@ const SCREENSHOT_VISION_SCHEMA = {
     estimatedEntryHigh: { type: Type.NUMBER },
     estimatedStopLoss: { type: Type.NUMBER },
     estimatedTakeProfit1: { type: Type.NUMBER },
+    estimatedTakeProfit2: { type: Type.NUMBER },
+    estimatedTakeProfit3: { type: Type.NUMBER },
+    estimatedDuration: { type: Type.STRING },
+    isLongTermSetup: { type: Type.BOOLEAN },
+    longTermExplanation: { type: Type.STRING },
     overallDirection: { type: Type.STRING, enum: ["Bullish", "Bearish", "Neutral"] },
     candlestickFormations: { type: Type.ARRAY, items: { type: Type.STRING } },
     marketBehavior: { type: Type.STRING },
@@ -376,7 +381,7 @@ export async function analyzeChartScreenshot(params: {
     try {
       verifiedLiveIct = await runLiveIctAnalysis({
         symbol: cleanSymbolInput,
-        timeframe: cleanTfInput || "4h",
+        timeframe: cleanTfInput || "1h",
         accountBalance,
         riskPct,
         accountCurrency,
@@ -411,7 +416,8 @@ Rules:
 4. Focus on mode="${analysisMode}": ict/ict_only (sweeps, MSS, FVG/IFVG, OB/Breaker, OTE, Kill Zones), smc_only (Int/Ext structure, BOS/CHOCH, Supply/Demand, EQH/EQL, Inducement), traditional (candles, S/R, breakouts, MAs/oscillators), combined/ict_smc/all_combined (unify ICT+SMC+traditional; note conflicts openly).
 5. visualAnnotations: up to 10 normalized boxes/lines/markers (0..100 coordinates) over visible chart features.
 6. Respect $${accountBalance.toFixed(2)} wallet (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss); note micro/cent/fractional considerations for small accounts.
-7. STRICT 80-100% CONVICTION GATE: Output setupExists=true and BUY/SELL ONLY if confidence >= 80, R:R >= 2.0:1, and price is at a clean unmitigated level. Otherwise output action="NO TRADE" (setupExists=false) and clearly explain why NOT to trade.`;
+7. SHORT-TERM PRIORITY & REQUIRED LEVELS: Prioritize short-term setups (10–30 min or 1–4 hours max; 15m/1h preferred, 4h normal upper limit). Every setup must include 1 Entry, 1 Stop Loss, and 3 Take Profits (estimatedTakeProfit1, estimatedTakeProfit2, estimatedTakeProfit3), estimatedDuration, and clear invalidation. If holding >4h is expected, set isLongTermSetup=true and explain why in longTermExplanation.
+8. STRICT 80-100% CONVICTION GATE: Output setupExists=true and BUY/SELL ONLY if confidence >= 80, R:R >= 2.0:1, and price is at a clean unmitigated level. Never force a weak setup — output action="NO TRADE" and explain why NOT to trade.`;
 
   const userPrompt = `Platform: ${platform} | Instrument: ${cleanSymbolInput || "Detect"} | Timeframe: ${cleanTfInput || "Detect"} | Mode: ${analysisMode} | Wallet: $${accountBalance.toFixed(2)} ($${maxRiskUsd.toFixed(2)} risk)
 Scale Hint: ${params.visibleScaleHint?.trim() || "None"} | Context: ${params.contextNote?.trim() || "None"}${verifiedContextBlock}
@@ -427,7 +433,7 @@ Examine the chart screenshot and output the structured report and overlay annota
   });
 
   const resolvedSymbol = cleanSymbolInput || String(vision.detectedSymbol || "").trim() || "UNKNOWN";
-  const resolvedTf = normalizeTimeframe(cleanTfInput || String(vision.detectedTimeframe || "4h"));
+  const resolvedTf = normalizeTimeframe(cleanTfInput || String(vision.detectedTimeframe || "1h"));
 
   // Second chance to fetch verified live OHLCV if vision detected a symbol that wasn't passed explicitly
   if (!verifiedLiveIct && resolvedSymbol !== "UNKNOWN") {
@@ -525,6 +531,8 @@ Examine the chart screenshot and output the structured report and overlay annota
   const estLast = Number(vision.estimatedLastPrice);
   const estSl = Number(vision.estimatedStopLoss);
   const estTp1 = Number(vision.estimatedTakeProfit1);
+  const estTp2 = Number(vision.estimatedTakeProfit2);
+  const estTp3 = Number(vision.estimatedTakeProfit3);
 
   const entryTrigger = !isClear
     ? null
@@ -544,6 +552,20 @@ Examine the chart screenshot and output the structured report and overlay annota
     : Number.isFinite(estTp1) && estTp1 > 0
       ? roundPrice(estTp1)
       : verifiedLiveIct?.setup.takeProfit1 ?? null;
+  const riskDistForTp = entryTrigger && stopLoss ? Math.abs(entryTrigger - stopLoss) : null;
+  const signDir = direction === "Bearish" || action === "SELL" ? -1 : 1;
+  const takeProfit2 = !isClear
+    ? null
+    : Number.isFinite(estTp2) && estTp2 > 0
+      ? roundPrice(estTp2)
+      : verifiedLiveIct?.setup.takeProfit2 ??
+        (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 2.8)) : null);
+  const takeProfit3 = !isClear
+    ? null
+    : Number.isFinite(estTp3) && estTp3 > 0
+      ? roundPrice(estTp3)
+      : verifiedLiveIct?.setup.takeProfit3 ??
+        (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 3.8)) : null);
 
   let riskRewardRatio: number | null = null;
   if (entryTrigger && stopLoss && takeProfit1) {
@@ -617,6 +639,35 @@ Examine the chart screenshot and output the structured report and overlay annota
         })
       : null;
 
+  const isLongTermSetup =
+    action !== "NO TRADE" &&
+    (Boolean(vision.isLongTermSetup) ||
+      resolvedTf === "1d" ||
+      resolvedTf === "1w" ||
+      resolvedTf === "1M" ||
+      /\b(day|days|week|weeks|long[-\s]*term|6h|8h|12h|24h)\b/i.test(String(vision.estimatedDuration || "")));
+
+  const estimatedDuration =
+    action === "NO TRADE"
+      ? "No Active Trade — Stand Aside"
+      : String(vision.estimatedDuration || "").trim() ||
+        (resolvedTf === "5m"
+          ? "10–30 minutes (short-term scalp)"
+          : resolvedTf === "15m"
+            ? "15–45 minutes (up to 1.5 hours max)"
+            : resolvedTf === "30m"
+              ? "30 minutes – 2.5 hours"
+              : resolvedTf === "1h"
+                ? "1–4 hours max"
+                : resolvedTf === "4h" && !isLongTermSetup
+                  ? "2–4 hours (upper limit for normal setup)"
+                  : "Long-Term Setup · 6–24 hours+");
+
+  const longTermExplanation = isLongTermSetup
+    ? String(vision.longTermExplanation || "").trim() ||
+      `Timeframe ${resolvedTf.toUpperCase()} swing/expansion targets are expected to take longer than 4 hours.`
+    : undefined;
+
   const setup: IctTradeSetup = {
     instrument: verifiedLiveIct?.symbol || resolvedSymbol,
     action,
@@ -625,7 +676,9 @@ Examine the chart screenshot and output the structured report and overlay annota
     setupType:
       action === "NO TRADE"
         ? "NO TRADE — Stand Aside (Fails 80% Institutional Gate)"
-        : String(vision.setupType || "Screenshot Technical + ICT Setup (80%+ Verified)"),
+        : isLongTermSetup
+          ? `Long-Term Setup · ${String(vision.setupType || "Screenshot Technical + ICT Setup")}`
+          : String(vision.setupType || "Screenshot Technical + ICT Setup (80%+ Verified)"),
     entryZone: {
       low: Number.isFinite(estEntryLow) && estEntryLow > 0 ? roundPrice(estEntryLow) : entryTrigger ?? 0,
       high: Number.isFinite(estEntryHigh) && estEntryHigh > 0 ? roundPrice(estEntryHigh) : entryTrigger ?? 0,
@@ -642,8 +695,20 @@ Examine the chart screenshot and output the structured report and overlay annota
           ],
     stopLoss,
     takeProfit1,
-    takeProfit2: verifiedLiveIct?.setup.takeProfit2 ?? null,
+    takeProfit2,
+    takeProfit3,
     riskRewardRatio,
+    estimatedDuration,
+    horizonCategory:
+      action === "NO TRADE"
+        ? "no_trade"
+        : isLongTermSetup
+          ? "long_term_gt_4h"
+          : resolvedTf === "5m" || resolvedTf === "15m"
+            ? "scalp_10_30m"
+            : "intraday_1_4h",
+    isLongTermSetup,
+    longTermExplanation,
     positionSizing,
     keyInvalidationLevel: stopLoss,
     supportingConcepts: Array.isArray(vision.identifiedIctConcepts) ? vision.identifiedIctConcepts : [],

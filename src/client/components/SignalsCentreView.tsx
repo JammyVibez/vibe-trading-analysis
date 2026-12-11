@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Compass,
   Copy,
-  GraduationCap,
   Lock,
   MessageSquare,
   Send,
@@ -27,13 +26,19 @@ const CATEGORIES = ["All", "Crypto", "Forex", "Gold", "Stocks", "Indices"] as co
 
 function buildTradeTicketText(sig: PublicSignalView): string {
   const lines = [
-    `${sig.symbol} · ${sig.direction} (${sig.timeframe.toUpperCase()})`,
+    `${sig.symbol} · ${sig.direction} (${sig.timeframe.toUpperCase()})${sig.isLongTermSetup ? " [Long-Term Setup]" : ""}`,
     `Entry: ${sig.entryZone || "-"}`,
     `Stop Loss: ${sig.stopLoss || "-"}`,
     `Take Profit 1: ${sig.takeProfit1 || "-"}`,
   ];
   if (sig.takeProfit2) {
     lines.push(`Take Profit 2: ${sig.takeProfit2}`);
+  }
+  if (sig.takeProfit3) {
+    lines.push(`Take Profit 3: ${sig.takeProfit3}`);
+  }
+  if (sig.estimatedDuration) {
+    lines.push(`Estimated Duration: ${sig.estimatedDuration}`);
   }
   if (sig.riskRewardRatio) {
     lines.push(`R:R: ${sig.riskRewardRatio}`);
@@ -44,17 +49,17 @@ function buildTradeTicketText(sig: PublicSignalView): string {
   return lines.join("\n");
 }
 
-function outcomeBadgeClass(status: PublicSignalView["outcomeStatus"]): string {
+function outcomeTextClass(status: PublicSignalView["outcomeStatus"]): string {
   switch (status) {
     case "TP_HIT":
-      return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30";
+      return "text-[#16A34A] dark:text-[#22C55E]";
     case "SL_HIT":
-      return "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30";
+      return "text-[#DC2626] dark:text-[#EF4444]";
     case "INVALIDATED":
     case "CLOSED":
-      return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30";
+      return "text-[#D97706] dark:text-[#F59E0B]";
     default:
-      return "bg-[#17C6B8]/12 text-[#0B847A] dark:text-[#17C6B8] border-[#17C6B8]/30";
+      return "text-[#0B847A] dark:text-[#17C6B8]";
   }
 }
 
@@ -152,10 +157,10 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
         onClick={() => void handleCopy(key, value)}
         disabled={!value}
         title={`Copy ${label || "value"}`}
-        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-sans font-bold transition cursor-pointer shrink-0 ${
+        className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-sans font-semibold transition cursor-pointer shrink-0 ${
           isCopied
-            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-            : "bg-white dark:bg-[#0E1014] border border-[#E3E7EE] dark:border-[#242933] text-[#5C6472] dark:text-[#9CA3AF] hover:border-[#17C6B8] hover:text-[#17C6B8]"
+            ? "bg-[#16A34A]/15 text-[#16A34A] dark:text-[#22C55E]"
+            : "border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] text-[#5A6270] dark:text-[#8E96A4] hover:border-[#17C6B8] hover:text-[#0B847A] dark:hover:text-[#17C6B8]"
         }`}
       >
         {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -167,16 +172,16 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-20 lg:pb-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[#E4E7EC] dark:border-[#1E242E]">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0B847A] dark:text-[#17C6B8]">
+          <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#0B847A] dark:text-[#17C6B8]">
             DPX Signals Centre
           </div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] mt-1">
-            Ready-to-Copy Trade Tickets &amp; Why They Work
+          <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#111318] dark:text-[#F0F2F5] mt-1">
+            Trade Tickets &amp; Structure Notes
           </h1>
-          <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#8B93A1] mt-1">
-            Tap Copy on any Entry, Stop Loss, or Take Profit to paste straight into your broker—and study the market teaching behind every call.
+          <p className="text-xs sm:text-sm text-[#5A6270] dark:text-[#8E96A4] mt-1">
+            Copy exact Entry, Stop Loss, and Take Profit levels directly, with educational breakdown and invalidation logic on every setup.
           </p>
         </div>
 
@@ -184,7 +189,7 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
           <button
             type="button"
             onClick={() => onNavigate("membership")}
-            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-10 inline-flex items-center gap-2 px-4 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             Unlock All Signals · ₦5,000/mo
             <ArrowRight className="w-3.5 h-3.5" />
@@ -200,10 +205,10 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               key={cat}
               type="button"
               onClick={() => setCategory(cat)}
-              className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`h-9 px-3.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
                 category === cat
-                  ? "bg-[#17C6B8] text-[#08090B]"
-                  : "border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] text-[#5C6472] dark:text-[#8B93A1] hover:text-[#0D1016] dark:hover:text-[#F5F5F5]"
+                  ? "bg-[#17C6B8] text-[#090B0E]"
+                  : "border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] text-[#5A6270] dark:text-[#8E96A4] hover:text-[#111318] dark:hover:text-white"
               }`}
             >
               {cat}
@@ -211,7 +216,7 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
           ))}
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] self-start">
+        <div className="inline-flex items-center gap-1 p-1 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] self-start">
           {(
             [
               { id: "all", label: "All" },
@@ -223,10 +228,10 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               key={t.id}
               type="button"
               onClick={() => setTierFilter(t.id)}
-              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`h-7 px-3 rounded text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
                 tierFilter === t.id
-                  ? "bg-[#F1F3F7] dark:bg-[#161920] text-[#0D1016] dark:text-[#F5F5F5]"
-                  : "text-[#5C6472] dark:text-[#8B93A1]"
+                  ? "bg-[#F2F4F7] dark:bg-[#171C24] text-[#111318] dark:text-white"
+                  : "text-[#5A6270] dark:text-[#8E96A4] hover:text-[#111318] dark:hover:text-white"
               }`}
             >
               {t.label}
@@ -236,28 +241,28 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
       </div>
 
       {error && (
-        <div className="rounded-xl border border-[#E05C65]/40 bg-[#E05C65]/10 px-4 py-3 text-xs text-[#CF444E] dark:text-[#E05C65]">
+        <div className="rounded-lg border border-[#DC2626]/35 bg-[#DC2626]/8 px-4 py-3 text-xs text-[#DC2626] dark:text-[#EF4444]">
           {error}
         </div>
       )}
 
-      {/* Signal Feed Grid */}
+      {/* Signal Feed */}
       {loading && signals.length === 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[0, 1, 2, 3].map((n) => (
             <div
               key={n}
-              className="h-64 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] animate-pulse"
+              className="h-60 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015]"
             />
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-10 text-center space-y-2">
-          <Compass className="w-8 h-8 text-[#0B847A] dark:text-[#17C6B8] mx-auto" />
-          <div className="text-base font-display font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
+        <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-10 text-center space-y-2">
+          <Compass className="w-7 h-7 text-[#0B847A] dark:text-[#17C6B8] mx-auto" />
+          <div className="text-base font-display font-semibold text-[#111318] dark:text-white">
             No published signals match this filter yet
           </div>
-          <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] max-w-md mx-auto">
+          <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] max-w-md mx-auto">
             DPX Analysts and Admins publish verified Free and Premium setups with full teaching notes from the Admin Signal Queue.
           </p>
         </div>
@@ -279,53 +284,60 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               const ticketCopied = copiedKey === `ticket-${sig.id}`;
 
               return (
-                <div
+                <article
                   key={sig.id}
-                  className={`rounded-2xl border p-5 space-y-4 transition ${
+                  className={`rounded-lg border p-5 space-y-4 transition bg-white dark:bg-[#0D1015] ${
                     isSelected
-                      ? "border-[#17C6B8] bg-[#FFFFFF] dark:bg-[#0E1014] shadow-lg shadow-[#17C6B8]/5"
-                      : "border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014]"
+                      ? "border-[#17C6B8]"
+                      : "border-[#E4E7EC] dark:border-[#1E242E]"
                   }`}
                 >
-                  {/* Card Top Header */}
+                  {/* Ticket Header */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
-                        <span className="font-semibold text-[#0D1016] dark:text-white/80">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-[#5A6270] dark:text-[#8E96A4]">
+                        <span className="font-semibold text-[#111318] dark:text-white">
                           {sig.category}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono font-semibold">{sig.timeframe.toUpperCase()}</span>
+                        <span>{sig.timeframe.toUpperCase()}</span>
                         <span aria-hidden="true">·</span>
                         <span
                           className={`font-semibold ${
-                            sig.tier === "premium" ? "text-[#D6A63D]" : "text-[#17C6B8]"
+                            sig.tier === "premium"
+                              ? "text-[#B45309] dark:text-[#D6A63D]"
+                              : "text-[#0B847A] dark:text-[#17C6B8]"
                           }`}
                         >
-                          {sig.tier === "premium" ? "VIP Signal" : "Free"}
+                          {sig.tier === "premium" ? "VIP" : "Free"}
                         </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold uppercase ${outcomeBadgeClass(
-                            sig.outcomeStatus
-                          )}`}
-                        >
+                        <span aria-hidden="true">·</span>
+                        <span className={`font-semibold ${outcomeTextClass(sig.outcomeStatus)}`}>
                           {sig.outcomeStatus.replace("_", " ")}
                         </span>
+                        {sig.isLongTermSetup && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-[#D97706] dark:text-[#F59E0B]">
+                              Long-Term Setup
+                            </span>
+                          </>
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-2 mt-1">
-                        <h2 className="text-xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] tracking-tight">
+                      <div className="flex items-center gap-2 mt-1.5">
+                        <h2 className="text-xl font-display font-bold text-[#111318] dark:text-[#F0F2F5] tracking-tight">
                           {sig.symbol}
                         </h2>
                         {!sig.locked && (
                           <button
                             type="button"
                             onClick={() => void handleCopy(`sym-${sig.id}`, sig.symbol)}
-                            className="p-1 rounded-md text-[#5C6472] hover:text-[#17C6B8] cursor-pointer"
+                            className="p-1 rounded text-[#5A6270] hover:text-[#17C6B8] cursor-pointer"
                             title="Copy symbol"
                           >
                             {copiedKey === `sym-${sig.id}` ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                              <Check className="w-3.5 h-3.5 text-[#22C55E]" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
@@ -333,9 +345,9 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                         )}
                       </div>
 
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
+                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
                         <span>Analyst:</span>
-                        <span className="font-semibold text-[#0D1016] dark:text-white">
+                        <span className="font-semibold text-[#111318] dark:text-white">
                           {sig.createdByName}
                         </span>
                         <RoleBadge
@@ -345,22 +357,22 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                     </div>
 
                     {sig.locked ? (
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#17C6B8]/10 border border-[#17C6B8]/25 text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8] shrink-0">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8] shrink-0">
                         <Lock className="w-3.5 h-3.5" />
-                        Locked
+                        VIP
                       </div>
                     ) : (
                       <div
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-mono font-bold shrink-0 ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-mono font-bold shrink-0 ${
                           isBuy
-                            ? "bg-[#20B879]/15 text-[#169C65] dark:text-[#20B879] border border-[#20B879]/30"
-                            : "bg-[#E05C65]/15 text-[#CF444E] dark:text-[#E05C65] border border-[#E05C65]/30"
+                            ? "bg-[#16A34A]/12 text-[#16A34A] dark:text-[#22C55E] border border-[#16A34A]/30"
+                            : "bg-[#DC2626]/12 text-[#DC2626] dark:text-[#EF4444] border border-[#DC2626]/30"
                         }`}
                       >
                         {isBuy ? (
-                          <TrendingUp className="w-4 h-4" />
+                          <TrendingUp className="w-3.5 h-3.5" />
                         ) : (
-                          <TrendingDown className="w-4 h-4" />
+                          <TrendingDown className="w-3.5 h-3.5" />
                         )}
                         {sig.direction}
                       </div>
@@ -368,36 +380,32 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                   </div>
 
                   {sig.locked ? (
-                    /* Paywalled Signal View */
-                    <div className="space-y-4">
-                      <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] leading-relaxed">
+                    /* Paywalled Preview */
+                    <div className="pt-3 border-t border-[#E4E7EC] dark:border-[#1E242E] space-y-3">
+                      <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] leading-relaxed">
                         {sig.previewSummary}
                       </p>
-                      <div className="rounded-xl border border-[#17C6B8]/35 bg-[#17C6B8]/8 p-4 space-y-3">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8]">
-                          <Lock className="w-4 h-4 shrink-0" />
-                          DPX VIP Members Only
-                        </div>
-                        <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
-                          Upgrade to copy exact Entry Zone, Stop Loss, Take Profit levels, R:R, and read the full ICT/SMC teaching breakdown.
-                        </p>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                        <span className="text-xs font-medium text-[#111318] dark:text-white flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-[#0B847A] dark:text-[#17C6B8]" />
+                          Upgrade to copy Entry, SL, TP1–TP3 &amp; breakdown
+                        </span>
                         <button
                           type="button"
                           onClick={() => onNavigate("membership")}
-                          className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] text-[#08090B] text-xs font-semibold transition cursor-pointer"
+                          className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold transition cursor-pointer shrink-0"
                         >
-                          Upgrade Now
+                          Upgrade
                           <ArrowRight className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
                   ) : (
-                    /* Unlocked Signal Card: Instant Copy Ticket + Inline Teaching & Why */
+                    /* Unlocked Signal Ticket: Flat Hairline Matrix + Inline Breakdown */
                     <div className="space-y-3.5">
-                      {/* Quick Copy Trade Ticket Bar */}
-                      <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#13161C] p-3 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C6472] dark:text-[#8B93A1]">
+                      <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden">
+                        <div className="px-3 py-2 bg-[#F7F8FA] dark:bg-[#11151B] border-b border-[#E4E7EC] dark:border-[#1E242E] flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono font-semibold text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
                             Execution Levels · {sig.riskRewardRatio || "1:2"} R:R
                           </span>
                           <button
@@ -405,10 +413,10 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                             onClick={() =>
                               void handleCopy(`ticket-${sig.id}`, buildTradeTicketText(sig))
                             }
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
                               ticketCopied
-                                ? "bg-emerald-500 text-black"
-                                : "bg-[#17C6B8] hover:bg-[#22D7C8] text-black"
+                                ? "bg-[#16A34A] text-white"
+                                : "bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E]"
                             }`}
                           >
                             {ticketCopied ? (
@@ -425,63 +433,79 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono tabular-nums">
-                          <div className="rounded-xl bg-white dark:bg-[#0B0D11] border border-[#E3E7EE]/80 dark:border-[#20242C] px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[#E4E7EC] dark:bg-[#1E242E] text-xs font-mono tabular-nums">
+                          <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="text-[10px] font-sans text-[#5C6472] dark:text-[#8B93A1]">
+                              <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
                                 Entry Zone
                               </div>
-                              <div className="font-bold text-[#0D1016] dark:text-[#F5F5F5] truncate">
+                              <div className="font-bold text-[#111318] dark:text-white truncate">
                                 {sig.entryZone}
                               </div>
                             </div>
                             {renderCopyButton(`entry-${sig.id}`, sig.entryZone, "Entry")}
                           </div>
 
-                          <div className="rounded-xl bg-white dark:bg-[#0B0D11] border border-[#E3E7EE]/80 dark:border-[#20242C] px-3 py-2 flex items-center justify-between gap-2">
+                          <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="text-[10px] font-sans text-[#5C6472] dark:text-[#8B93A1]">
+                              <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
                                 Stop Loss
                               </div>
-                              <div className="font-bold text-[#CF444E] dark:text-[#E05C65] truncate">
+                              <div className="font-bold text-[#DC2626] dark:text-[#EF4444] truncate">
                                 {sig.stopLoss}
                               </div>
                             </div>
                             {renderCopyButton(`sl-${sig.id}`, sig.stopLoss, "Stop Loss")}
                           </div>
 
-                          <div className="rounded-xl bg-white dark:bg-[#0B0D11] border border-[#E3E7EE]/80 dark:border-[#20242C] px-3 py-2 flex items-center justify-between gap-2">
+                          <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="text-[10px] font-sans text-[#5C6472] dark:text-[#8B93A1]">
+                              <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
                                 Take Profit 1
                               </div>
-                              <div className="font-bold text-[#169C65] dark:text-[#20B879] truncate">
+                              <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
                                 {sig.takeProfit1}
                               </div>
                             </div>
                             {renderCopyButton(`tp1-${sig.id}`, sig.takeProfit1, "TP1")}
                           </div>
 
-                          {sig.takeProfit2 ? (
-                            <div className="rounded-xl bg-white dark:bg-[#0B0D11] border border-[#E3E7EE]/80 dark:border-[#20242C] px-3 py-2 flex items-center justify-between gap-2">
+                          {sig.takeProfit2 && (
+                            <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
                               <div className="min-w-0">
-                                <div className="text-[10px] font-sans text-[#5C6472] dark:text-[#8B93A1]">
+                                <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
                                   Take Profit 2
                                 </div>
-                                <div className="font-bold text-[#169C65] dark:text-[#20B879] truncate">
+                                <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
                                   {sig.takeProfit2}
                                 </div>
                               </div>
                               {renderCopyButton(`tp2-${sig.id}`, sig.takeProfit2, "TP2")}
                             </div>
-                          ) : (
-                            <div className="rounded-xl bg-white dark:bg-[#0B0D11] border border-[#E3E7EE]/80 dark:border-[#20242C] px-3 py-2 flex items-center justify-between gap-2">
-                              <div>
-                                <div className="text-[10px] font-sans text-[#5C6472] dark:text-[#8B93A1]">
-                                  Confidence
+                          )}
+
+                          {sig.takeProfit3 && (
+                            <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
+                                  Take Profit 3
                                 </div>
-                                <div className="font-bold text-[#0D1016] dark:text-[#F5F5F5]">
-                                  {sig.confidenceScore ?? 80}% Conviction
+                                <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
+                                  {sig.takeProfit3}
+                                </div>
+                              </div>
+                              {renderCopyButton(`tp3-${sig.id}`, sig.takeProfit3, "TP3")}
+                            </div>
+                          )}
+
+                          {sig.estimatedDuration && (
+                            <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
+                                  Est. Duration
+                                </div>
+                                <div className="font-sans font-semibold text-[#111318] dark:text-white truncate">
+                                  {sig.estimatedDuration}
                                 </div>
                               </div>
                             </div>
@@ -489,24 +513,23 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                         </div>
                       </div>
 
-                      {/* Teaching & Why Inline Educational Block */}
-                      <div className="rounded-2xl border border-[#17C6B8]/25 bg-[#17C6B8]/[0.05] p-3.5 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0B847A] dark:text-[#17C6B8]">
-                            <GraduationCap className="w-3.5 h-3.5" />
-                            Teaching &amp; Why This Setup
+                      {/* Teaching & Invalidation Inline Section */}
+                      <div className="pt-1 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                          <span className="uppercase tracking-wider font-semibold text-[#0B847A] dark:text-[#17C6B8]">
+                            Structure &amp; Reasoning
                           </span>
                           {sig.confidenceScore !== null && (
-                            <span className="text-[10px] font-mono text-[#5C6472] dark:text-[#8B93A1]">
-                              {sig.confidenceScore}% score
+                            <span className="text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
+                              {sig.confidenceScore}% confidence
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[#0D1016] dark:text-[#E5E7EB] leading-relaxed line-clamp-3">
+                        <p className="text-xs text-[#111318] dark:text-[#D1D5DB] leading-relaxed line-clamp-3">
                           {teachingCopy}
                         </p>
                         {sig.invalidationLevel && (
-                          <div className="text-[11px] text-[#8C6512] dark:text-[#E6AD43] flex items-start gap-1.5 pt-0.5">
+                          <div className="text-[11px] text-[#92400E] dark:text-[#F59E0B] flex items-start gap-1.5">
                             <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                             <span>
                               <strong>Invalidation:</strong> {sig.invalidationLevel}
@@ -514,78 +537,77 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                           </div>
                         )}
                         {sig.ictSmcEvidence.length > 0 && (
-                          <div className="flex flex-wrap gap-1 pt-1">
-                            {sig.ictSmcEvidence.slice(0, 3).map((ev, i) => (
-                              <span
-                                key={i}
-                                className="px-2 py-0.5 rounded-md bg-white dark:bg-[#0E1014] border border-[#E3E7EE] dark:border-[#242933] text-[10px] text-[#5C6472] dark:text-[#9CA3AF]"
-                              >
-                                {ev}
-                              </span>
-                            ))}
+                          <div className="text-[11px] font-mono text-[#5A6270] dark:text-[#8E96A4] truncate">
+                            {sig.ictSmcEvidence.slice(0, 3).join(" · ")}
                           </div>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between pt-2 border-t border-[#E3E7EE] dark:border-[#20242C] text-xs">
-                        <span className="text-[#5C6472] dark:text-[#8B93A1] inline-flex items-center gap-1.5">
-                          <MessageSquare className="w-3.5 h-3.5 text-[#17C6B8]" />
-                          {sig.commentsCount} discussion {sig.commentsCount === 1 ? "note" : "notes"}
+                      <div className="flex items-center justify-between pt-3 border-t border-[#E4E7EC] dark:border-[#1E242E] text-xs">
+                        <span className="text-[#5A6270] dark:text-[#8E96A4] inline-flex items-center gap-1.5 tabular-nums">
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          {sig.commentsCount} {sig.commentsCount === 1 ? "note" : "notes"}
                         </span>
                         <button
                           type="button"
                           onClick={() => setSelectedSignalId(isSelected ? null : sig.id)}
-                          className="min-h-[36px] px-3.5 rounded-xl bg-[#F1F3F7] dark:bg-[#161920] hover:text-[#0B847A] dark:hover:text-[#17C6B8] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                          className="h-8 px-3 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] hover:border-[#17C6B8] text-[#111318] dark:text-white font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
                         >
-                          <BookOpenCheck className="w-3.5 h-3.5 text-[#17C6B8]" />
-                          {isSelected ? "Close Study Drawer" : "Full Breakdown & Chat"}
+                          <BookOpenCheck className="w-3.5 h-3.5 text-[#0B847A] dark:text-[#17C6B8]" />
+                          {isSelected ? "Close Breakdown" : "Full Breakdown & Chat"}
                         </button>
                       </div>
                     </div>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
 
-          {/* Signal Breakdown, Teaching & Discussion Drawer */}
+          {/* Signal Breakdown & Discussion Drawer */}
           {activeSignal && !activeSignal.locked && (
-            <div className="lg:col-span-5 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-5 space-y-5 lg:sticky lg:top-20">
-              <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E3E7EE] dark:border-[#20242C]">
+            <div className="lg:col-span-5 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-5 space-y-5 lg:sticky lg:top-20">
+              <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E4E7EC] dark:border-[#1E242E]">
                 <div>
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8]">
-                    <span>Teaching &amp; Setup · {activeSignal.createdByName}</span>
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[#0B847A] dark:text-[#17C6B8]">
+                    <span>Setup Breakdown · {activeSignal.createdByName}</span>
                     <RoleBadge
                       role={activeSignal.createdByName.toLowerCase() === "ceo" ? "ceo" : "admin"}
                     />
                   </div>
-                  <h3 className="text-xl font-display font-bold text-[#0D1016] dark:text-[#F5F5F5] mt-1">
-                    {activeSignal.symbol} ({activeSignal.direction} · {activeSignal.timeframe.toUpperCase()})
+                  <h3 className="text-xl font-display font-bold text-[#111318] dark:text-white mt-1">
+                    {activeSignal.symbol} ({activeSignal.direction} ·{" "}
+                    {activeSignal.timeframe.toUpperCase()})
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedSignalId(null)}
-                  className="text-xs text-[#5C6472] hover:text-[#0D1016] dark:hover:text-[#F5F5F5] cursor-pointer"
+                  className="text-xs font-medium text-[#5A6270] hover:text-[#111318] dark:hover:text-white cursor-pointer"
                 >
                   Close
                 </button>
               </div>
 
-              {/* Copy Full Ticket Action Inside Drawer */}
-              <div className="rounded-xl bg-[#F8F9FB] dark:bg-[#161920] p-3 flex items-center justify-between gap-3 text-xs">
-                <div className="font-mono space-y-0.5 min-w-0">
+              {/* Compact Copy Ticket Row */}
+              <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] p-3 flex items-center justify-between gap-3 text-xs">
+                <div className="font-mono tabular-nums space-y-0.5 min-w-0">
                   <div className="truncate">
-                    <span className="text-[#5C6472]">Entry:</span>{" "}
-                    <strong className="text-[#0D1016] dark:text-white">{activeSignal.entryZone}</strong>
+                    <span className="text-[#5A6270] dark:text-[#8E96A4]">Entry:</span>{" "}
+                    <strong className="text-[#111318] dark:text-white">
+                      {activeSignal.entryZone}
+                    </strong>
                   </div>
                   <div className="truncate">
-                    <span className="text-[#5C6472]">SL:</span>{" "}
-                    <strong className="text-[#E05C65]">{activeSignal.stopLoss}</strong> ·{" "}
-                    <span className="text-[#5C6472]">TP:</span>{" "}
-                    <strong className="text-[#20B879]">
+                    <span className="text-[#5A6270] dark:text-[#8E96A4]">SL:</span>{" "}
+                    <strong className="text-[#DC2626] dark:text-[#EF4444]">
+                      {activeSignal.stopLoss}
+                    </strong>{" "}
+                    · <span className="text-[#5A6270] dark:text-[#8E96A4]">TP:</span>{" "}
+                    <strong className="text-[#16A34A] dark:text-[#22C55E]">
                       {activeSignal.takeProfit1}
                       {activeSignal.takeProfit2 ? ` / ${activeSignal.takeProfit2}` : ""}
+                      {activeSignal.takeProfit3 ? ` / ${activeSignal.takeProfit3}` : ""}
                     </strong>
                   </div>
                 </div>
@@ -594,7 +616,7 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                   onClick={() =>
                     void handleCopy(`drawer-${activeSignal.id}`, buildTradeTicketText(activeSignal))
                   }
-                  className="px-3 py-2 rounded-xl bg-[#17C6B8] text-black font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  className="h-8 px-3 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
                   {copiedKey === `drawer-${activeSignal.id}` ? (
                     <>
@@ -611,7 +633,7 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               </div>
 
               {activeSignal.chartImageUrl && (
-                <div className="rounded-xl overflow-hidden border border-[#E3E7EE] dark:border-[#20242C]">
+                <div className="rounded-md overflow-hidden border border-[#E4E7EC] dark:border-[#1E242E]">
                   <img
                     src={activeSignal.chartImageUrl}
                     alt={`${activeSignal.symbol} chart setup`}
@@ -624,47 +646,50 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               <div className="space-y-3 text-xs leading-relaxed">
                 {activeSignal.marketContext && (
                   <div>
-                    <div className="font-semibold text-[#0D1016] dark:text-[#F5F5F5] mb-1">
+                    <div className="font-semibold text-[#111318] dark:text-white mb-1">
                       Market Context
                     </div>
-                    <p className="text-[#5C6472] dark:text-[#8B93A1]">{activeSignal.marketContext}</p>
+                    <p className="text-[#5A6270] dark:text-[#8E96A4]">
+                      {activeSignal.marketContext}
+                    </p>
                   </div>
                 )}
 
                 <div>
-                  <div className="font-semibold text-[#0D1016] dark:text-[#F5F5F5] mb-1">
-                    Teaching &amp; Why This Setup Exists
+                  <div className="font-semibold text-[#111318] dark:text-white mb-1">
+                    Teaching &amp; Setup Logic
                   </div>
-                  <p className="text-[#5C6472] dark:text-[#8B93A1]">
+                  <p className="text-[#5A6270] dark:text-[#8E96A4]">
                     {activeSignal.educationalExplanation ||
                       activeSignal.previewSummary ||
-                      "Wait for price to tap the marked entry zone cleanly and protect downside strictly at invalidation."}
+                      "Wait for price to tap the marked entry zone cleanly and respect invalidation strictly."}
                   </p>
                 </div>
 
                 {activeSignal.invalidationLevel && (
-                  <div className="rounded-xl border border-[#E6AD43]/40 bg-[#E6AD43]/10 p-3 flex items-start gap-2">
-                    <ShieldAlert className="w-4 h-4 text-[#C88D1D] dark:text-[#E6AD43] shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
-                        Invalidation Rule
-                      </div>
-                      <div className="text-[#5C6472] dark:text-[#8B93A1]">
-                        {activeSignal.invalidationLevel}
-                      </div>
+                  <div className="border-l-2 border-[#D97706] pl-3 py-1 space-y-0.5">
+                    <div className="font-semibold text-[#111318] dark:text-white flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 text-[#D97706] dark:text-[#F59E0B]" />
+                      Invalidation Rule
+                    </div>
+                    <div className="text-[#5A6270] dark:text-[#8E96A4]">
+                      {activeSignal.invalidationLevel}
                     </div>
                   </div>
                 )}
 
                 {activeSignal.ictSmcEvidence.length > 0 && (
                   <div>
-                    <div className="font-semibold text-[#0D1016] dark:text-[#F5F5F5] mb-1.5">
+                    <div className="font-semibold text-[#111318] dark:text-white mb-1.5">
                       ICT / SMC Evidence
                     </div>
                     <ul className="space-y-1">
                       {activeSignal.ictSmcEvidence.map((item, idx) => (
-                        <li key={idx} className="flex items-start gap-2 text-[#5C6472] dark:text-[#8B93A1]">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#17C6B8] shrink-0 mt-0.5" />
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2 text-[#5A6270] dark:text-[#8E96A4]"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#0B847A] dark:text-[#17C6B8] shrink-0 mt-0.5" />
                           <span>{item}</span>
                         </li>
                       ))}
@@ -674,38 +699,35 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               </div>
 
               {/* Signal Discussion */}
-              <div className="pt-4 border-t border-[#E3E7EE] dark:border-[#20242C] space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0D1016] dark:text-[#F5F5F5]">
-                  <MessageSquare className="w-3.5 h-3.5 text-[#17C6B8]" />
+              <div className="pt-4 border-t border-[#E4E7EC] dark:border-[#1E242E] space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111318] dark:text-white">
+                  <MessageSquare className="w-3.5 h-3.5 text-[#0B847A] dark:text-[#17C6B8]" />
                   Signal Discussion ({activeSignal.comments.length})
                 </div>
 
-                <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
+                <div className="max-h-52 overflow-y-auto divide-y divide-[#E4E7EC] dark:divide-[#1E242E] pr-1">
                   {activeSignal.comments.length === 0 ? (
-                    <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
-                      No questions yet. Ask about the structure or invalidation below.
+                    <div className="text-xs text-[#5A6270] dark:text-[#8E96A4] py-2">
+                      No questions yet. Ask about structure or invalidation below.
                     </div>
                   ) : (
                     activeSignal.comments.map((c) => (
-                      <div
-                        key={c.id}
-                        className="rounded-xl bg-[#F8F9FB] dark:bg-[#161920] p-2.5 text-xs space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
-                          <span className="font-semibold text-[#0D1016] dark:text-[#F5F5F5] inline-flex items-center gap-1.5 min-w-0">
+                      <div key={c.id} className="py-2.5 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                          <span className="font-semibold text-[#111318] dark:text-white inline-flex items-center gap-1.5 min-w-0">
                             <span className="truncate">
                               {c.userRole === "ceo" ? "CEO" : c.userName}
                             </span>
                             <RoleBadge role={c.userRole} />
                           </span>
-                          <span className="shrink-0">
+                          <span className="shrink-0 font-mono tabular-nums">
                             {new Date(c.createdAt).toLocaleTimeString([], {
                               hour: "2-digit",
                               minute: "2-digit",
                             })}
                           </span>
                         </div>
-                        <p className="text-[#0D1016] dark:text-[#F5F5F5]">{c.text}</p>
+                        <p className="text-[#111318] dark:text-[#E5E7EB]">{c.text}</p>
                       </div>
                     ))
                   )}
@@ -717,12 +739,12 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     placeholder={`Ask as ${user.displayName}...`}
-                    className="flex-1 min-h-[40px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#0E1014] px-3 text-xs text-[#0D1016] dark:text-[#F5F5F5] focus:outline-none focus:border-[#17C6B8]"
+                    className="flex-1 h-9 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] px-3 text-xs text-[#111318] dark:text-white focus:outline-none focus:border-[#17C6B8]"
                   />
                   <button
                     type="submit"
                     disabled={commentBusy || !commentText.trim()}
-                    className="min-h-[40px] min-w-[40px] rounded-xl bg-[#17C6B8] hover:bg-[#22D7C8] disabled:opacity-45 text-[#08090B] inline-flex items-center justify-center cursor-pointer"
+                    className="h-9 w-9 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] disabled:opacity-45 text-[#090B0E] inline-flex items-center justify-center cursor-pointer"
                     aria-label="Post signal comment"
                   >
                     <Send className="w-4 h-4" />

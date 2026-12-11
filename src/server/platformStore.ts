@@ -665,6 +665,9 @@ function syncSignalToConvex(sig: PublishedSignalRecord): void {
       stopLoss: sig.stopLoss,
       takeProfit1: sig.takeProfit1,
       takeProfit2: sig.takeProfit2,
+      takeProfit3: sig.takeProfit3,
+      estimatedDuration: sig.estimatedDuration,
+      isLongTermSetup: sig.isLongTermSetup,
       riskRewardRatio: sig.riskRewardRatio,
       invalidationLevel: sig.invalidationLevel,
       marketContext: sig.marketContext,
@@ -1195,6 +1198,9 @@ export async function initPlatformStore(): Promise<void> {
           stopLoss: r.stopLoss,
           takeProfit1: r.takeProfit1,
           takeProfit2: r.takeProfit2 || undefined,
+          takeProfit3: r.takeProfit3 || undefined,
+          estimatedDuration: r.estimatedDuration || undefined,
+          isLongTermSetup: Boolean(r.isLongTermSetup),
           riskRewardRatio: r.riskRewardRatio,
           invalidationLevel: r.invalidationLevel,
           marketContext: r.marketContext,
@@ -1698,6 +1704,9 @@ export function createOrDraftAdminSignal(
     stopLoss: string;
     takeProfit1: string;
     takeProfit2?: string;
+    takeProfit3?: string;
+    estimatedDuration?: string;
+    isLongTermSetup?: boolean;
     riskRewardRatio: string;
     invalidationLevel: string;
     marketContext: string;
@@ -1719,16 +1728,19 @@ export function createOrDraftAdminSignal(
     symbol,
     category: input.category || "Crypto",
     direction: input.direction === "SELL" ? "SELL" : "BUY",
-    timeframe: input.timeframe.trim() || "4h",
+    timeframe: input.timeframe.trim() || "1h",
     tier: input.tier === "free" ? "free" : "premium",
     status,
     outcomeStatus: "ACTIVE",
     confidenceScore: Math.max(1, Math.min(100, Math.round(Number(input.confidenceScore) || 75))),
-    previewSummary: input.previewSummary.trim() || `${symbol} ${input.timeframe || "4h"} setup review`,
+    previewSummary: input.previewSummary.trim() || `${symbol} ${input.timeframe || "1h"} setup review`,
     entryZone: input.entryZone.trim() || "Market / Zone",
     stopLoss: input.stopLoss.trim() || "Defined Invalidation",
     takeProfit1: input.takeProfit1.trim() || "Target 1",
     takeProfit2: input.takeProfit2?.trim() || undefined,
+    takeProfit3: input.takeProfit3?.trim() || undefined,
+    estimatedDuration: input.estimatedDuration?.trim() || undefined,
+    isLongTermSetup: Boolean(input.isLongTermSetup),
     riskRewardRatio: input.riskRewardRatio.trim() || "1:2.0",
     invalidationLevel: input.invalidationLevel.trim() || input.stopLoss.trim() || "Key structure break",
     marketContext: input.marketContext.trim() || "",
@@ -1775,6 +1787,9 @@ export function updateAdminSignal(
       | "stopLoss"
       | "takeProfit1"
       | "takeProfit2"
+      | "takeProfit3"
+      | "estimatedDuration"
+      | "isLongTermSetup"
       | "riskRewardRatio"
       | "invalidationLevel"
       | "marketContext"
@@ -1809,6 +1824,9 @@ export function updateAdminSignal(
   if (typeof patch.stopLoss === "string") sig.stopLoss = patch.stopLoss.trim();
   if (typeof patch.takeProfit1 === "string") sig.takeProfit1 = patch.takeProfit1.trim();
   if (typeof patch.takeProfit2 === "string") sig.takeProfit2 = patch.takeProfit2.trim() || undefined;
+  if (typeof patch.takeProfit3 === "string") sig.takeProfit3 = patch.takeProfit3.trim() || undefined;
+  if (typeof patch.estimatedDuration === "string") sig.estimatedDuration = patch.estimatedDuration.trim() || undefined;
+  if (typeof patch.isLongTermSetup === "boolean") sig.isLongTermSetup = patch.isLongTermSetup;
   if (typeof patch.riskRewardRatio === "string") sig.riskRewardRatio = patch.riskRewardRatio.trim();
   if (typeof patch.invalidationLevel === "string") sig.invalidationLevel = patch.invalidationLevel.trim();
   if (typeof patch.marketContext === "string") sig.marketContext = patch.marketContext.trim();

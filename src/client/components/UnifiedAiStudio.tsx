@@ -4,6 +4,7 @@ import {
   ArrowUp,
   BookmarkPlus,
   BookOpen,
+  Brain,
   Camera,
   Download,
   ExternalLink,
@@ -14,7 +15,6 @@ import {
   Radio,
   ScanSearch,
   ShieldCheck,
-  Sparkles,
   TrendingUp,
   Wallet,
   X,
@@ -373,9 +373,9 @@ const AnnotatedScreenshotReportCard: React.FC<{
           stopLoss: s.stopLoss !== null ? String(s.stopLoss) : "N/A",
           takeProfit:
             s.takeProfit1 !== null
-              ? `TP1 ${s.takeProfit1}${s.takeProfit2 !== null ? ` / TP2 ${s.takeProfit2}` : ""}`
+              ? `TP1 ${s.takeProfit1}${s.takeProfit2 !== null ? ` / TP2 ${s.takeProfit2}` : ""}${s.takeProfit3 !== null && s.takeProfit3 !== undefined ? ` / TP3 ${s.takeProfit3}` : ""}`
               : "N/A",
-          holdingPeriod: `Screenshot (${report.platform} · ${report.analysisMode.toUpperCase()})`,
+          holdingPeriod: s.estimatedDuration || `Screenshot (${report.platform} · ${report.analysisMode.toUpperCase()})`,
           riskUsd:
             s.positionSizing?.riskUsd ??
             Number(((accountBalance * riskPct) / 100).toFixed(2)),
@@ -554,7 +554,7 @@ const AnnotatedScreenshotReportCard: React.FC<{
         </div>
         <div className="p-2.5 rounded-lg bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-neutral-800 space-y-1">
           <div className="flex items-center gap-1.5 font-semibold text-neutral-950 dark:text-white">
-            <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+            <Brain className="w-3.5 h-3.5 text-emerald-500" />
             ICT / SMC Interpretation
           </div>
           <ul className="list-disc pl-4 space-y-0.5 text-neutral-600 dark:text-neutral-400">
@@ -657,10 +657,10 @@ const AnnotatedScreenshotReportCard: React.FC<{
           </div>
           <div>SL: {report.setup.stopLoss ?? "N/A"}</div>
           <div>
-            TP1/2: {report.setup.takeProfit1 ?? "—"} / {report.setup.takeProfit2 ?? "—"}
+            TP1/2/3: {report.setup.takeProfit1 ?? "—"} / {report.setup.takeProfit2 ?? "—"} / {report.setup.takeProfit3 ?? "—"}
           </div>
           <div className="text-emerald-600 dark:text-emerald-400">
-            Size: {report.setup.positionSizing?.recommendedLotsOrUnitsText ?? "N/A"}
+            {report.setup.estimatedDuration || report.setup.positionSizing?.recommendedLotsOrUnitsText || "1–4h"}
           </div>
         </div>
       </div>
@@ -681,7 +681,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
 }) => {
   const [prompt, setPrompt] = useState("");
   const [symbolOverride, setSymbolOverride] = useState("");
-  const [timeframeOverride, setTimeframeOverride] = useState("4h");
+  const [timeframeOverride, setTimeframeOverride] = useState("1h");
   const [chartAnalysisStyle, setChartAnalysisStyle] = useState<"hybrid" | "annotate">("hybrid");
   const [platform, setPlatform] = useState<ChartPlatform>(
     user.preferredPlatform === "MetaTrader"

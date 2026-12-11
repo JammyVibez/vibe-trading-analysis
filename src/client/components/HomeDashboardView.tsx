@@ -4,16 +4,17 @@ import {
   ArrowRight,
   ArrowUpRight,
   BarChart2,
+  BellRing,
   BookOpen,
+  Brain,
   Calendar,
   CalendarPlus,
   Compass,
   Crown,
-  GraduationCap,
   Heart,
   MessageCircle,
+  Newspaper,
   Settings,
-  Sparkles,
   Trophy,
   Users,
   X,
@@ -31,7 +32,6 @@ import {
   UserProfile,
   WatchlistScanItem,
 } from "../types";
-import { DpxLogo } from "./DpxLogo";
 import { NotesBarAndModal } from "./NotesBarAndModal";
 import { RoleBadge } from "./RoleBadge";
 
@@ -164,8 +164,9 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         s.category.toLowerCase().includes(keyword.toLowerCase())
     )?.id;
 
-  const primaryMentor = team.find((m) => m.teamCategory === "CEO" || m.teamCategory === "Instructor") || team[0];
-  const mentorDeskTitle = primaryMentor?.teamCategory === "CEO" ? "CEO" : "DPX Mentorship";
+  const primaryMentor =
+    team.find((m) => m.teamCategory === "CEO" || m.teamCategory === "Instructor") || team[0];
+  const mentorDeskTitle = primaryMentor?.teamCategory === "CEO" ? "CEO Desk" : "DPX Mentorship";
 
   const getClassHostLabel = (cls: UpcomingClassItem): string => {
     const matched = team.find(
@@ -177,37 +178,80 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
     return "DPX Mentorship";
   };
 
+  const directoryItems = [
+    {
+      title: "Signals Centre",
+      sub: signals.length > 0 ? `${signals.length} active trade calls` : "Live trade calls & teaching",
+      icon: BarChart2,
+      onClick: () => onNavigate("signals"),
+    },
+    {
+      title: "Newbies Lounge",
+      sub: "Ask questions & study fundamentals",
+      icon: MessageCircle,
+      onClick: () => onNavigate("community", { spaceId: findSpaceId("new") }),
+    },
+    {
+      title: "Trade with DPX",
+      sub: "Active desk discussion & charts",
+      icon: Heart,
+      onClick: () =>
+        onNavigate("community", {
+          spaceId: findSpaceId("trade") || findSpaceId("market") || spaces[0]?.id,
+        }),
+    },
+    {
+      title: "DPX AI Tutor",
+      sub: "ICT, SMC & risk Q&A mentor",
+      icon: Brain,
+      onClick: () => onNavigate("dpx_ai"),
+    },
+    {
+      title: "Success Stories",
+      sub: "Verified community wins & lessons",
+      icon: Trophy,
+      onClick: () => onNavigate("stream"),
+    },
+    {
+      title: mentorDeskTitle,
+      sub: "Direct 1:1 mentor messaging",
+      icon: Users,
+      onClick: () => onNavigate("team_dm"),
+    },
+  ];
+
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-20 lg:pb-6">
-      {/* Top Alert CTA Banner */}
+      {/* Subtle Notification Bar */}
       {!alertBannerDismissed && (
-        <div className="rounded-2xl border border-[#17C6B8]/30 bg-gradient-to-r from-[#17C6B8]/10 via-white to-[#D6A63D]/10 dark:from-[#0C1D1B] dark:via-[#0E1014] dark:to-[#18140B] px-4 py-3 flex items-center justify-between gap-3">
+        <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#17C6B8]/25 to-[#20B879]/20 border border-[#17C6B8]/30 text-[#17C6B8] flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs sm:text-sm font-bold text-[#0D1016] dark:text-white truncate">
-                Don&apos;t miss the next trade
-              </div>
-              <div className="text-[11px] sm:text-xs text-[#5C6472] dark:text-[#9CA3AF] truncate">
-                Turn on alerts to get every signal and live update the second it drops
-                {unreadNotifications > 0 ? ` (${unreadNotifications} unread)` : ""}
-              </div>
+            <BellRing className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8] shrink-0" />
+            <div className="min-w-0 text-xs text-[#5A6270] dark:text-[#8E96A4] truncate">
+              <strong className="font-semibold text-[#111318] dark:text-white">
+                Trade alerts:
+              </strong>{" "}
+              Open notification drawer to follow signal drops and updates
+              {unreadNotifications > 0 ? (
+                <span className="font-mono font-semibold text-[#0B847A] dark:text-[#17C6B8]">
+                  {" "}
+                  · {unreadNotifications} unread
+                </span>
+              ) : null}
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenNotifications}
-              className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#17C6B8] hover:opacity-90 text-black text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="h-8 px-3 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold cursor-pointer whitespace-nowrap"
             >
-              Turn on
+              Open Inbox
             </button>
             <button
               type="button"
               onClick={() => setAlertBannerDismissed(true)}
-              className="p-1.5 rounded-lg text-[#5C6472] dark:text-[#8B93A1] hover:text-white cursor-pointer"
+              className="p-1 rounded-md text-[#5A6270] dark:text-[#8E96A4] hover:text-[#111318] dark:hover:text-white cursor-pointer"
               aria-label="Dismiss alert banner"
             >
               <X className="w-4 h-4" />
@@ -216,69 +260,58 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </div>
       )}
 
-      {/* Home Brand + Greeting Header (Single notification bell remains only in global top bar) */}
+      {/* Member Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="hidden sm:block shrink-0 pr-3 border-r border-[#E3E7EE] dark:border-[#20242C]">
-            <DpxLogo size="md" showSubtitle subtitle="Trading · Learning · Growth" />
-          </div>
-          <div className="sm:hidden shrink-0">
-            <DpxLogo size="md" compact />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigate("profile")}
-            className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
-          >
-            {user.avatarUrl ? (
-              <img
-                src={user.avatarUrl}
-                alt={user.displayName}
-                referrerPolicy="no-referrer"
-                className="w-11 h-11 rounded-full object-cover border border-[#20242C] shrink-0"
-              />
-            ) : (
-              <div
-                className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-black shrink-0"
-                style={{ backgroundColor: user.avatarColor || "#17C6B8" }}
-              >
-                {initials}
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-lg sm:text-xl font-display font-bold text-[#0D1016] dark:text-white truncate group-hover:text-[#17C6B8] transition">
-                  Hi, {firstName}
-                </h1>
-                <RoleBadge
-                  role={user.role}
-                  membershipTier={user.membershipTier}
-                  premiumExpiresAt={user.premiumExpiresAt}
-                />
-              </div>
-              <p className="text-[11px] font-mono tabular-nums text-[#5C6472] dark:text-[#8B93A1]">
-                {(user.xpPoints || 0).toLocaleString()} XP · {user.streakDays || 1}d streak
-              </p>
+        <button
+          type="button"
+          onClick={() => onNavigate("profile")}
+          className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
+        >
+          {user.avatarUrl ? (
+            <img
+              src={user.avatarUrl}
+              alt={user.displayName}
+              referrerPolicy="no-referrer"
+              className="w-11 h-11 rounded-full object-cover border border-[#E4E7EC] dark:border-[#1E242E] shrink-0"
+            />
+          ) : (
+            <div
+              className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-[#090B0E] shrink-0"
+              style={{ backgroundColor: user.avatarColor || "#17C6B8" }}
+            >
+              {initials}
             </div>
-          </button>
-        </div>
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-lg sm:text-xl font-display font-bold text-[#111318] dark:text-white truncate group-hover:text-[#0B847A] dark:group-hover:text-[#17C6B8] transition">
+                Welcome back, {firstName}
+              </h1>
+              <RoleBadge
+                role={user.role}
+                membershipTier={user.membershipTier}
+                premiumExpiresAt={user.premiumExpiresAt}
+              />
+            </div>
+            <p className="text-xs font-mono tabular-nums text-[#5A6270] dark:text-[#8E96A4]">
+              {(user.xpPoints || 0).toLocaleString()} XP · {user.streakDays || 1}d streak
+            </p>
+          </div>
+        </button>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate("profile")}
-            aria-label="Profile and settings"
-            className="min-h-[42px] px-3.5 inline-flex items-center justify-center gap-2 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] text-xs font-semibold text-[#0D1016] dark:text-white hover:border-[#17C6B8] transition cursor-pointer"
-          >
-            <Settings className="w-4.5 h-4.5 text-[#17C6B8]" />
-            <span className="hidden sm:inline">Settings</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate("profile")}
+          aria-label="Profile and settings"
+          className="h-9 px-3.5 inline-flex items-center justify-center gap-2 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] text-xs font-semibold text-[#111318] dark:text-white hover:border-[#17C6B8] transition cursor-pointer"
+        >
+          <Settings className="w-4 h-4 text-[#5A6270] dark:text-[#8E96A4]" />
+          <span>Settings</span>
+        </button>
       </div>
 
-      {/* Instagram-style 24h Notes Strip */}
-      <div className="border-b border-[#E3E7EE] dark:border-[#20242C] pb-3.5">
+      {/* 24h Member Notes Strip */}
+      <div className="border-y border-[#E4E7EC] dark:border-[#1E242E] py-3">
         <NotesBarAndModal
           currentUser={user}
           onOpenMemberProfile={(id) => onNavigate("member_profile", { memberId: id })}
@@ -286,14 +319,14 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         />
       </div>
 
-      {/* Announcements Banner if present */}
+      {/* Announcement Row */}
       {announcements.length > 0 && (
-        <div className="rounded-2xl border border-[#17C6B8]/35 bg-[#17C6B8]/10 px-4 py-3 flex items-center justify-between gap-3">
+        <div className="rounded-lg border border-[#17C6B8]/35 bg-[#17C6B8]/5 px-4 py-3 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#0B847A] dark:text-[#17C6B8]">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-[#0B847A] dark:text-[#17C6B8]">
               {announcements[0].tag} · {announcements[0].createdByName}
             </div>
-            <div className="text-xs sm:text-sm font-semibold text-[#0D1016] dark:text-white truncate">
+            <div className="text-xs sm:text-sm font-semibold text-[#111318] dark:text-white truncate mt-0.5">
               {announcements[0].title}
             </div>
           </div>
@@ -301,7 +334,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate(announcements[0].ctaTab as PlatformViewTab)}
-              className="min-h-[34px] px-3.5 rounded-xl bg-[#17C6B8] text-black text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-8 px-3 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
               {announcements[0].ctaLabel}
             </button>
@@ -309,95 +342,82 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </div>
       )}
 
-      {/* NEXT CLASS Showcase Card + Membership CTA on desktop */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      {/* Next Class + Membership */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {!nextClassDismissed && (
-          <div className="lg:col-span-7 rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-gradient-to-b dark:from-[#1B1E24] dark:to-[#0C0E12] p-5 space-y-4 relative overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setNextClassDismissed(true)}
-              className="text-neutral-500 hover:text-neutral-300 cursor-pointer"
-              aria-label="Hide next class card"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          <div className="lg:col-span-7 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-5 flex flex-col justify-between gap-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-[#0B847A] dark:text-[#17C6B8]">
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Next Live Class</span>
+                {nextClass && (
+                  <span className="text-[#5A6270] dark:text-[#8E96A4] normal-case">
+                    ·{" "}
+                    {new Date(nextClass.scheduledAt).toLocaleString([], {
+                      weekday: "short",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setNextClassDismissed(true)}
+                className="text-[#5A6270] hover:text-[#111318] dark:hover:text-white cursor-pointer"
+                aria-label="Hide next class card"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
             {nextClass ? (
               <>
-                <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-full bg-[#17C6B8]/15 border border-[#17C6B8]/40 text-[#17C6B8] flex items-center justify-center shrink-0">
-                    <GraduationCap className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                      <span className="inline-flex items-center gap-1 text-[#0B847A] dark:text-[#17C6B8] uppercase tracking-wider">
-                        <Calendar className="w-3 h-3" />
-                        NEXT CLASS
-                      </span>
-                      <span className="text-[#5C6472] dark:text-[#8B93A1]">
-                        {new Date(nextClass.scheduledAt).toLocaleString([], {
-                          weekday: "short",
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </div>
-                    <h2 className="text-base sm:text-lg font-display font-bold text-[#0D1016] dark:text-white truncate mt-0.5">
-                      {nextClass.title}
-                    </h2>
-                    <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] truncate">
-                      with {getClassHostLabel(nextClass)} · {nextClass.durationMinutes} min
-                    </div>
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-display font-bold text-[#111318] dark:text-white truncate">
+                    {nextClass.title}
+                  </h2>
+                  <div className="text-xs text-[#5A6270] dark:text-[#8E96A4] mt-1 truncate">
+                    Host: {getClassHostLabel(nextClass)} · {nextClass.durationMinutes} min session
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 pt-1">
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => void handleToggleReminder(nextClass.id)}
-                    className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-2xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                    className={`flex-1 h-10 inline-flex items-center justify-center gap-2 rounded-md text-xs font-bold transition cursor-pointer ${
                       nextClass.reminded
-                        ? "bg-[#17C6B8]/15 text-[#17C6B8] border border-[#17C6B8]/40"
-                        : "bg-[#17C6B8] hover:opacity-90 text-black"
+                        ? "bg-[#17C6B8]/12 text-[#0B847A] dark:text-[#17C6B8] border border-[#17C6B8]/40"
+                        : "bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E]"
                     }`}
                   >
-                    <CalendarPlus className="w-4.5 h-4.5" />
-                    {nextClass.reminded ? "Reminder Set" : "Remind me"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedClass(nextClass)}
-                    aria-label="Add to calendar"
-                    className="min-h-[44px] min-w-[44px] rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#F8F9FB] dark:bg-[#161920] inline-flex items-center justify-center text-[#0D1016] dark:text-white cursor-pointer"
-                  >
                     <CalendarPlus className="w-4 h-4" />
+                    {nextClass.reminded ? "Reminder Set" : "Remind Me"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedClass(nextClass)}
-                    className="min-h-[44px] px-4 rounded-2xl text-xs font-semibold text-[#5C6472] dark:text-[#9CA3AF] hover:text-white cursor-pointer"
+                    className="h-10 px-4 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] text-xs font-semibold text-[#111318] dark:text-white hover:border-[#17C6B8] transition cursor-pointer"
                   >
-                    Details
+                    Session Details
                   </button>
                 </div>
               </>
             ) : (
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#17C6B8]">
-                    DPX Academy Sessions
-                  </div>
-                  <h2 className="text-base sm:text-lg font-display font-bold text-[#0D1016] dark:text-white mt-0.5">
+                  <h2 className="text-base sm:text-lg font-display font-bold text-[#111318] dark:text-white">
                     Self-paced courses &amp; upcoming live workshops
                   </h2>
-                  <p className="text-xs text-[#5C6472] dark:text-[#8B93A1] mt-1">
-                    {courses.length} structured courses ready in Academy.
+                  <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] mt-1">
+                    {courses.length} structured courses available in DPX Academy.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => onNavigate("academy")}
-                  className="min-h-[44px] px-5 rounded-2xl bg-[#17C6B8] text-black text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-10 px-4 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Open Academy
                 </button>
@@ -406,37 +426,35 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           </div>
         )}
 
-        {/* DPX Membership Card */}
+        {/* Membership Card */}
         <div
           className={`${
             nextClassDismissed ? "lg:col-span-12" : "lg:col-span-5"
-          } rounded-3xl border border-[#17C6B8]/35 bg-gradient-to-br from-[#081A18] via-[#0B0D10] to-[#000000] text-white p-5 flex flex-col justify-between gap-4`}
+          } rounded-lg border border-[#1E242E] bg-[#0D1015] dark:bg-[#11151B] text-white p-5 flex flex-col justify-between gap-4`}
         >
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#17C6B8]">
-                <Crown className="w-3.5 h-3.5" />
-                {isPremium ? "DPX Premium Active" : "DPX Membership"}
-              </div>
-              <h2 className="text-lg font-display font-bold leading-snug">
-                {isPremium
-                  ? "All Premium signals, courses & VIP lounges unlocked."
-                  : "Unlock Premium Signals & All Academy Courses."}
-              </h2>
-              <p className="text-xs text-[#8B93A1]">
-                {isPremium
-                  ? user.premiumExpiresAt
-                    ? `Active through ${new Date(user.premiumExpiresAt).toLocaleDateString()}`
-                    : "Unlimited educational access active."
-                  : "₦5,000 / month via Paystack · Instant activation"}
-              </p>
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#17C6B8]">
+              <Crown className="w-3.5 h-3.5" />
+              {isPremium ? "DPX Premium Active" : "DPX Membership"}
             </div>
+            <h2 className="text-base sm:text-lg font-display font-bold leading-snug">
+              {isPremium
+                ? "All Premium signals, courses & VIP lounges unlocked."
+                : "Unlock Premium Signals & All Academy Courses."}
+            </h2>
+            <p className="text-xs text-[#8E96A4]">
+              {isPremium
+                ? user.premiumExpiresAt
+                  ? `Active through ${new Date(user.premiumExpiresAt).toLocaleDateString()}`
+                  : "Unlimited educational access active."
+                : "₦5,000 / month via Paystack · Instant activation"}
+            </p>
           </div>
 
           <button
             type="button"
             onClick={() => onNavigate("membership")}
-            className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#17C6B8] hover:opacity-90 text-black text-xs sm:text-sm font-bold cursor-pointer"
+            className="h-10 w-full inline-flex items-center justify-center gap-2 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold cursor-pointer transition"
           >
             {isPremium ? "Manage Membership" : "Upgrade to Premium · ₦5,000"}
             <ArrowRight className="w-4 h-4" />
@@ -444,10 +462,43 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Recent Success Stories Preview */}
+      {/* Workspace Directory Matrix */}
+      <section className="space-y-2.5">
+        <div className="text-xs font-mono uppercase tracking-[0.14em] text-[#5A6270] dark:text-[#8E96A4]">
+          Workspace Directory
+        </div>
+        <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-px bg-[#E4E7EC] dark:bg-[#1E242E]">
+          {directoryItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.title}
+                type="button"
+                onClick={item.onClick}
+                className="group bg-white dark:bg-[#0D1015] hover:bg-[#F7F8FA] dark:hover:bg-[#11151B] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <Icon className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-display font-semibold text-[#111318] dark:text-white truncate">
+                      {item.title}
+                    </div>
+                    <div className="text-xs text-[#5A6270] dark:text-[#8E96A4] truncate mt-0.5">
+                      {item.sub}
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#5A6270] dark:text-[#8E96A4] group-hover:text-[#0B847A] dark:group-hover:text-[#17C6B8] shrink-0 transition" />
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Success Stories Preview */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base sm:text-lg font-display font-bold text-[#0D1016] dark:text-white">
+          <h2 className="text-base font-display font-bold text-[#111318] dark:text-white">
             Success Stories
           </h2>
           <button
@@ -465,7 +516,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
             {[0, 1, 2].map((n) => (
               <div
                 key={n}
-                className="h-28 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014]"
+                className="h-24 rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015]"
               />
             ))}
           </div>
@@ -473,22 +524,20 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate("stream")}
-            className="w-full rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-5 flex items-center justify-between gap-3 text-left cursor-pointer hover:border-[#17C6B8] transition"
+            className="w-full rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] hover:border-[#17C6B8] p-4 flex items-center justify-between gap-3 text-left cursor-pointer transition"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#1D9BF0]/15 text-[#1D9BF0] flex items-center justify-center">
-                <Trophy className="w-4 h-4" />
-              </div>
+              <Trophy className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8] shrink-0" />
               <div>
-                <div className="text-sm font-semibold text-[#0D1016] dark:text-white">
+                <div className="text-sm font-semibold text-[#111318] dark:text-white">
                   Explore DPX Success Stories
                 </div>
-                <div className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
+                <div className="text-xs text-[#5A6270] dark:text-[#8E96A4]">
                   Verified member wins, payout milestones &amp; trade lessons
                 </div>
               </div>
             </div>
-            <ArrowRight className="w-4 h-4 text-[#17C6B8]" />
+            <ArrowRight className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8]" />
           </button>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -497,19 +546,19 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                 key={st.id}
                 type="button"
                 onClick={() => onNavigate("stream")}
-                className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#1D9BF0] p-4 flex flex-col justify-between gap-2.5 text-left transition cursor-pointer"
+                className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] hover:border-[#17C6B8] p-4 flex flex-col justify-between gap-2.5 text-left transition cursor-pointer"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-bold text-[#0D1016] dark:text-white truncate">
+                  <span className="text-xs font-bold text-[#111318] dark:text-white truncate">
                     {st.userRole === "ceo" ? "CEO" : st.userName}
                   </span>
                   <RoleBadge role={st.userRole} membershipTier={st.userMembershipTier} />
                 </div>
-                <p className="text-xs text-[#5C6472] dark:text-[#9CA3AF] line-clamp-2 leading-relaxed">
+                <p className="text-xs text-[#5A6270] dark:text-[#8E96A4] line-clamp-2 leading-relaxed">
                   {st.text || "Shared a verified trade win screenshot"}
                 </p>
-                <div className="text-[11px] text-[#1D9BF0] font-semibold">
-                  @{st.userHandle} · View story →
+                <div className="text-[11px] font-mono text-[#0B847A] dark:text-[#17C6B8]">
+                  @{st.userHandle} · View story
                 </div>
               </button>
             ))}
@@ -517,100 +566,29 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         )}
       </section>
 
-      {/* 6-Tile Reference Bento Hub */}
-      <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        {[
-          {
-            title: "Signals",
-            sub: `${signals.length > 0 ? `${signals.length} active calls` : "Unlock live trade calls"}`,
-            icon: BarChart2,
-            ringBg:
-              "bg-gradient-to-br from-[#17C6B8]/25 to-[#0B847A]/15 text-[#17C6B8] border border-[#17C6B8]/30 shadow-lg shadow-[#17C6B8]/10",
-            onClick: () => onNavigate("signals"),
-          },
-          {
-            title: "Newbies Lounge",
-            sub: "Learn & ask questions",
-            icon: MessageCircle,
-            ringBg:
-              "bg-gradient-to-br from-[#20B879]/25 to-[#17C6B8]/15 text-[#20B879] border border-[#20B879]/30 shadow-lg shadow-[#20B879]/10",
-            onClick: () => onNavigate("community", { spaceId: findSpaceId("new") }),
-          },
-          {
-            title: "Trade with DPX",
-            sub: "Community trade chat",
-            icon: Heart,
-            ringBg:
-              "bg-gradient-to-br from-rose-500/20 to-[#D6A63D]/15 text-rose-400 border border-rose-500/25 shadow-lg shadow-rose-500/10",
-            onClick: () =>
-              onNavigate("community", {
-                spaceId: findSpaceId("trade") || findSpaceId("market") || spaces[0]?.id,
-              }),
-          },
-          {
-            title: "DPX AI Tutor",
-            sub: "Ask ICT & SMC questions",
-            icon: Sparkles,
-            ringBg:
-              "bg-gradient-to-br from-[#D6A63D]/25 to-[#17C6B8]/20 text-[#F4CA64] border border-[#D6A63D]/30 shadow-lg shadow-[#D6A63D]/10",
-            onClick: () => onNavigate("dpx_ai"),
-          },
-          {
-            title: "Success Stories",
-            sub: "Wins from the community",
-            icon: Trophy,
-            ringBg:
-              "bg-gradient-to-br from-amber-500/25 to-emerald-500/15 text-amber-400 border border-amber-500/30 shadow-lg shadow-amber-500/10",
-            onClick: () => onNavigate("stream"),
-          },
-          {
-            title: mentorDeskTitle,
-            sub: "1:1 Class & Mentorship",
-            icon: Users,
-            ringBg:
-              "bg-gradient-to-br from-[#17C6B8]/25 to-[#6366F1]/20 text-[#5EEAD4] border border-[#17C6B8]/30 shadow-lg shadow-[#17C6B8]/10",
-            onClick: () => onNavigate("team_dm"),
-          },
-        ].map((tile) => {
-          const Icon = tile.icon;
-          return (
-            <button
-              key={tile.title}
-              type="button"
-              onClick={tile.onClick}
-              className="group min-h-[146px] rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8]/70 p-4 flex flex-col items-center justify-center text-center gap-3 transition cursor-pointer"
-            >
-              <div
-                className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${tile.ringBg}`}
-              >
-                <Icon className="w-6 h-6 stroke-[2.1]" />
-              </div>
-              <div>
-                <div className="text-sm font-display font-bold text-[#0D1016] dark:text-white">
-                  {tile.title}
-                </div>
-                <div className="text-[11px] text-[#5C6472] dark:text-[#8B93A1] mt-0.5 line-clamp-1">
-                  {tile.sub}
-                </div>
-              </div>
-            </button>
-          );
-        })}
-      </section>
-
-      {/* Watch your free course now */}
+      {/* Academy Courses */}
       <section className="space-y-3">
-        <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-[#0D1016] dark:text-white">
-            Watch your free course now
-          </h2>
-          <p className="text-xs text-[#5C6472] dark:text-[#8B93A1]">
-            Start structured Academy lessons right away
-          </p>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-display font-bold text-[#111318] dark:text-white">
+              Academy Courses
+            </h2>
+            <p className="text-xs text-[#5A6270] dark:text-[#8E96A4]">
+              Continue structured video modules and lesson notes
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate("academy")}
+            className="text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8] hover:underline inline-flex items-center gap-1 cursor-pointer"
+          >
+            All courses
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         {featuredCourses.length === 0 ? (
-          <div className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-5 text-xs text-[#5C6472] dark:text-[#8B93A1]">
+          <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-4 text-xs text-[#5A6270] dark:text-[#8E96A4]">
             Courses published by DPX Instructors will appear here.
           </div>
         ) : (
@@ -620,27 +598,29 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                 key={course.id}
                 type="button"
                 onClick={() => onNavigate("academy", { courseId: course.id })}
-                className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+                className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] hover:border-[#17C6B8] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-[#17C6B8]/14 text-[#17C6B8] flex items-center justify-center shrink-0">
-                    <BookOpen className="w-5 h-5" />
-                  </div>
+                <div className="flex items-start gap-3 min-w-0">
+                  <BookOpen className="w-4 h-4 text-[#0B847A] dark:text-[#17C6B8] shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-[#17C6B8] text-black text-[10px] font-bold uppercase">
+                    <div className="text-[11px] font-mono text-[#5A6270] dark:text-[#8E96A4]">
+                      <span
+                        className={
+                          course.accessTier === "free"
+                            ? "font-semibold text-[#0B847A] dark:text-[#17C6B8]"
+                            : "font-semibold text-[#D6A63D]"
+                        }
+                      >
                         {course.accessTier === "free" ? "FREE" : "PRO"}
-                      </span>
-                      <span className="text-[11px] text-[#5C6472] dark:text-[#8B93A1]">
-                        {course.lessonCount} lessons
-                      </span>
+                      </span>{" "}
+                      · {course.lessonCount} lessons
                     </div>
-                    <div className="text-sm font-semibold text-[#0D1016] dark:text-white truncate mt-1">
+                    <div className="text-sm font-semibold text-[#111318] dark:text-white truncate mt-0.5">
                       {course.title}
                     </div>
                   </div>
                 </div>
-                <span className="text-xs font-mono font-bold text-[#17C6B8] tabular-nums shrink-0">
+                <span className="text-xs font-mono font-bold text-[#0B847A] dark:text-[#17C6B8] tabular-nums shrink-0">
                   {course.progressPct}%
                 </span>
               </button>
@@ -649,25 +629,35 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         )}
       </section>
 
-      {/* Live Market Overview Strip */}
+      {/* Live Market Overview */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-display font-bold text-[#0D1016] dark:text-white">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-display font-bold text-[#111318] dark:text-white">
             Live Market Overview
           </h2>
-          <button
-            type="button"
-            onClick={() => onNavigate("signals")}
-            className="text-xs font-semibold text-[#17C6B8] hover:underline inline-flex items-center gap-1 cursor-pointer"
-          >
-            Signals Centre
-            <Compass className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate("market_intel")}
+              className="text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              News &amp; Calendar
+              <Newspaper className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("signals")}
+              className="text-xs font-semibold text-[#0B847A] dark:text-[#17C6B8] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              Signals Centre
+              <Compass className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono tabular-nums">
+        <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#E4E7EC] dark:bg-[#1E242E] font-mono tabular-nums">
           {marketItems.length === 0 ? (
-            <div className="col-span-2 lg:col-span-4 rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-4 text-xs font-sans text-[#5C6472] dark:text-[#8B93A1]">
+            <div className="col-span-2 lg:col-span-4 bg-white dark:bg-[#0D1015] p-4 text-xs font-sans text-[#5A6270] dark:text-[#8E96A4]">
               Live market quotes loading. Open Signals Centre for full setups.
             </div>
           ) : (
@@ -678,27 +668,33 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                   key={item.symbol}
                   type="button"
                   onClick={() => onNavigate("signals")}
-                  className="rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] hover:border-[#17C6B8] p-4 flex items-center justify-between gap-2 text-left transition cursor-pointer"
+                  className="bg-white dark:bg-[#0D1015] hover:bg-[#F7F8FA] dark:hover:bg-[#11151B] p-4 flex items-center justify-between gap-2 text-left transition cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-[#0D1016] dark:text-white">
+                    <div className="text-xs font-semibold text-[#111318] dark:text-white">
                       {item.symbol}
                     </div>
-                    <div className="text-sm font-bold text-[#0D1016] dark:text-white mt-0.5">
+                    <div className="text-sm font-bold text-[#111318] dark:text-white mt-0.5">
                       ${formatPrice(item.lastPrice)}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
                     <div
                       className={`text-xs font-semibold inline-flex items-center gap-0.5 ${
-                        up ? "text-[#169C65] dark:text-[#20B879]" : "text-[#CF444E] dark:text-[#E05C65]"
+                        up
+                          ? "text-[#16A34A] dark:text-[#22C55E]"
+                          : "text-[#DC2626] dark:text-[#EF4444]"
                       }`}
                     >
-                      {up ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
+                      {up ? (
+                        <ArrowUpRight className="w-3 h-3" />
+                      ) : (
+                        <ArrowDownRight className="w-3 h-3" />
+                      )}
                       {up ? "+" : ""}
                       {item.changePct.toFixed(2)}%
                     </div>
-                    <div className="text-[10px] font-sans text-[#5C6472] dark:text-[#8B93A1] mt-0.5">
+                    <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4] mt-0.5">
                       {item.quantBias}
                     </div>
                   </div>
@@ -712,41 +708,41 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
       {/* Upcoming Class Modal */}
       {selectedClass && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-white dark:bg-[#0E1014] p-6 space-y-4">
+          <div className="w-full max-w-md rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 space-y-4 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold text-[#17C6B8]">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-[#0B847A] dark:text-[#17C6B8]">
                   {selectedClass.category} ·{" "}
                   {selectedClass.accessTier === "premium" ? "Premium" : "Open Class"}
                 </div>
-                <h3 className="text-lg font-display font-bold text-[#0D1016] dark:text-white mt-0.5">
+                <h3 className="text-lg font-display font-bold text-[#111318] dark:text-white mt-0.5">
                   {selectedClass.title}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedClass(null)}
-                className="min-h-[36px] min-w-[36px] rounded-xl border border-[#E3E7EE] dark:border-[#20242C] inline-flex items-center justify-center cursor-pointer"
+                className="h-8 w-8 rounded-md border border-[#E4E7EC] dark:border-[#1E242E] inline-flex items-center justify-center cursor-pointer text-[#5A6270] hover:text-[#111318] dark:hover:text-white"
                 aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-xs text-[#5C6472] dark:text-[#8B93A1] space-y-1">
+            <div className="text-xs text-[#5A6270] dark:text-[#8E96A4] space-y-1">
               <div>Host: {getClassHostLabel(selectedClass)}</div>
               <div>
                 Scheduled: {new Date(selectedClass.scheduledAt).toLocaleString()} (
                 {selectedClass.durationMinutes} min)
               </div>
             </div>
-            <p className="text-sm text-[#0D1016] dark:text-white leading-relaxed">
+            <p className="text-sm text-[#111318] dark:text-[#E5E7EB] leading-relaxed">
               {selectedClass.description || selectedClass.topic}
             </p>
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => void handleToggleReminder(selectedClass.id)}
-                className="flex-1 min-h-[44px] rounded-2xl bg-[#17C6B8] hover:opacity-90 text-black text-xs font-bold cursor-pointer"
+                className="flex-1 h-10 rounded-md bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E] text-xs font-bold cursor-pointer"
               >
                 {selectedClass.reminded ? "Remove Reminder" : "Remind Me"}
               </button>
@@ -755,7 +751,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                   href={selectedClass.joinUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 min-h-[44px] inline-flex items-center justify-center rounded-2xl border border-[#E3E7EE] dark:border-[#20242C] text-xs font-semibold hover:border-[#17C6B8]"
+                  className="flex-1 h-10 inline-flex items-center justify-center rounded-md border border-[#E4E7EC] dark:border-[#1E242E] text-xs font-semibold text-[#111318] dark:text-white hover:border-[#17C6B8]"
                 >
                   Open Class Link
                 </a>

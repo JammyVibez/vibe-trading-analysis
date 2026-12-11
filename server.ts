@@ -5,6 +5,7 @@ import express, { NextFunction, Request, Response } from "express";
 
 import { attachFinalErrorHandler, createApiApp } from "./src/app.js";
 import { runDueAutonomousScans } from "./src/server/aiAlertEngine.js";
+import { startMarketIntelligenceScheduler } from "./src/server/marketIntelligence.js";
 import { checkAllUsersOpenJournalSetups } from "./src/server/outcomeTracker.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -100,6 +101,9 @@ async function startServer() {
   };
   setTimeout(triggerDueScans, 25_000);
   setInterval(triggerDueScans, 60_000);
+
+  // Market Intelligence background news/calendar sync & major release monitor
+  startMarketIntelligenceScheduler();
 }
 
 startServer().catch((err) => {

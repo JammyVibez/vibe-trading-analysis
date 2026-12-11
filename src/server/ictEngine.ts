@@ -192,6 +192,8 @@ export interface PositionSizingResult {
   specs: InstrumentSpecs;
 }
 
+export type SetupHorizonCategory = "scalp_10_30m" | "intraday_1_4h" | "long_term_gt_4h" | "no_trade";
+
 export interface IctTradeSetup {
   instrument: string;
   action: IctTradeAction;
@@ -203,7 +205,12 @@ export interface IctTradeSetup {
   stopLoss: number | null;
   takeProfit1: number | null;
   takeProfit2: number | null;
+  takeProfit3: number | null;
   riskRewardRatio: number | null;
+  estimatedDuration: string;
+  horizonCategory: SetupHorizonCategory;
+  isLongTermSetup: boolean;
+  longTermExplanation?: string;
   positionSizing: PositionSizingResult | null;
   keyInvalidationLevel: number | null;
   supportingConcepts: string[];
@@ -1990,6 +1997,21 @@ export function generateIctDrawings(params: {
         lineStyle: "dashed",
       });
     }
+    if (setup.takeProfit3 !== null) {
+      drawings.push({
+        id: "tp3_line",
+        category: "sl_tp",
+        shape: "line",
+        label: `TP3 ${setup.takeProfit3}`,
+        price: setup.takeProfit3,
+        direction: "bullish",
+        reason: `Full external liquidity objective TP3 at ${setup.takeProfit3}.`,
+        confidence: Math.max(45, setup.confidenceScore - 14),
+        timeframe,
+        color: "#15803d",
+        lineStyle: "dotted",
+      });
+    }
   }
 
   // 11. Structure Markers (BOS, MSS, CHOCH, Sweeps, Displacement + SMC Internal/External)
@@ -2367,6 +2389,7 @@ export function analyzeIctOnBars(params: {
   let stopLoss: number | null = null;
   let tp1: number | null = null;
   let tp2: number | null = null;
+  let tp3: number | null = null;
   let riskRewardRatio: number | null = null;
   let keyInvalidation: number | null = null;
   const entryConfirmations: string[] = [];
@@ -2446,7 +2469,8 @@ export function analyzeIctOnBars(params: {
       const rawTp1 = liquidity.nearestBsl?.price ?? roundPrice(triggerPrice + slDist * 2.0);
       const rr1 = (rawTp1 - triggerPrice) / Math.max(1e-9, triggerPrice - stopLoss);
       tp1 = rr1 >= 1.5 ? rawTp1 : roundPrice(triggerPrice + slDist * 2.0);
-      tp2 = roundPrice(Math.max(tp1 + slDist * 1.0, quant.institutional.pwh ?? triggerPrice + slDist * 3.0));
+      tp2 = roundPrice(Math.max(tp1 + slDist * 0.9, quant.institutional.pwh ?? triggerPrice + slDist * 2.8));
+      tp3 = roundPrice(Math.max(tp2 + slDist * 1.0, triggerPrice + slDist * 3.8));
       riskRewardRatio = Number(((tp1 - triggerPrice) / Math.max(1e-9, triggerPrice - stopLoss)).toFixed(2));
 
       const htfOpposesLong = htfBias !== "Neutral" && htfBias !== "Bullish";
@@ -2561,8 +2585,9 @@ export function analyzeIctOnBars(params: {
       const rr1 = (triggerPrice - rawTp1) / Math.max(1e-9, stopLoss - triggerPrice);
       tp1 = rr1 >= 1.5 ? rawTp1 : roundPrice(Math.max(0.0001, triggerPrice - slDist * 2.0));
       tp2 = roundPrice(
-        Math.max(0.0001, Math.min(tp1 - slDist * 1.0, quant.institutional.pwl ?? triggerPrice - slDist * 3.0))
+        Math.max(0.0001, Math.min(tp1 - slDist * 0.9, quant.institutional.pwl ?? triggerPrice - slDist * 2.8))
       );
+      tp3 = roundPrice(Math.max(0.0001, Math.min(tp2 - slDist * 1.0, triggerPrice - slDist * 3.8)));
       riskRewardRatio = Number(((triggerPrice - tp1) / Math.max(1e-9, stopLoss - triggerPrice)).toFixed(2));
 
       const htfOpposesShort = htfBias !== "Neutral" && htfBias !== "Bearish";
@@ -2631,12 +2656,59 @@ export function analyzeIctOnBars(params: {
         })
       : null;
 
+  // Determine trade horizon: prioritize short-term 10–30m (5m/15m) & 1–4h (15m/1h, 4h upper normal limit).
+  // Flag setups expected to take > 4 hours explicitly as "Long-Term Setup".
+  let horizonCategory: SetupHorizonCategory = "no_trade";
+  let estimatedDuration = "No Active Trade — Stand Aside";
+  let isLongTermSetup = false;
+  let longTermExplanation: string | undefined;
+
+  if (action !== "NO TRADE") {
+    if (timeframe === "5m") {
+      horizonCategory = "scalp_10_30m";
+      estimatedDuration = "10–30 minutes (short-term scalp)";
+    } else if (timeframe === "15m") {
+      horizonCategory = "scalp_10_30m";
+      estimatedDuration = "15–45 minutes (up to 1.5 hours max)";
+    } else if (timeframe === "30m") {
+      horizonCategory = "intraday_1_4h";
+      estimatedDuration = "30 minutes – 2.5 hours";
+    } else if (timeframe === "1h") {
+      horizonCategory = "intraday_1_4h";
+      estimatedDuration = "1–4 hours max";
+    } else if (timeframe === "4h") {
+      const distAtr = tp1 !== null && triggerPrice !== null && atr14 > 0
+        ? Math.abs(tp1 - triggerPrice) / atr14
+        : 2.0;
+      if (distAtr <= 2.3) {
+        horizonCategory = "intraday_1_4h";
+        estimatedDuration = "2–4 hours (upper limit for normal setup)";
+      } else {
+        horizonCategory = "long_term_gt_4h";
+        isLongTermSetup = true;
+        estimatedDuration = "Long-Term Setup · 6–16 hours";
+        longTermExplanation =
+          "4H target expansion exceeds a standard 4-hour intraday window; expect multi-session holding (6–16 hours) toward TP2/TP3 unless partial profits are booked at TP1.";
+      }
+    } else {
+      horizonCategory = "long_term_gt_4h";
+      isLongTermSetup = true;
+      estimatedDuration =
+        timeframe === "1d"
+          ? "Long-Term Setup · 1–5 days"
+          : timeframe === "1w"
+            ? "Long-Term Setup · 1–3 weeks"
+            : "Long-Term Setup · 2–6 weeks";
+      longTermExplanation = `Analyzed on ${timeframe.toUpperCase()} swing structure, which requires more than 4 hours to reach external liquidity targets TP1–TP3.`;
+    }
+  }
+
   const setup: IctTradeSetup = {
     instrument: instrument.display,
     action,
     marketDirection,
     higherTimeframeBias: htfBias,
-    setupType,
+    setupType: isLongTermSetup && action !== "NO TRADE" ? `Long-Term Setup · ${setupType}` : setupType,
     entryZone: { low: roundPrice(entryLow), high: roundPrice(entryHigh), triggerPrice },
     entryConfirmationConditions:
       entryConfirmations.length > 0
@@ -2647,7 +2719,12 @@ export function analyzeIctOnBars(params: {
     stopLoss,
     takeProfit1: tp1,
     takeProfit2: tp2,
+    takeProfit3: tp3,
     riskRewardRatio,
+    estimatedDuration,
+    horizonCategory,
+    isLongTermSetup,
+    longTermExplanation,
     positionSizing,
     keyInvalidationLevel: keyInvalidation,
     supportingConcepts:
@@ -2876,7 +2953,7 @@ export async function runLiveIctAnalysis(params: {
   includeSmt?: boolean;
   analysisMode?: AnalysisMode;
 }): Promise<IctAnalysisReport> {
-  const tf = normalizeTimeframe(params.timeframe);
+  const tf = normalizeTimeframe(params.timeframe || "1h");
   const exchange = params.exchange ?? "auto";
   const [market, microstructure] = await Promise.all([
     fetchMarketOHLCV(params.symbol, tf, 260, exchange),
@@ -2930,7 +3007,7 @@ export async function runMultiTimeframeIctAnalysis(params: {
   const requestedRaw =
     params.timeframes && params.timeframes.length > 0
       ? params.timeframes
-      : ["1w", "1d", "4h", "1h", "15m"];
+      : ["4h", "1h", "15m", "5m"];
 
   const selectedTimeframes = Array.from(
     new Set(requestedRaw.map((t) => normalizeTimeframe(t)))

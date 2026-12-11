@@ -4,6 +4,7 @@ import cors from "cors";
 import express, { Express, NextFunction, Request, Response } from "express";
 
 import { alphaRouter } from "./routes/alpha.js";
+import { marketIntelligenceRouter } from "./routes/marketIntelligence.js";
 import { optionsRouter } from "./routes/options.js";
 import { platformRouter } from "./routes/platform.js";
 import { portfolioAndPaperRouter } from "./routes/portfolioAndPaper.js";
@@ -12,7 +13,9 @@ import { sessionsRouter } from "./routes/sessions.js";
 import { stubsRouter } from "./routes/stubs.js";
 import { systemRouter } from "./routes/system.js";
 import {
+  buildRadarSnapshotFromReport,
   getRadarStatusForUser,
+  inferSignalCategoryFromSymbol,
   runAutonomousAiMarketScanForUser,
 } from "./server/aiAlertEngine.js";
 import {
@@ -72,6 +75,7 @@ import {
   getAnalysisReport,
   getCurrentUserId,
   getCurrentUserProfile,
+  getNotificationById,
   getStorageStatus,
   getWalletSummary,
   importFullState,
@@ -106,6 +110,7 @@ import {
   updateAiProviderRoutingConfig,
   updateAlertPreferences,
   updateJournalEntry,
+  updateNotificationById,
   updateUserProfile,
   updateWalletBalance,
   UserProfile,
@@ -125,7 +130,8 @@ import {
 import { AssetWatchlistCategory, scanMarketWatchlist } from "./server/marketScanner.js";
 import { marketStreamManager } from "./server/marketStream.js";
 import { checkAllOpenJournalSetups } from "./server/outcomeTracker.js";
-import { initPlatformStore } from "./server/platformStore.js";
+import { initMarketIntelligenceStore } from "./server/marketIntelligence.js";
+import { createOrDraftAdminSignal, initPlatformStore } from "./server/platformStore.js";
 import {
   ALL_USER_ROLES,
   canAccessPremiumContent,
@@ -229,6 +235,7 @@ export function attachFinalErrorHandler(app: Express): void {
 export async function createApiApp(options?: { attachErrorHandler?: boolean }): Promise<Express> {
   const memoryInitPromise = initMemoryStore()
     .then(() => initPlatformStore())
+    .then(() => initMarketIntelligenceStore())
     .catch((err) => {
       console.warn("[Convex] Startup init warning:", err instanceof Error ? err.message : String(err));
     });
@@ -2339,6 +2346,305 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     }
   });
 
+  app.get("/api/admin/radar/notifications/:id/overview", async (req: Request, res: Response) => {
+    try {
+      const current = getCurrentUserProfile();
+      if (!current || !isExecutiveAdminRole(current.role)) {
+        res.status(403).json({ detail: "AI Market Radar overview is restricted to DPX Administrators." });
+        return;
+      }
+      const notifId = String(req.params.id || "").trim();
+      const existing = getNotificationById(notifId);
+      if (!existing) {
+        res.status(404).json({ detail: "Radar notification not found." });
+        return;
+      }
+
+      const shouldRefresh = req.query.refresh === "1";
+      let overview = existing.radarAnalysisSnapshot;
+      let refreshedLive = false;
+
+      if (shouldRefresh || !overview) {
+        try {
+          const wallet = getWalletSummary();
+          const balance = wallet.balance >= 15 ? wallet.balance : current.startingCapitalUsd || 100;
+          const report = await runLiveIctAnalysis({
+            symbol: existing.symbol,
+            timeframe: existing.timeframe || "15m",
+            exchange: "auto",
+            accountBalance: balance,
+            riskPct: current.defaultRiskPct || 1,
+            accountCurrency: current.accountCurrency || "USD",
+            includeSmt: false,
+            analysisMode: "ict_smc",
+          });
+          const built = buildRadarSnapshotFromReport(report, {
+            scannedAt: new Date().toISOString(),
+            aiHeadline: existing.radarAnalysisSnapshot?.aiHeadline || existing.title,
+            aiReasoning: existing.radarAnalysisSnapshot?.aiReasoning || existing.aiReasoning,
+            aiProviderLabel: existing.radarAnalysisSnapshot?.aiProviderLabel,
+          });
+          overview = {
+            ...built,
+            publishedSignalId: existing.radarAnalysisSnapshot?.publishedSignalId,
+            publishedTier: existing.radarAnalysisSnapshot?.publishedTier,
+            publishedAt: existing.radarAnalysisSnapshot?.publishedAt,
+          };
+          updateNotificationById(notifId, (n) => ({
+            ...n,
+            radarAnalysisSnapshot: overview,
+          }));
+          refreshedLive = true;
+          await flushIfServerless();
+        } catch {
+          // Graceful fallback to existing notification fields if live feed is temporarily unavailable
+        }
+      }
+
+      if (!overview) {
+        overview = {
+          symbol: existing.symbol,
+          timeframe: existing.timeframe,
+          category: inferSignalCategoryFromSymbol(existing.symbol),
+          source: existing.source || "DPX AI Market Radar",
+          lastPrice: 0,
+          scannedAt: existing.createdAt,
+          bias: existing.bias,
+          action: existing.action,
+          setupType: existing.title,
+          confidenceScore: existing.confidenceScore,
+          htfBias: existing.bias,
+          htfTimeframe: existing.timeframe,
+          dailyBias: existing.bias,
+          weeklyBias: "Neutral",
+          marketStructureTrend: existing.bias === "Bullish" ? "Bullish (HH/HL)" : existing.bias === "Bearish" ? "Bearish (LH/LL)" : "Consolidation / Transition",
+          latestStructureEvent: existing.title,
+          currentZone: "Equilibrium",
+          inOteZone: false,
+          equilibrium50: 0,
+          amdPhase: "Unclear",
+          entryZone: existing.entryZone || "Market / Zone",
+          entryLow: null,
+          entryHigh: null,
+          triggerPrice: null,
+          stopLoss: existing.stopLoss || "Defined Invalidation",
+          takeProfit1: existing.takeProfit || "Target 1",
+          riskRewardRatio: existing.riskRewardRatio,
+          invalidationLevel: existing.stopLoss || "Structure invalidation",
+          reasonsFor: existing.aiReasoning ? [existing.aiReasoning] : [],
+          reasonsAgainst: [],
+          supportingConcepts: [],
+          entryConfirmations: [],
+          nearestTarget: existing.takeProfit || "Nearest liquidity pool",
+          aiHeadline: existing.title,
+          aiReasoning: existing.aiReasoning || existing.message,
+        };
+      }
+
+      const latest = getNotificationById(notifId) ?? existing;
+      res.json({
+        notification: latest,
+        overview,
+        refreshedLive,
+      });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
+    }
+  });
+
+  app.post("/api/admin/radar/notifications/:id/publish-signal", async (req: Request, res: Response) => {
+    try {
+      const current = getCurrentUserProfile();
+      if (!current || !isExecutiveAdminRole(current.role)) {
+        res.status(403).json({ detail: "Only DPX Administrators can drive signals from AI Market Radar." });
+        return;
+      }
+      const notifId = String(req.params.id || "").trim();
+      const existing = getNotificationById(notifId);
+      if (!existing) {
+        res.status(404).json({ detail: "Radar notification not found." });
+        return;
+      }
+
+      const body = req.body ?? {};
+      const snap = existing.radarAnalysisSnapshot;
+      const rawDirection = String(
+        body.direction ||
+          (snap?.action === "BUY" || snap?.action === "SELL"
+            ? snap.action
+            : existing.action === "BUY" || existing.action === "SELL"
+              ? existing.action
+              : (snap?.bias || existing.bias) === "Bullish"
+                ? "BUY"
+                : (snap?.bias || existing.bias) === "Bearish"
+                  ? "SELL"
+                  : "")
+      )
+        .trim()
+        .toUpperCase();
+
+      if (rawDirection !== "BUY" && rawDirection !== "SELL") {
+        res.status(400).json({ detail: "Select a clear BUY or SELL direction before publishing to students." });
+        return;
+      }
+
+      const tier: "free" | "premium" = body.tier === "free" ? "free" : "premium";
+      const symbol = String(body.symbol || snap?.symbol || existing.symbol).trim().toUpperCase();
+      const timeframe = String(body.timeframe || snap?.timeframe || existing.timeframe || "15m").trim();
+      const category =
+        body.category === "Crypto" ||
+        body.category === "Forex" ||
+        body.category === "Gold" ||
+        body.category === "Stocks" ||
+        body.category === "Indices"
+          ? body.category
+          : snap?.category || inferSignalCategoryFromSymbol(symbol);
+
+      const entryZone = String(body.entryZone || snap?.entryZone || existing.entryZone || "Market / Zone").trim();
+      const stopLoss = String(body.stopLoss || snap?.stopLoss || existing.stopLoss || "Defined Invalidation").trim();
+      const takeProfit1 = String(body.takeProfit1 || snap?.takeProfit1 || existing.takeProfit || "Target 1").trim();
+      const takeProfit2 = String(body.takeProfit2 || snap?.takeProfit2 || "").trim() || undefined;
+      const takeProfit3 = String(body.takeProfit3 || snap?.takeProfit3 || "").trim() || undefined;
+      const estimatedDuration = String(body.estimatedDuration || snap?.estimatedDuration || "").trim() || undefined;
+      const isLongTermSetup =
+        typeof body.isLongTermSetup === "boolean"
+          ? body.isLongTermSetup
+          : Boolean(snap?.isLongTermSetup);
+      const rrNum = Number(snap?.riskRewardRatio ?? existing.riskRewardRatio);
+      const riskRewardRatio = String(
+        body.riskRewardRatio ||
+          (Number.isFinite(rrNum) && rrNum > 0 ? `1:${rrNum.toFixed(1)}` : "1:2.0")
+      ).trim();
+      const invalidationLevel = String(
+        body.invalidationLevel || snap?.invalidationLevel || stopLoss || "Structure invalidation"
+      ).trim();
+      const previewSummary = String(
+        body.previewSummary ||
+          snap?.aiHeadline ||
+          existing.title ||
+          `${symbol} ${timeframe.toUpperCase()} ${rawDirection} Radar Setup`
+      ).trim();
+      const marketContext = String(
+        body.marketContext ||
+          (snap
+            ? `${snap.setupType} · HTF (${snap.htfTimeframe}) ${snap.htfBias} · ${snap.currentZone} zone · ${snap.latestStructureEvent}`
+            : existing.message)
+      ).trim();
+      const educationalExplanation = String(
+        body.educationalExplanation ||
+          snap?.aiReasoning ||
+          existing.aiReasoning ||
+          existing.message
+      ).trim();
+      const ictSmcEvidence = Array.isArray(body.ictSmcEvidence)
+        ? body.ictSmcEvidence.map((item: unknown) => String(item).trim()).filter(Boolean)
+        : snap
+          ? [
+              ...snap.supportingConcepts.slice(0, 4),
+              ...snap.reasonsFor.slice(0, 3),
+            ].filter(Boolean)
+          : [];
+
+      const createdSignal = createOrDraftAdminSignal(current, {
+        symbol,
+        category,
+        direction: rawDirection,
+        timeframe,
+        tier,
+        status: "published",
+        confidenceScore: Number(body.confidenceScore ?? snap?.confidenceScore ?? existing.confidenceScore) || 80,
+        previewSummary,
+        entryZone,
+        stopLoss,
+        takeProfit1,
+        takeProfit2,
+        takeProfit3,
+        estimatedDuration,
+        isLongTermSetup,
+        riskRewardRatio,
+        invalidationLevel,
+        marketContext,
+        educationalExplanation,
+        ictSmcEvidence,
+      });
+
+      const publishedAt = createdSignal.publishedAt || new Date().toISOString();
+      const updatedNotif = updateNotificationById(notifId, (n) => ({
+        ...n,
+        isRead: true,
+        targetTab: "signals",
+        targetContext: {
+          ...(n.targetContext || {}),
+          signalId: createdSignal.id,
+        },
+        radarAnalysisSnapshot: n.radarAnalysisSnapshot
+          ? {
+              ...n.radarAnalysisSnapshot,
+              publishedSignalId: createdSignal.id,
+              publishedTier: createdSignal.tier,
+              publishedAt,
+            }
+          : {
+              symbol,
+              timeframe,
+              category,
+              source: n.source || "DPX AI Market Radar",
+              lastPrice: 0,
+              scannedAt: n.createdAt,
+              bias: n.bias,
+              action: rawDirection,
+              setupType: previewSummary,
+              confidenceScore: n.confidenceScore,
+              htfBias: n.bias,
+              htfTimeframe: timeframe,
+              dailyBias: n.bias,
+              weeklyBias: "Neutral",
+              marketStructureTrend: n.bias,
+              latestStructureEvent: n.title,
+              currentZone: "Equilibrium",
+              inOteZone: false,
+              equilibrium50: 0,
+              amdPhase: "Unclear",
+              entryZone,
+              entryLow: null,
+              entryHigh: null,
+              triggerPrice: null,
+              stopLoss,
+              takeProfit1,
+              takeProfit2,
+              takeProfit3,
+              riskRewardRatio: Number.isFinite(rrNum) ? rrNum : undefined,
+              invalidationLevel,
+              estimatedDuration,
+              isLongTermSetup,
+              reasonsFor: ictSmcEvidence,
+              reasonsAgainst: [],
+              supportingConcepts: ictSmcEvidence,
+              entryConfirmations: [],
+              nearestTarget: takeProfit1,
+              aiHeadline: previewSummary,
+              aiReasoning: educationalExplanation,
+              publishedSignalId: createdSignal.id,
+              publishedTier: createdSignal.tier,
+              publishedAt,
+            },
+      }));
+
+      await flushIfServerless();
+      const view = listNotificationsForCurrentViewer(60);
+      res.status(201).json({
+        signal: createdSignal,
+        notification: updatedNotif,
+        notifications: view.notifications,
+        unreadCount: view.unreadCount,
+      });
+    } catch (err) {
+      const mapped = mapApiError(err);
+      res.status(mapped.status).json({ detail: mapped.detail });
+    }
+  });
+
   app.get("/api/notifications/stream", (req: Request, res: Response) => {
     const uid = getCurrentUserId();
     const initial = listNotificationsForCurrentViewer(60);
@@ -2391,6 +2697,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
   // --- DPX Financial Education & Community Platform Router ---
   app.use(platformRouter);
+  app.use(marketIntelligenceRouter);
 
   // --- Existing Vibe-Trading Core Routers ---
   app.use(systemRouter);

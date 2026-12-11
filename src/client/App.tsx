@@ -5,6 +5,7 @@ import {
   Bell,
   BookOpen,
   BookOpenCheck,
+  Brain,
   Compass,
   Crown,
   GraduationCap,
@@ -15,8 +16,8 @@ import {
   LogOut,
   MessageSquare,
   Moon,
+  Newspaper,
   ShieldCheck,
-  Sparkles,
   Sun,
   Trophy,
   User as UserIcon,
@@ -44,6 +45,7 @@ import { CommunityView } from "./components/CommunityView";
 import { DpxLogo } from "./components/DpxLogo";
 import { HomeDashboardView } from "./components/HomeDashboardView";
 import { LandingPage } from "./components/LandingPage";
+import { MarketIntelligenceView } from "./components/MarketIntelligenceView";
 import { MemberProfilePage } from "./components/MemberProfilePage";
 import { MembershipView } from "./components/MembershipView";
 import { NotificationCenter, NotificationToast } from "./components/NotificationCenter";
@@ -57,6 +59,7 @@ import { SignalsCentreView } from "./components/SignalsCentreView";
 import { StreamView } from "./components/StreamView";
 import { StudentAiView } from "./components/StudentAiView";
 import { TeamAndMessagesView } from "./components/TeamAndMessagesView";
+import { AdminSignalDraft } from "./signalExtractor";
 import {
   AgentSession,
   AiProviderStatusResponse,
@@ -71,6 +74,7 @@ import {
   PaperWalletState,
   PlatformViewTab,
   RadarScanSummary,
+  RadarScannedAnalysisSnapshot,
   RadarStatusSnapshot,
   TradeNotification,
   TradingMemory,
@@ -89,9 +93,10 @@ const NAV_ITEMS: Array<{
   { id: "home", label: "Home", group: "main", icon: Home },
   { id: "community", label: "Community", group: "main", icon: Users },
   { id: "signals", label: "Signals", group: "main", icon: Compass },
+  { id: "market_intel", label: "News & Calendar", group: "main", icon: Newspaper },
   { id: "academy", label: "DPX Academy", group: "main", icon: GraduationCap },
   { id: "challenges", label: "Challenges", group: "main", icon: Award },
-  { id: "dpx_ai", label: "DPX AI", group: "main", icon: Sparkles, premiumOnly: true },
+  { id: "dpx_ai", label: "DPX AI", group: "main", icon: Brain, premiumOnly: true },
   { id: "stream", label: "Success Stories", group: "main", icon: Trophy },
   { id: "team_dm", label: "DPX Team & DMs", group: "main", icon: MessageSquare },
   { id: "journal", label: "Paper Journal", group: "tools", icon: BookOpenCheck, premiumOnly: true },
@@ -249,6 +254,10 @@ export const App: React.FC = () => {
     symbol: string;
     timeframe: string;
     key: number;
+  } | null>(null);
+  const [radarComposerDraft, setRadarComposerDraft] = useState<{
+    key: number;
+    draft: AdminSignalDraft;
   } | null>(null);
 
   useEffect(() => {
@@ -881,8 +890,128 @@ export const App: React.FC = () => {
       handleNavigate("academy", n.targetContext);
       return;
     }
+    if (n.kind === "economic_alert" || n.kind === "breaking_news") {
+      handleNavigate("market_intel");
+      return;
+    }
 
     handleInspectNotifChart(n.symbol, n.timeframe);
+  };
+
+  const handleFetchRadarOverview = async (
+    notifId: string,
+    refresh = false
+  ): Promise<{ notification: TradeNotification; overview: RadarScannedAnalysisSnapshot }> => {
+    const { ok, data } = await fetchJsonWithWarmup<{
+      notification?: TradeNotification;
+      overview?: RadarScannedAnalysisSnapshot;
+      detail?: string;
+    }>(
+      `/api/admin/radar/notifications/${encodeURIComponent(notifId)}/overview${refresh ? "?refresh=1" : ""}`
+    );
+    if (!ok || !data?.overview || !data?.notification) {
+      throw new Error(data?.detail || "Could not load scanned analysis overview.");
+    }
+    setNotifications((prev) =>
+      prev.map((item) => (item.id === data.notification!.id ? data.notification! : item))
+    );
+    return { notification: data.notification, overview: data.overview };
+  };
+
+  const handlePublishRadarSignal = async (
+    notifId: string,
+    payload?: { tier?: "free" | "premium"; direction?: "BUY" | "SELL" }
+  ): Promise<{ signalId: string; tier: "free" | "premium" }> => {
+    const { ok, data } = await fetchJsonWithWarmup<{
+      signal?: { id: string; tier: "free" | "premium" };
+      notification?: TradeNotification;
+      notifications?: TradeNotification[];
+      unreadCount?: number;
+      detail?: string;
+    }>(`/api/admin/radar/notifications/${encodeURIComponent(notifId)}/publish-signal`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload ?? { tier: "premium" }),
+    });
+    if (!ok || !data?.signal) {
+      throw new Error(data?.detail || "Could not publish signal to students.");
+    }
+    if (Array.isArray(data.notifications)) {
+      setNotifications(data.notifications);
+    } else if (data.notification) {
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === data.notification!.id ? data.notification! : item))
+      );
+    }
+    if (typeof data.unreadCount === "number") {
+      setUnreadNotifCount(data.unreadCount);
+    }
+    window.dispatchEvent(
+      new CustomEvent("dpx:platform-event", {
+        detail: { type: "signal:updated", signalId: data.signal.id, action: "published" },
+      })
+    );
+    return { signalId: data.signal.id, tier: data.signal.tier };
+  };
+
+  const handleCustomizeRadarSignal = (
+    notif: TradeNotification,
+    overview?: RadarScannedAnalysisSnapshot | null
+  ) => {
+    if (!isClientExecutiveAdmin(user?.role)) return;
+    if (!notif.isRead) {
+      void handleMarkNotifRead(notif.id, true);
+    }
+    const snap = overview || notif.radarAnalysisSnapshot;
+    const rawAction = snap?.action || notif.action;
+    const direction: "BUY" | "SELL" =
+      rawAction === "SELL" || (rawAction === "WAIT" && (snap?.bias || notif.bias) === "Bearish")
+        ? "SELL"
+        : "BUY";
+    const symbol = (snap?.symbol || notif.symbol || "BTCUSDT").toUpperCase();
+    const category =
+      snap?.category ||
+      (/^(XAU|XAG|GOLD)/.test(symbol)
+        ? "Gold"
+        : /(USDT|BTC|ETH|SOL|BNB|XRP)/.test(symbol)
+          ? "Crypto"
+          : /^[A-Z]{6}$/.test(symbol)
+            ? "Forex"
+            : "Stocks");
+    const rrNum = Number(snap?.riskRewardRatio ?? notif.riskRewardRatio);
+
+    setRadarComposerDraft({
+      key: Date.now(),
+      draft: {
+        symbol,
+        category,
+        direction,
+        timeframe: snap?.timeframe || notif.timeframe || "15m",
+        tier: "premium",
+        confidenceScore: snap?.confidenceScore ?? notif.confidenceScore ?? 82,
+        entryZone: snap?.entryZone || notif.entryZone || "Market / Zone",
+        stopLoss: snap?.stopLoss || notif.stopLoss || "Defined Invalidation",
+        takeProfit1: snap?.takeProfit1 || notif.takeProfit || "Target 1",
+        takeProfit2: snap?.takeProfit2 || "",
+        takeProfit3: snap?.takeProfit3 || "",
+        estimatedDuration: snap?.estimatedDuration || "1–4 hours",
+        isLongTermSetup: Boolean(snap?.isLongTermSetup),
+        riskRewardRatio: Number.isFinite(rrNum) && rrNum > 0 ? `1:${rrNum.toFixed(1)}` : "1:2.5",
+        invalidationLevel: snap?.invalidationLevel || snap?.stopLoss || notif.stopLoss || "Structure invalidation",
+        previewSummary: snap?.aiHeadline || notif.title,
+        marketContext: snap
+          ? `${snap.setupType} · HTF (${snap.htfTimeframe}) ${snap.htfBias} · ${snap.currentZone} zone`
+          : notif.message,
+        educationalExplanation: snap?.aiReasoning || notif.aiReasoning || notif.message,
+        ictSmcEvidence: snap
+          ? [...snap.supportingConcepts.slice(0, 4), ...snap.reasonsFor.slice(0, 2)]
+          : [],
+        wasWaitOrNoTrade: rawAction === "WAIT",
+        sourceLabel: "Admin Radar Scan",
+      },
+    });
+    setNotifDrawerOpen(false);
+    setNav("admin");
   };
 
   const handleLogAlertToJournal = async (n: TradeNotification) => {
@@ -1012,9 +1141,9 @@ export const App: React.FC = () => {
     const items = visibleNavItems.filter((i) => i.group === group);
     if (items.length === 0) return null;
     return (
-      <div className="space-y-1">
+      <div className="space-y-0.5">
         {title && (
-          <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-dpx-muted">
+          <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-neutral-400 dark:text-dpx-muted">
             {title}
           </div>
         )}
@@ -1027,32 +1156,36 @@ export const App: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => handleNavigate(item.id)}
-              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap ${
+              className={`relative w-full min-h-[38px] flex items-center justify-between px-2.5 py-1.5 rounded-md text-[13px] transition cursor-pointer whitespace-nowrap ${
                 active
-                  ? "bg-dpx-teal text-black font-semibold shadow-sm"
-                  : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-dpx-elevated"
+                  ? "bg-neutral-100 dark:bg-[#171C24] text-neutral-950 dark:text-white font-semibold"
+                  : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100/70 dark:hover:bg-[#141820] hover:text-neutral-950 dark:hover:text-neutral-200 font-medium"
               }`}
             >
-              <span className="flex items-center gap-3 truncate">
+              {active && (
                 <span
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-dpx-teal"
+                />
+              )}
+              <span className="flex items-center gap-2.5 truncate">
+                <Icon
+                  className={`w-4 h-4 shrink-0 stroke-[1.85] ${
                     active
-                      ? "bg-black/15 text-black"
-                      : "bg-dpx-teal/12 text-dpx-teal"
+                      ? "text-dpx-teal"
+                      : "text-neutral-400 dark:text-neutral-500"
                   }`}
-                >
-                  <Icon className="w-4.5 h-4.5 stroke-[2.1]" />
-                </span>
+                />
                 <span className="truncate">{item.label}</span>
               </span>
               {lockedForFree ? (
-                <Lock className={`w-3.5 h-3.5 shrink-0 ${active ? "text-black/75" : "text-[#D6A63D]"}`} />
+                <Lock className="w-3.5 h-3.5 shrink-0 text-amber-500/80" />
               ) : item.id === "journal" && journalStats.totalLogged > 0 ? (
-                <span className={`text-xs font-mono tabular-nums ${active ? "text-black/80" : "text-neutral-400"}`}>
+                <span className="text-[11px] font-mono tabular-nums text-neutral-400 dark:text-neutral-500">
                   {journalStats.totalLogged}
                 </span>
               ) : item.id === "membership" && !isPremium ? (
-                <span className={`text-[10px] font-mono font-bold ${active ? "text-black" : "text-dpx-teal"}`}>
+                <span className="text-[11px] font-mono font-semibold text-dpx-teal">
                   ₦5k
                 </span>
               ) : null}
@@ -1064,36 +1197,36 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-[100dvh] flex bg-neutral-50 dark:bg-dpx-bg text-neutral-950 dark:text-neutral-100 overflow-x-clip">
+    <div className="min-h-[100dvh] flex bg-dpx-bg text-neutral-950 dark:text-[#F3F5F8] overflow-x-clip">
       {/* Desktop Left Navigation */}
-      <aside className="hidden lg:flex flex-col w-[264px] shrink-0 border-r border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface sticky top-0 h-[100dvh]">
-        <div className="px-4 py-4 border-b border-neutral-200 dark:border-dpx-border">
-          <DpxLogo size="sm" showSubtitle subtitle="Trading · Learning · Growth" />
+      <aside className="hidden lg:flex flex-col w-[244px] shrink-0 border-r border-dpx-border bg-dpx-surface sticky top-0 h-[100dvh]">
+        <div className="px-4 h-14 flex items-center border-b border-dpx-border">
+          <DpxLogo size="sm" showSubtitle subtitle="Academy & Signals" />
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-4">
+        <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
           {renderNavGroup("main")}
           {renderNavGroup("tools", "Practice & Analysis")}
-          {renderNavGroup("account", "Account & Access")}
+          {renderNavGroup("account", "Account")}
         </div>
 
         {/* User Footer Card */}
-        <div className="p-3 border-t border-neutral-200 dark:border-dpx-border">
+        <div className="p-2.5 border-t border-dpx-border">
           <button
             type="button"
             onClick={() => handleNavigate("profile")}
-            className="w-full p-2.5 rounded-xl bg-neutral-50 dark:bg-dpx-elevated flex items-center gap-2.5 text-left hover:border-dpx-teal border border-transparent transition cursor-pointer"
+            className="w-full p-2 rounded-md bg-transparent hover:bg-neutral-100 dark:hover:bg-[#141820] flex items-center gap-2.5 text-left transition cursor-pointer"
           >
             {user.avatarUrl ? (
               <img
                 src={user.avatarUrl}
                 alt={user.displayName}
                 referrerPolicy="no-referrer"
-                className="w-9 h-9 rounded-full object-cover shrink-0 border border-white/10"
+                className="w-8 h-8 rounded-full object-cover shrink-0 border border-dpx-border"
               />
             ) : (
               <div
-                className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-black shrink-0"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-black shrink-0"
                 style={{ backgroundColor: user.avatarColor || "#17C6B8" }}
               >
                 {initials}
@@ -1121,14 +1254,14 @@ export const App: React.FC = () => {
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 h-14 border-b border-neutral-200 dark:border-dpx-border bg-white/95 dark:bg-dpx-bg/95 backdrop-blur px-3 sm:px-6 flex items-center justify-between gap-2">
+        <header className="sticky top-0 z-30 h-14 border-b border-dpx-border bg-white/95 dark:bg-[#0D1015]/95 backdrop-blur px-3 sm:px-6 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="lg:hidden shrink-0">
-              <DpxLogo size="sm" />
+              <DpxLogo size="sm" compact />
             </div>
-            <div className="text-sm font-display font-bold text-neutral-950 dark:text-white truncate">
+            <h1 className="text-sm font-display font-semibold text-neutral-950 dark:text-white truncate">
               {currentTitle}
-            </div>
+            </h1>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -1136,7 +1269,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleNavigate("membership")}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-dpx-teal text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-dpx-teal text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:opacity-90 transition"
               >
                 <Crown className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Go Premium</span>
@@ -1147,12 +1280,12 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="relative min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              className="relative min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-dpx-border bg-dpx-surface text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer transition"
               aria-label="Notifications"
             >
-              <Bell className={`w-4.5 h-4.5 stroke-[2.1] ${unreadNotifCount > 0 ? "text-dpx-teal" : ""}`} />
+              <Bell className={`w-4 h-4 stroke-[1.85] ${unreadNotifCount > 0 ? "text-dpx-teal" : ""}`} />
               {unreadNotifCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-md bg-dpx-teal text-black text-[10px] font-mono font-bold tabular-nums leading-4">
+                <span className="px-1.5 py-0 rounded text-[10px] font-mono font-bold bg-dpx-teal text-black tabular-nums leading-4">
                   {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
                 </span>
               )}
@@ -1161,26 +1294,26 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md border border-dpx-border bg-dpx-surface text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal shrink-0 cursor-pointer transition"
               aria-label="Toggle color theme"
             >
-              {dark ? <Sun className="w-4.5 h-4.5" /> : <Moon className="w-4.5 h-4.5" />}
+              {dark ? <Sun className="w-4 h-4 stroke-[1.85]" /> : <Moon className="w-4 h-4 stroke-[1.85]" />}
             </button>
 
             <button
               type="button"
               onClick={() => setMoreSheetOpen((v) => !v)}
-              className="lg:hidden min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-semibold text-neutral-800 dark:text-white hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              className="lg:hidden min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-dpx-border bg-dpx-surface text-xs font-semibold text-neutral-800 dark:text-white hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Explore all DPX tools"
             >
-              <LayoutGrid className="w-4.5 h-4.5 text-dpx-teal" />
+              <LayoutGrid className="w-4 h-4 text-dpx-teal" />
               <span>Menu</span>
             </button>
 
             <button
               type="button"
               onClick={() => handleNavigate("profile")}
-              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full overflow-hidden border border-neutral-200 dark:border-dpx-border cursor-pointer shrink-0"
+              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full overflow-hidden border border-dpx-border cursor-pointer shrink-0"
               aria-label="Profile & Settings"
             >
               {user.avatarUrl ? (
@@ -1231,6 +1364,9 @@ export const App: React.FC = () => {
           onUpdateUserNotificationSettings={handleUpdateUserNotificationSettings}
           onNavigateToNotification={handleNavigateFromNotification}
           onLogAlertToJournal={handleLogAlertToJournal}
+          onFetchRadarOverview={isExec ? handleFetchRadarOverview : undefined}
+          onPublishRadarSignal={isExec ? handlePublishRadarSignal : undefined}
+          onCustomizeRadarSignal={isExec ? handleCustomizeRadarSignal : undefined}
         />
 
         <NotificationToast
@@ -1268,6 +1404,10 @@ export const App: React.FC = () => {
 
           {nav === "signals" && (
             <SignalsCentreView user={user} onNavigate={handleNavigate} />
+          )}
+
+          {nav === "market_intel" && (
+            <MarketIntelligenceView user={user} onNavigate={handleNavigate} />
           )}
 
           {nav === "academy" && (
@@ -1405,6 +1545,7 @@ export const App: React.FC = () => {
               storageStatus={storageStatus}
               aiProvidersStatus={aiProvidersStatus}
               ictFocusTarget={ictFocusTarget}
+              radarComposerDraft={radarComposerDraft}
               onCreateSession={handleCreateSession}
               onSelectSession={setActiveSessionId}
               onDeleteSession={handleDeleteSession}
@@ -1422,10 +1563,10 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation (5 Tabs matching reference screenshots) */}
+      {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 pb-safe border-t border-neutral-200 dark:border-dpx-border bg-white/95 dark:bg-black/95 backdrop-blur px-2 grid grid-cols-5 items-center"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 pb-safe border-t border-dpx-border bg-white/95 dark:bg-[#0D1015]/95 backdrop-blur px-2 grid grid-cols-5 items-center"
       >
         {MOBILE_BAR_TABS.map((t) => {
           const Icon = t.icon;
@@ -1440,7 +1581,7 @@ export const App: React.FC = () => {
                 active ? "text-dpx-teal font-semibold" : "text-neutral-500 dark:text-dpx-muted"
               }`}
             >
-              <Icon className="w-5 h-5" />
+              <Icon className="w-5 h-5 stroke-[1.85]" />
               <span>{t.label}</span>
             </button>
           );
@@ -1451,7 +1592,7 @@ export const App: React.FC = () => {
       {moreSheetOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end">
           <div className="flex-1 bg-black/70" onClick={() => setMoreSheetOpen(false)} />
-          <div className="rounded-t-3xl border-t border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-card p-5 pb-8 space-y-4 max-h-[82dvh] overflow-y-auto">
+          <div className="rounded-t-xl border-t border-dpx-border bg-dpx-surface p-5 pb-8 space-y-4 max-h-[82dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div className="text-sm font-display font-bold text-neutral-950 dark:text-white">
                 Explore DPX
@@ -1459,14 +1600,14 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setMoreSheetOpen(false)}
-                className="p-1.5 rounded-lg text-neutral-500 cursor-pointer"
+                className="p-1.5 rounded-md text-neutral-500 cursor-pointer"
                 aria-label="Close menu"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
               {visibleNavItems
                 .filter((item) => !["home", "community", "stream", "academy", "challenges"].includes(item.id))
                 .map((item) => {
@@ -1478,29 +1619,29 @@ export const App: React.FC = () => {
                       key={item.id}
                       type="button"
                       onClick={() => handleNavigate(item.id)}
-                      className={`p-3 rounded-2xl border text-left flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer ${
+                      className={`p-3 rounded-md border text-left flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer ${
                         active
                           ? "bg-dpx-teal text-black border-dpx-teal"
-                          : "border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-neutral-900 dark:text-white"
+                          : "border-dpx-border bg-dpx-card text-neutral-900 dark:text-white"
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className={`w-5 h-5 shrink-0 ${active ? "text-black" : "text-dpx-teal"}`} />
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Icon className={`w-4 h-4 shrink-0 ${active ? "text-black" : "text-dpx-teal"}`} />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {lockedForFree && (
-                        <Lock className={`w-3.5 h-3.5 shrink-0 ${active ? "text-black/75" : "text-[#D6A63D]"}`} />
+                        <Lock className={`w-3.5 h-3.5 shrink-0 ${active ? "text-black/75" : "text-amber-500"}`} />
                       )}
                     </button>
                   );
                 })}
             </div>
 
-            <div className="pt-2 border-t border-neutral-200 dark:border-dpx-border flex items-center justify-between gap-2">
+            <div className="pt-2 border-t border-dpx-border flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setDark((d) => !d)}
-                className="min-h-[38px] px-3 rounded-xl border border-neutral-200 dark:border-dpx-border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 {dark ? "Light Mode" : "Dark Mode"}
@@ -1508,7 +1649,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="min-h-[38px] px-3 rounded-xl border border-rose-500/30 text-rose-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3 rounded-md border border-rose-500/30 text-rose-500 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Sign Out

@@ -59,16 +59,16 @@ function isNonCryptoTicker(raw: string): boolean {
 
 const QUICK_SYMBOLS = ["BTCUSDT", "XAUUSD", "EURUSD", "ETHUSDT", "NAS100", "AAPL"];
 const TIMEFRAMES = [
-  { id: "5m", label: "5M" },
-  { id: "15m", label: "15M" },
+  { id: "5m", label: "5M (10-30m)" },
+  { id: "15m", label: "15M (Pref)" },
   { id: "30m", label: "30M" },
-  { id: "1h", label: "1H" },
-  { id: "4h", label: "4H" },
-  { id: "1d", label: "1D" },
-  { id: "1w", label: "1W" },
-  { id: "1M", label: "1M" },
+  { id: "1h", label: "1H (Pref)" },
+  { id: "4h", label: "4H (Max)" },
+  { id: "1d", label: "1D (LT)" },
+  { id: "1w", label: "1W (LT)" },
+  { id: "1M", label: "1M (LT)" },
 ];
-const MTF_OPTIONS = ["1M", "1w", "1d", "4h", "1h", "15m", "5m"];
+const MTF_OPTIONS = ["4h", "1h", "15m", "5m", "1d", "1w", "1M"];
 
 function biasColorClass(bias: string) {
   if (bias === "Bullish" || bias === "BUY" || bias === "bullish") {
@@ -90,7 +90,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("ict_smc");
   const [experienceMode, setExperienceMode] = useState<"beginner" | "pro">("beginner");
   const [symbol, setSymbol] = useState("BTCUSDT");
-  const [timeframe, setTimeframe] = useState("4h");
+  const [timeframe, setTimeframe] = useState("1h");
   const [exchange, setExchange] = useState("auto");
   const [riskPct, setRiskPct] = useState(1.0);
   const [accountCurrency, setAccountCurrency] = useState("USD");
@@ -100,7 +100,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<IctAnalysisReport | null>(null);
 
-  const [selectedMtf, setSelectedMtf] = useState<string[]>(["1w", "1d", "4h", "1h", "15m"]);
+  const [selectedMtf, setSelectedMtf] = useState<string[]>(["4h", "1h", "15m", "5m"]);
   const [mtfLoading, setMtfLoading] = useState(false);
   const [mtfResult, setMtfResult] = useState<MultiTimeframeAnalysisResult | null>(null);
 
@@ -159,7 +159,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
       void runIctAnalysis(focusTarget.symbol, focusTarget.timeframe || "1h", false, analysisMode);
       return;
     }
-    void runIctAnalysis("BTCUSDT", "4h", false, "ict_smc");
+    void runIctAnalysis("BTCUSDT", "1h", false, "ict_smc");
   }, [focusTarget?.key]);
 
   const runMtfAnalysis = async () => {
@@ -249,9 +249,9 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
           stopLoss: setup.stopLoss !== null ? String(setup.stopLoss) : "N/A",
           takeProfit:
             setup.takeProfit1 !== null
-              ? `TP1 ${setup.takeProfit1}${setup.takeProfit2 !== null ? ` / TP2 ${setup.takeProfit2}` : ""}`
+              ? `TP1 ${setup.takeProfit1}${setup.takeProfit2 !== null ? ` / TP2 ${setup.takeProfit2}` : ""}${setup.takeProfit3 !== null && setup.takeProfit3 !== undefined ? ` / TP3 ${setup.takeProfit3}` : ""}`
               : "N/A",
-          holdingPeriod: `ICT ${setup.timeframe.toUpperCase()} (${setup.setupType})`,
+          holdingPeriod: setup.estimatedDuration || `ICT ${setup.timeframe.toUpperCase()} (${setup.setupType})`,
           riskUsd: sizing?.riskUsd ?? Number((sizingBalance * (riskPct / 100)).toFixed(2)),
           outcome: "OPEN",
           pnlPct: 0,
@@ -1238,9 +1238,18 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                     {activeSetup.instrument} · {activeSetup.timeframe.toUpperCase()}
                   </span>
                 </div>
-                <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  {activeSetup.setupType} · HTF Bias: {activeSetup.higherTimeframeBias} · Timestamp:{" "}
-                  {activeSetup.timestamp.slice(0, 16).replace("T", " ")} UTC
+                <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 flex flex-wrap items-center gap-2">
+                  <span>
+                    {activeSetup.setupType} · HTF Bias: {activeSetup.higherTimeframeBias} · Duration:{" "}
+                    <strong className="text-neutral-800 dark:text-neutral-200">
+                      {activeSetup.estimatedDuration || "1–4 hours"}
+                    </strong>
+                  </span>
+                  {activeSetup.isLongTermSetup && (
+                    <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold text-[11px]">
+                      Long-Term Setup (&gt;4h)
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1253,6 +1262,12 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {activeSetup.isLongTermSetup && activeSetup.longTermExplanation && activeSetup.action !== "NO TRADE" && (
+              <div className="px-3.5 py-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200">
+                <strong>Long-Term Setup (&gt; 4 Hours):</strong> {activeSetup.longTermExplanation}
+              </div>
+            )}
 
             {activeSetup.action === "NO TRADE" && (
               <div className="px-3.5 py-3 rounded-lg border border-rose-300 dark:border-rose-900/70 bg-rose-50/80 dark:bg-rose-950/25 text-xs text-rose-900 dark:text-rose-200 space-y-1.5">
@@ -1270,15 +1285,15 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-neutral-800 font-mono tabular-nums text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 p-3.5 rounded-xl bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-neutral-800 font-mono tabular-nums text-xs">
               <div>
-                <div className="text-[11px] text-neutral-500 font-sans">Entry Zone</div>
+                <div className="text-[11px] text-neutral-500 font-sans">Entry (1 Zone)</div>
                 <div className="font-semibold text-neutral-900 dark:text-neutral-100 mt-0.5">
-                  {activeSetup.entryZone.low} – {activeSetup.entryZone.high}
+                  {activeSetup.entryZone.triggerPrice ?? `${activeSetup.entryZone.low}–${activeSetup.entryZone.high}`}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-neutral-500 font-sans">Stop Loss</div>
+                <div className="text-[11px] text-neutral-500 font-sans">Stop Loss (SL)</div>
                 <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
                   {activeSetup.stopLoss ?? "N/A"}
                 </div>
@@ -1290,9 +1305,21 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-neutral-500 font-sans">Take Profit 2 / Inval.</div>
-                <div className="font-semibold text-neutral-900 dark:text-neutral-100 mt-0.5">
-                  {activeSetup.takeProfit2 ?? "—"} / {activeSetup.keyInvalidationLevel ?? "—"}
+                <div className="text-[11px] text-neutral-500 font-sans">Take Profit 2</div>
+                <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  {activeSetup.takeProfit2 ?? "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-neutral-500 font-sans">Take Profit 3</div>
+                <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  {activeSetup.takeProfit3 ?? "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-neutral-500 font-sans">Invalidation</div>
+                <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
+                  {activeSetup.keyInvalidationLevel ?? "—"}
                 </div>
               </div>
             </div>

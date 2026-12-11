@@ -146,7 +146,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
       {/* Main Content */}
       <div className="w-full max-w-lg mx-auto px-4 sm:px-6 py-6 my-auto">
         {step === 1 && (
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] overflow-hidden text-center pt-10">
+          <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] overflow-hidden text-center pt-10">
             <div className="px-6 space-y-6">
               <DpxLogo size="xl" stacked showSubtitle subtitle="Trading · Learning · Growth" />
 
@@ -183,7 +183,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
         )}
 
         {step === 2 && (
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 text-center space-y-6">
+          <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 sm:p-8 text-center space-y-6">
             <SlideArtwork />
 
             <div className="space-y-2.5">
@@ -226,7 +226,7 @@ export const PreAuthOnboarding: React.FC<PreAuthOnboardingProps> = ({
         )}
 
         {step >= 3 && (
-          <div className="rounded-3xl border border-[#E3E7EE] dark:border-[#20242C] bg-[#FFFFFF] dark:bg-[#0E1014] p-6 sm:p-8 space-y-6">
+          <div className="rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] p-6 sm:p-8 space-y-6">
             {/* Step Progress */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs text-[#5C6472] dark:text-[#8B93A1]">

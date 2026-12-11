@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Brain, Download, Loader2, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { Brain, Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { fetchJsonWithWarmup } from "../apiClient";
 import { MemoryCategory, MemoryStorageStatus, TradingMemory } from "../types";
 
@@ -260,7 +260,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
             disabled={distilling}
             className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0E1014] text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
           >
-            {distilling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-emerald-500" />}
+            {distilling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Brain className="w-4 h-4 text-emerald-500" />}
             {distilling ? "Learning from History..." : "Learn from Chats & Journal"}
           </button>
 

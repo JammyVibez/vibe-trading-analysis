@@ -12,6 +12,7 @@ import {
   getWalletSummary,
   listMemories,
   listWorkspaceUserIds,
+  RadarScannedAnalysisSnapshot,
   runWithUserContext,
   TradeNotification,
   updateAlertPreferences,
@@ -56,6 +57,91 @@ function formatPriceClean(n: number | null | undefined): string {
   return n.toFixed(5);
 }
 
+export function inferSignalCategoryFromSymbol(
+  symbol: string
+): RadarScannedAnalysisSnapshot["category"] {
+  const clean = symbol.trim().toUpperCase();
+  if (/^(XAU|XAG|GOLD|SILVER)/.test(clean)) return "Gold";
+  if (/(USDT|USDC|BTC|ETH|SOL|BNB|XRP|AVAX|DOGE|ADA|SUI|LINK)$/.test(clean) || clean.endsWith("USD") && /^(BTC|ETH|SOL|BNB|XRP|AVAX)/.test(clean)) {
+    return "Crypto";
+  }
+  if (/^(SPX|SPY|QQQ|NAS100|US30|NDX|DXY|GER40|UK100)/.test(clean)) return "Indices";
+  if (/^[A-Z]{6}$/.test(clean) && /(EUR|GBP|JPY|CHF|AUD|NZD|CAD|USD)/.test(clean)) return "Forex";
+  return "Stocks";
+}
+
+export function buildRadarSnapshotFromReport(
+  report: IctAnalysisReport,
+  opts?: {
+    scannedAt?: string;
+    aiHeadline?: string;
+    aiReasoning?: string;
+    aiProviderLabel?: string;
+    actionOverride?: "BUY" | "SELL" | "WAIT";
+    biasOverride?: "Bullish" | "Bearish" | "Neutral";
+  }
+): RadarScannedAnalysisSnapshot {
+  const s = report.setup;
+  const entryText =
+    s.entryZone.low && s.entryZone.high
+      ? `${formatPriceClean(s.entryZone.low)} – ${formatPriceClean(s.entryZone.high)}`
+      : formatPriceClean(report.lastPrice);
+  const resolvedAction =
+    opts?.actionOverride ??
+    (s.action === "BUY" || s.action === "SELL" ? s.action : "WAIT");
+  const resolvedBias =
+    opts?.biasOverride ??
+    (s.marketDirection !== "Neutral" ? s.marketDirection : report.quant.quantBias);
+
+  return {
+    symbol: report.symbol.toUpperCase(),
+    timeframe: report.timeframe,
+    category: inferSignalCategoryFromSymbol(report.symbol),
+    source: report.source,
+    lastPrice: report.lastPrice,
+    scannedAt: opts?.scannedAt || new Date().toISOString(),
+    bias: resolvedBias,
+    action: resolvedAction,
+    setupType: s.setupType,
+    confidenceScore: Math.max(0, Math.min(100, Math.round(s.confidenceScore))),
+    htfBias: report.htfBias,
+    htfTimeframe: report.htfTimeframe,
+    dailyBias: report.dailyBias,
+    weeklyBias: report.weeklyBias,
+    marketStructureTrend: report.marketStructure.trend,
+    latestStructureEvent: report.marketStructure.latestEvent,
+    currentZone: report.premiumDiscount.currentZone,
+    inOteZone: report.premiumDiscount.inOteZone,
+    equilibrium50: report.premiumDiscount.equilibrium50,
+    amdPhase: report.advanced.amdPhase,
+    entryZone: entryText,
+    entryLow: s.entryZone.low ?? null,
+    entryHigh: s.entryZone.high ?? null,
+    triggerPrice: s.entryZone.triggerPrice ?? null,
+    stopLoss: formatPriceClean(s.stopLoss),
+    takeProfit1: formatPriceClean(s.takeProfit1),
+    takeProfit2: s.takeProfit2 != null ? formatPriceClean(s.takeProfit2) : undefined,
+    takeProfit3: s.takeProfit3 != null ? formatPriceClean(s.takeProfit3) : undefined,
+    riskRewardRatio: s.riskRewardRatio ?? undefined,
+    invalidationLevel: s.keyInvalidationLevel != null ? formatPriceClean(s.keyInvalidationLevel) : undefined,
+    estimatedDuration: s.estimatedDuration,
+    horizonCategory: s.horizonCategory,
+    isLongTermSetup: Boolean(s.isLongTermSetup),
+    longTermExplanation: s.longTermExplanation,
+    reasonsFor: s.reasonsFor.slice(0, 5),
+    reasonsAgainst: s.reasonsAgainst.slice(0, 4),
+    supportingConcepts: s.supportingConcepts.slice(0, 6),
+    entryConfirmations: s.entryConfirmationConditions.slice(0, 4),
+    nearestTarget: report.liquidity.nearestTarget,
+    pdh: report.liquidity.pdh,
+    pdl: report.liquidity.pdl,
+    recommendedLotsOrUnitsText: s.positionSizing?.recommendedLotsOrUnitsText,
+    aiHeadline: opts?.aiHeadline,
+    aiReasoning: opts?.aiReasoning,
+    aiProviderLabel: opts?.aiProviderLabel,
+  };
+}
+
 function resolveCandidatePairs(markets: string[], timeframes: string[]): Array<{ symbol: string; timeframe: string }> {
   const lower = markets.map((m) => m.toLowerCase());
   const includeCrypto =
@@ -66,8 +152,8 @@ function resolveCandidatePairs(markets: string[], timeframes: string[]): Array<{
   const includeStocks =
     lower.length === 0 || lower.some((m) => m.includes("stock") || m.includes("equit") || m.includes("ind") || m.includes("all"));
 
-  const validTfs = timeframes.filter((t) => ["15m", "1h", "4h", "1d"].includes(t));
-  const primaryTf = validTfs[0] || "1h";
+  const validTfs = timeframes.filter((t) => ["5m", "15m", "30m", "1h", "4h"].includes(t));
+  const primaryTf = validTfs[0] || "15m";
   const secondaryTf = validTfs[1] || (primaryTf === "15m" ? "1h" : "4h");
 
   const pairs: Array<{ symbol: string; timeframe: string }> = [];
@@ -79,12 +165,12 @@ function resolveCandidatePairs(markets: string[], timeframes: string[]): Array<{
   }
   if (includeForex) {
     for (const sym of MARKET_UNIVERSE.forex) {
-      pairs.push({ symbol: sym, timeframe: primaryTf === "15m" ? "1h" : primaryTf });
+      pairs.push({ symbol: sym, timeframe: primaryTf === "5m" ? "15m" : primaryTf });
     }
   }
   if (includeStocks) {
     for (const sym of MARKET_UNIVERSE.stocks.slice(0, 3)) {
-      pairs.push({ symbol: sym, timeframe: "1d" });
+      pairs.push({ symbol: sym, timeframe: "1h" });
     }
   }
 
@@ -426,6 +512,15 @@ export async function runAutonomousAiMarketScanForUser(
           ? `Suggested size for $${balance.toFixed(0)} wallet: ${s.positionSizing.recommendedLotsOrUnitsText}.`
           : "";
 
+        const radarSnapshot = buildRadarSnapshotFromReport(r, {
+          scannedAt: nowIso,
+          aiHeadline: aiVerdict?.headline || title,
+          aiReasoning: reasoning,
+          aiProviderLabel,
+          actionOverride: c.action,
+          biasOverride: c.direction,
+        });
+
         const notif = addNotification({
           kind: c.kind,
           bias: c.direction,
@@ -433,7 +528,7 @@ export async function runAutonomousAiMarketScanForUser(
           symbol: r.symbol,
           timeframe: r.timeframe,
           title,
-          message: `Live price ${formatPriceClean(r.lastPrice)} · ${c.direction} ${s.confidenceScore}% confluence${s.riskRewardRatio ? ` · ${s.riskRewardRatio}:1 R:R` : ""}. ${sizingNote}`.trim(),
+          message: `Live price ${formatPriceClean(r.lastPrice)} · ${c.direction} ${s.confidenceScore}% confluence${s.riskRewardRatio ? ` · ${s.riskRewardRatio}:1 R:R` : ""}${s.estimatedDuration ? ` · ${s.estimatedDuration}` : ""}. ${sizingNote}`.trim(),
           confidenceScore: s.confidenceScore,
           entryZone: entryText,
           stopLoss: slText,
@@ -443,6 +538,7 @@ export async function runAutonomousAiMarketScanForUser(
           aiReasoning: reasoning,
           targetTab: "admin",
           adminOnlyRadar: true,
+          radarAnalysisSnapshot: radarSnapshot,
           dedupeMinutes: options?.manual ? 10 : 45,
         });
 

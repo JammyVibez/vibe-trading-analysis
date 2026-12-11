@@ -2408,7 +2408,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
           <form
             onSubmit={handleCreatePoll}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#17212B] border border-black/10 dark:border-white/15 p-5 space-y-3 shadow-2xl"
+            className="w-full max-w-md rounded-lg bg-white dark:bg-[#17212B] border border-black/10 dark:border-white/15 p-5 space-y-3 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold flex items-center gap-1.5">
@@ -2489,7 +2489,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#17212B] border border-black/10 dark:border-white/15 p-5 space-y-3 shadow-2xl"
+            className="w-full max-w-sm rounded-lg bg-white dark:bg-[#17212B] border border-black/10 dark:border-white/15 p-5 space-y-3 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold flex items-center gap-1.5">
@@ -2545,7 +2545,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleSubmitReport}
-            className="w-full max-w-sm rounded-3xl border border-[#E3E7EE] dark:border-[#242F3D] bg-white dark:bg-[#17212B] p-6 space-y-4"
+            className="w-full max-w-sm rounded-lg border border-[#E4E7EC] dark:border-[#242F3D] bg-white dark:bg-[#17212B] p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-display font-bold">Report Message</h3>
@@ -2585,7 +2585,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
           <form
             onSubmit={handleSaveChannelSettings}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#242F3D] bg-white dark:bg-[#17212B] p-6 space-y-3.5 shadow-2xl"
+            className="w-full max-w-md rounded-lg border border-[#E4E7EC] dark:border-[#242F3D] bg-white dark:bg-[#17212B] p-6 space-y-3.5 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-display font-bold">Edit Channel Settings</h3>
@@ -2704,7 +2704,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
           <form
             onSubmit={handleCreateSpace}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-[#E3E7EE] dark:border-[#242F3D] bg-white dark:bg-[#17212B] p-6 space-y-3.5 shadow-2xl"
+            className="w-full max-w-md rounded-lg border border-[#E4E7EC] dark:border-[#242F3D] bg-white dark:bg-[#17212B] p-6 space-y-3.5 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-display font-bold">Create Telegram Channel</h3>

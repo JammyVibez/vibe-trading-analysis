@@ -1,23 +1,31 @@
 import React, { useMemo, useState } from "react";
 import {
+  Activity,
+  ArrowLeft,
+  ArrowUpRight,
   Bell,
   BellRing,
   BookmarkPlus,
   BookOpen,
+  CandlestickChart,
   Check,
   CheckCheck,
   Clock,
   Compass,
   Crown,
+  Edit3,
+  Globe,
   Loader2,
   Mail,
   Megaphone,
   MessageCircle,
   MessageSquare,
+  Newspaper,
   Radar,
   Radio,
+  RefreshCw,
+  Send,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   TrendingDown,
   TrendingUp,
@@ -27,6 +35,7 @@ import {
   AutoAlertPreferences,
   NotificationKind,
   RadarScanSummary,
+  RadarScannedAnalysisSnapshot,
   RadarStatusSnapshot,
   TradeNotification,
   UserNotificationSettings,
@@ -53,6 +62,18 @@ interface NotificationCenterProps {
   onUpdateUserNotificationSettings?: (patch: Partial<UserNotificationSettings>) => Promise<void>;
   onNavigateToNotification: (notif: TradeNotification) => void;
   onLogAlertToJournal: (notif: TradeNotification) => Promise<void>;
+  onFetchRadarOverview?: (
+    notifId: string,
+    refresh?: boolean
+  ) => Promise<{ notification: TradeNotification; overview: RadarScannedAnalysisSnapshot }>;
+  onPublishRadarSignal?: (
+    notifId: string,
+    payload?: { tier?: "free" | "premium"; direction?: "BUY" | "SELL" }
+  ) => Promise<{ signalId: string; tier: "free" | "premium" }>;
+  onCustomizeRadarSignal?: (
+    notif: TradeNotification,
+    overview?: RadarScannedAnalysisSnapshot | null
+  ) => void;
 }
 
 function formatRelativeTime(iso: string): string {
@@ -68,6 +89,14 @@ function formatRelativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
+function formatPriceClean(n: number | null | undefined): string {
+  if (typeof n !== "number" || !Number.isFinite(n) || n === 0) return "—";
+  if (Math.abs(n) >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (Math.abs(n) >= 10) return n.toFixed(2);
+  if (Math.abs(n) >= 1) return n.toFixed(4);
+  return n.toFixed(5);
+}
+
 function isTradeCardKind(kind: NotificationKind): boolean {
   return (
     kind === "signal_drop" ||
@@ -77,75 +106,91 @@ function isTradeCardKind(kind: NotificationKind): boolean {
   );
 }
 
+function isAdminRadarNotification(n: TradeNotification): boolean {
+  return Boolean(n.adminOnlyRadar || n.kind === "trade_signal" || n.kind === "market_opportunity");
+}
+
 function getKindMeta(n: TradeNotification): {
   label: string;
   ctaLabel: string;
-  badgeClass: string;
+  accentText: string;
 } {
   switch (n.kind) {
     case "signal_drop":
       return {
         label:
           n.entryZone === "DPX Premium Required"
-            ? "PREMIUM SIGNAL"
-            : `${n.bias.toUpperCase()} · ${n.action}`,
-        ctaLabel: n.entryZone === "DPX Premium Required" ? "Upgrade to Unlock" : "View Signal",
-        badgeClass:
+            ? "Premium Signal"
+            : `Signal · ${n.bias} ${n.action}`,
+        ctaLabel: n.entryZone === "DPX Premium Required" ? "Upgrade" : "View Signal",
+        accentText:
           n.entryZone === "DPX Premium Required"
-            ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+            ? "text-amber-600 dark:text-amber-400"
             : n.bias === "Bullish" || n.action === "BUY"
-              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+              ? "text-emerald-600 dark:text-emerald-400"
               : n.bias === "Bearish" || n.action === "SELL"
-                ? "bg-rose-500/15 text-rose-700 dark:text-rose-400"
-                : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300",
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-neutral-600 dark:text-neutral-400",
       };
     case "outcome_update":
       return {
-        label: "SIGNAL OUTCOME",
+        label: "Signal Outcome",
         ctaLabel: "View Signal",
-        badgeClass: "bg-teal-500/15 text-teal-700 dark:text-teal-300",
+        accentText: "text-[#0A7E74] dark:text-[#17C6B8]",
       };
     case "trade_signal":
     case "market_opportunity":
       return {
-        label: `AI RADAR · ${n.bias.toUpperCase()} ${n.action}`,
+        label: `AI Radar · ${n.bias} ${n.action}`,
         ctaLabel: "Inspect Chart",
-        badgeClass:
+        accentText:
           n.bias === "Bullish" || n.action === "BUY"
-            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+            ? "text-emerald-600 dark:text-emerald-400"
             : n.bias === "Bearish" || n.action === "SELL"
-              ? "bg-rose-500/15 text-rose-700 dark:text-rose-400"
-              : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300",
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-[#0A7E74] dark:text-[#17C6B8]",
       };
     case "announcement":
       return {
-        label: "ANNOUNCEMENT",
+        label: "Announcement",
         ctaLabel: "Open Update",
-        badgeClass: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+        accentText: "text-amber-600 dark:text-amber-400",
       };
     case "community":
       return {
-        label: n.targetTab === "stream" ? "SUCCESS STORIES" : "COMMUNITY",
+        label: n.targetTab === "stream" ? "Success Stories" : "Community",
         ctaLabel: n.targetTab === "stream" ? "View Story" : "Open Channel",
-        badgeClass: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+        accentText: "text-sky-600 dark:text-sky-400",
       };
     case "direct_message":
       return {
-        label: "DIRECT MESSAGE",
-        ctaLabel: "Reply in Messages",
-        badgeClass: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300",
+        label: "Direct Message",
+        ctaLabel: "Reply",
+        accentText: "text-[#0A7E74] dark:text-[#17C6B8]",
       };
     case "academy":
       return {
-        label: "DPX ACADEMY",
+        label: "DPX Academy",
         ctaLabel: "Open Academy",
-        badgeClass: "bg-purple-500/15 text-purple-700 dark:text-purple-300",
+        accentText: "text-[#0A7E74] dark:text-[#17C6B8]",
+      };
+    case "economic_alert":
+      return {
+        label: "Economic Alert",
+        ctaLabel: "Macro Intel",
+        accentText: "text-amber-600 dark:text-amber-400",
+      };
+    case "breaking_news":
+      return {
+        label: "Breaking News",
+        ctaLabel: "Read News",
+        accentText: "text-rose-600 dark:text-rose-400",
       };
     default:
       return {
-        label: "PLATFORM UPDATE",
+        label: "Platform Update",
         ctaLabel: "Open",
-        badgeClass: "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300",
+        accentText: "text-neutral-600 dark:text-neutral-400",
       };
   }
 }
@@ -168,6 +213,10 @@ function renderNotifIcon(n: TradeNotification) {
       return <MessageCircle className="w-4 h-4" />;
     case "academy":
       return <BookOpen className="w-4 h-4" />;
+    case "economic_alert":
+      return <Globe className="w-4 h-4" />;
+    case "breaking_news":
+      return <Newspaper className="w-4 h-4" />;
     default:
       return <BellRing className="w-4 h-4" />;
   }
@@ -181,35 +230,26 @@ export const NotificationToast: React.FC<{
   if (!notification) return null;
 
   const isTrade = isTradeCardKind(notification.kind);
-  const isBull = notification.bias === "Bullish" || notification.action === "BUY";
-  const isBear = notification.bias === "Bearish" || notification.action === "SELL";
   const meta = getKindMeta(notification);
 
   return (
-    <div className="fixed top-16 sm:top-auto sm:bottom-4 right-3 sm:right-4 z-50 w-[min(390px,calc(100vw-1.5rem))] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0E1014] shadow-2xl p-4 space-y-2.5 animate-in fade-in slide-in-from-bottom-4">
+    <div className="fixed top-16 sm:top-auto sm:bottom-4 right-3 sm:right-4 z-50 w-[min(380px,calc(100vw-1.5rem))] rounded-lg border border-dpx-border bg-white dark:bg-[#11151B] shadow-lg p-4 space-y-2.5 dpx-view-enter">
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div
-            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-              isTrade && isBull
-                ? "bg-emerald-500/15 text-emerald-500"
-                : isTrade && isBear
-                  ? "bg-rose-500/15 text-rose-500"
-                  : "bg-[#17C6B8]/15 text-[#17C6B8]"
-            }`}
-          >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className={`mt-0.5 shrink-0 ${meta.accentText}`}>
             {renderNotifIcon(notification)}
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] font-mono flex-wrap">
-              <span className={`px-1.5 py-0.5 rounded font-bold ${meta.badgeClass}`}>
-                {meta.label}
-              </span>
+            <div className="flex items-center gap-1.5 text-[11px] font-medium flex-wrap">
+              <span className={meta.accentText}>{meta.label}</span>
               {isTrade && notification.symbol && (
-                <span className="font-semibold text-neutral-900 dark:text-white">
-                  {notification.symbol}
-                  {notification.timeframe ? ` ${notification.timeframe.toUpperCase()}` : ""}
-                </span>
+                <>
+                  <span className="text-neutral-300 dark:text-neutral-700">·</span>
+                  <span className="font-mono font-semibold text-neutral-900 dark:text-white">
+                    {notification.symbol}
+                    {notification.timeframe ? ` ${notification.timeframe.toUpperCase()}` : ""}
+                  </span>
+                </>
               )}
             </div>
             <div className="text-xs font-semibold text-neutral-950 dark:text-white truncate mt-0.5">
@@ -220,7 +260,7 @@ export const NotificationToast: React.FC<{
         <button
           type="button"
           onClick={onDismiss}
-          className="p-1 rounded-lg text-neutral-400 hover:text-neutral-800 dark:hover:text-white cursor-pointer"
+          className="p-1 rounded-md text-neutral-400 hover:text-neutral-800 dark:hover:text-white cursor-pointer"
           aria-label="Dismiss notification"
         >
           <X className="w-4 h-4" />
@@ -231,8 +271,8 @@ export const NotificationToast: React.FC<{
         {notification.message}
       </p>
 
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <span className="text-[11px] font-mono text-neutral-500 truncate">
+      <div className="flex items-center justify-between gap-2 pt-1 border-t border-dpx-border">
+        <span className="text-[11px] font-mono text-neutral-500 truncate tabular-nums">
           {isTrade && notification.confidenceScore > 0
             ? `${notification.confidenceScore}% confidence`
             : notification.source || "DPX Platform"}
@@ -243,10 +283,10 @@ export const NotificationToast: React.FC<{
             onOpen(notification);
             onDismiss();
           }}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black text-xs font-semibold hover:opacity-90 cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dpx-teal text-black text-xs font-semibold hover:opacity-90 cursor-pointer shrink-0"
         >
-          <Compass className="w-3.5 h-3.5" />
-          {meta.ctaLabel}
+          <span>{meta.ctaLabel}</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>
@@ -274,6 +314,9 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   onUpdateUserNotificationSettings,
   onNavigateToNotification,
   onLogAlertToJournal,
+  onFetchRadarOverview,
+  onPublishRadarSignal,
+  onCustomizeRadarSignal,
 }) => {
   const [filter, setFilter] = useState<"all" | "unread" | "signals" | "social" | "updates">("all");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -282,6 +325,20 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const [browserPermission, setBrowserPermission] = useState<string>(() =>
     typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported"
   );
+
+  // Scanned Analysis Overview + Direct Signal Publishing state (Executive Admins)
+  const [inspectedNotifId, setInspectedNotifId] = useState<string | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewRefreshing, setOverviewRefreshing] = useState(false);
+  const [overviewData, setOverviewData] = useState<RadarScannedAnalysisSnapshot | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [directionOverride, setDirectionOverride] = useState<"BUY" | "SELL" | null>(null);
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [publishFeedback, setPublishFeedback] = useState<{
+    notifId: string;
+    tier: "free" | "premium";
+  } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const visibleNotifications = useMemo(() => {
     if (isAdmin) return notifications;
@@ -297,16 +354,28 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         return (
           n.kind === "signal_drop" ||
           n.kind === "outcome_update" ||
+          n.kind === "economic_alert" ||
           (isAdmin && (n.kind === "trade_signal" || n.kind === "market_opportunity"))
         );
       }
       if (filter === "social") return n.kind === "community" || n.kind === "direct_message";
       if (filter === "updates") {
-        return n.kind === "announcement" || n.kind === "academy" || n.kind === "system";
+        return (
+          n.kind === "announcement" ||
+          n.kind === "academy" ||
+          n.kind === "breaking_news" ||
+          n.kind === "economic_alert" ||
+          n.kind === "system"
+        );
       }
       return true;
     });
   }, [visibleNotifications, filter, isAdmin]);
+
+  const inspectedNotif = useMemo(
+    () => (inspectedNotifId ? notifications.find((n) => n.id === inspectedNotifId) ?? null : null),
+    [inspectedNotifId, notifications]
+  );
 
   if (!open) return null;
 
@@ -346,69 +415,167 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     }
   };
 
+  const handleOpenRadarOverview = async (n: TradeNotification, refresh = false) => {
+    if (!isAdmin) return;
+    setInspectedNotifId(n.id);
+    setOverviewError(null);
+    setActionError(null);
+    setDirectionOverride(null);
+    if (n.radarAnalysisSnapshot && !refresh) {
+      setOverviewData(n.radarAnalysisSnapshot);
+    } else if (!refresh) {
+      setOverviewData(null);
+    }
+    if (!n.isRead) {
+      void onMarkRead(n.id, true);
+    }
+    if (!onFetchRadarOverview) return;
+    if (refresh) setOverviewRefreshing(true);
+    else setOverviewLoading(true);
+    try {
+      const res = await onFetchRadarOverview(n.id, refresh);
+      setOverviewData(res.overview);
+    } catch (err) {
+      setOverviewError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOverviewLoading(false);
+      setOverviewRefreshing(false);
+    }
+  };
+
+  const handleSendSignalFromRadar = async (
+    n: TradeNotification,
+    tier: "free" | "premium",
+    direction?: "BUY" | "SELL"
+  ) => {
+    if (!onPublishRadarSignal) return;
+    setActionError(null);
+    setPublishingId(n.id);
+    try {
+      const result = await onPublishRadarSignal(n.id, { tier, direction });
+      setPublishFeedback({ notifId: n.id, tier: result.tier });
+      setOverviewData((prev) =>
+        prev
+          ? {
+              ...prev,
+              publishedSignalId: result.signalId,
+              publishedTier: result.tier,
+              publishedAt: new Date().toISOString(),
+            }
+          : prev
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPublishingId(null);
+    }
+  };
+
   const appCategoryToggles: Array<{ key: keyof UserNotificationSettings; label: string }> = [
     { key: "signals", label: "Signal drops & TP/SL outcomes" },
+    { key: "economicAlerts", label: "CPI / NFP & Economic Event Alerts" },
+    { key: "breakingNews", label: "Breaking Market News Alerts" },
     { key: "announcements", label: "Platform announcements" },
     { key: "community", label: "Community & Success Stories replies" },
     { key: "directMessages", label: "Direct messages" },
     { key: "academy", label: "Academy courses, live classes & Q&A" },
   ];
 
+  const activeOverview = overviewData || inspectedNotif?.radarAnalysisSnapshot || null;
+  const resolvedOverviewDirection: "BUY" | "SELL" =
+    directionOverride ||
+    (activeOverview?.action === "BUY" || activeOverview?.action === "SELL"
+      ? activeOverview.action
+      : inspectedNotif?.action === "BUY" || inspectedNotif?.action === "SELL"
+        ? inspectedNotif.action
+        : (activeOverview?.bias || inspectedNotif?.bias) === "Bearish"
+          ? "SELL"
+          : "BUY");
+  const isAlreadyPublished = Boolean(
+    activeOverview?.publishedSignalId ||
+      inspectedNotif?.radarAnalysisSnapshot?.publishedSignalId ||
+      (inspectedNotif && publishFeedback?.notifId === inspectedNotif.id)
+  );
+  const publishedTierLabel =
+    activeOverview?.publishedTier ||
+    inspectedNotif?.radarAnalysisSnapshot?.publishedTier ||
+    (inspectedNotif && publishFeedback?.notifId === inspectedNotif.id
+      ? publishFeedback.tier
+      : undefined);
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="flex-1 bg-black/60 backdrop-blur-[1px]" onClick={onClose} />
+      <div className="flex-1 bg-black/55" onClick={onClose} />
 
-      <aside className="w-full max-w-lg bg-white dark:bg-[#050505] border-l border-neutral-200 dark:border-neutral-800 h-full flex flex-col shadow-2xl">
+      <aside className="w-full max-w-[540px] bg-white dark:bg-[#0D1015] border-l border-dpx-border h-full flex flex-col">
         {/* Drawer Header */}
-        <div className="px-4 sm:px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
-              {isAdmin ? (
-                <Radar className="w-4 h-4 text-emerald-500" />
-              ) : (
-                <Bell className="w-4 h-4 text-emerald-500" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-display font-bold text-neutral-950 dark:text-white truncate">
-                  {isAdmin ? "Admin Radar & Notifications" : "Notifications"}
-                </h2>
-                {unreadCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-bold bg-emerald-500 text-black tabular-nums">
-                    {unreadCount}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                {isAdmin
-                  ? preferences?.enabled
-                    ? `Admin AI Radar scanning every ${preferences.intervalMinutes}m + platform alerts`
-                    : "Admin AI Radar paused · Platform notifications active"
-                  : "Real-time signals, announcements, replies, and direct messages"}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
+        <div className="px-4 sm:px-5 h-14 border-b border-dpx-border flex items-center justify-between gap-3 shrink-0">
+          {inspectedNotif ? (
             <button
               type="button"
-              onClick={() => setSettingsOpen((v) => !v)}
-              className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition ${
-                settingsOpen
-                  ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : "border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-              }`}
-              title={isAdmin ? "Radar & notification preferences" : "Notification preferences"}
+              onClick={() => {
+                setInspectedNotifId(null);
+                setOverviewError(null);
+                setActionError(null);
+              }}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-800 dark:text-white hover:text-dpx-teal cursor-pointer"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isAdmin ? "Radar Setup" : "Preferences"}</span>
+              <ArrowLeft className="w-4 h-4" />
+              <span>All Notifications</span>
             </button>
+          ) : (
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isAdmin ? (
+                <Radar className="w-4 h-4 text-dpx-teal shrink-0" />
+              ) : (
+                <Bell className="w-4 h-4 text-dpx-teal shrink-0" />
+              )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-display font-semibold text-neutral-950 dark:text-white truncate">
+                    {isAdmin ? "Admin Radar & Notifications" : "Notifications"}
+                  </h2>
+                  {unreadCount > 0 && (
+                    <span className="px-1.5 py-0 rounded text-[11px] font-mono font-bold bg-dpx-teal text-black tabular-nums">
+                      {unreadCount}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {inspectedNotif && onFetchRadarOverview ? (
+              <button
+                type="button"
+                disabled={overviewRefreshing}
+                onClick={() => void handleOpenRadarOverview(inspectedNotif, true)}
+                className="min-h-[32px] px-2.5 py-1 rounded-md border border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${overviewRefreshing ? "animate-spin" : ""}`} />
+                <span>Refresh Scan</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((v) => !v)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition ${
+                  settingsOpen
+                    ? "border-dpx-teal bg-dpx-teal/10 text-dpx-teal"
+                    : "border-dpx-border text-neutral-600 dark:text-neutral-300 hover:border-dpx-teal"
+                }`}
+                title={isAdmin ? "Radar & notification preferences" : "Notification preferences"}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isAdmin ? "Radar Setup" : "Preferences"}</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
+              className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-md border border-dpx-border text-neutral-500 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
               aria-label="Close notifications"
             >
               <X className="w-4 h-4" />
@@ -416,463 +583,944 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
           </div>
         </div>
 
-        {/* Admin-Only Autonomous AI Radar Banner & Manual Trigger */}
-        {isAdmin && (
-          <div className="px-4 sm:px-5 py-3 border-b border-neutral-200 dark:border-neutral-900 bg-neutral-50 dark:bg-[#0E1014] flex flex-wrap items-center justify-between gap-2.5">
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 space-y-0.5 min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 font-medium text-neutral-800 dark:text-neutral-200">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span className="truncate">
-                  {scanning
-                    ? "Admin Radar is scanning live Crypto, Forex & Stock charts..."
-                    : lastScanSummary?.headline ||
-                      radarStatus?.lastHeadline ||
-                      "Private Admin AI Radar: checks live bars every 12m"}
-                </span>
-              </div>
-              <div className="flex items-center gap-3 text-[11px] font-mono text-neutral-500">
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="w-3 h-3" />
-                  Last: {radarStatus?.lastScanAt ? formatRelativeTime(radarStatus.lastScanAt) : "Pending"}
-                </span>
-                {preferences?.enabled && radarStatus?.nextScanAt && (
-                  <span>
-                    Next:{" "}
-                    {new Date(radarStatus.nextScanAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+        {/* DETAIL VIEW: Admin Scanned Analysis Overview */}
+        {inspectedNotif && isAdmin ? (
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-5">
+              {/* Top Instrument Summary */}
+              <div className="pb-4 border-b border-dpx-border space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap text-xs">
+                    <span className="font-mono font-bold text-base text-neutral-950 dark:text-white">
+                      {activeOverview?.symbol || inspectedNotif.symbol}
+                    </span>
+                    <span className="text-neutral-400">·</span>
+                    <span className="font-mono font-semibold text-neutral-700 dark:text-neutral-300">
+                      {(activeOverview?.timeframe || inspectedNotif.timeframe).toUpperCase()}
+                    </span>
+                    <span className="text-neutral-400">·</span>
+                    <span
+                      className={`font-mono font-semibold ${
+                        resolvedOverviewDirection === "BUY"
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-600 dark:text-rose-400"
+                      }`}
+                    >
+                      {activeOverview?.bias || inspectedNotif.bias} ({resolvedOverviewDirection})
+                    </span>
+                    <span className="text-neutral-400">·</span>
+                    <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
+                      {activeOverview?.confidenceScore ?? inspectedNotif.confidenceScore}% conf
+                    </span>
+                  </div>
+                  {activeOverview?.lastPrice ? (
+                    <span className="font-mono text-sm font-semibold tabular-nums text-neutral-950 dark:text-white">
+                      {formatPriceClean(activeOverview.lastPrice)}
+                    </span>
+                  ) : null}
+                </div>
+
+                <h3 className="text-sm font-display font-semibold text-neutral-950 dark:text-white">
+                  {activeOverview?.aiHeadline || inspectedNotif.title}
+                </h3>
+
+                <div className="text-[11px] font-mono text-neutral-500 dark:text-dpx-muted flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>{activeOverview?.setupType || "ICT + SMC Institutional Scan"}</span>
+                  <span>·</span>
+                  <span>{activeOverview?.source || inspectedNotif.source || "Live Feed"}</span>
+                  <span>·</span>
+                  <span className="tabular-nums">
+                    Scanned {formatRelativeTime(activeOverview?.scannedAt || inspectedNotif.createdAt)}
                   </span>
+                </div>
+              </div>
+
+              {overviewLoading && (
+                <div className="py-8 flex items-center justify-center gap-2 text-xs text-neutral-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-dpx-teal" />
+                  Loading full scanned analysis...
+                </div>
+              )}
+
+              {overviewError && (
+                <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+                  {overviewError}
+                </div>
+              )}
+
+              {activeOverview && !overviewLoading && (
+                <>
+                  {/* Multi-Timeframe & Market Structure Matrix */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-dpx-muted">
+                      Structure &amp; Multi-Timeframe Context
+                    </div>
+                    <div className="grid grid-cols-3 divide-x divide-dpx-border rounded-md border border-dpx-border bg-dpx-bg text-xs">
+                      <div className="p-2.5">
+                        <div className="text-[10px] text-neutral-500 uppercase">
+                          HTF ({activeOverview.htfTimeframe || "1H"})
+                        </div>
+                        <div
+                          className={`font-semibold mt-0.5 ${
+                            activeOverview.htfBias === "Bullish"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : activeOverview.htfBias === "Bearish"
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-neutral-700 dark:text-neutral-300"
+                          }`}
+                        >
+                          {activeOverview.htfBias}
+                        </div>
+                      </div>
+                      <div className="p-2.5">
+                        <div className="text-[10px] text-neutral-500 uppercase">Daily / Weekly</div>
+                        <div className="font-medium mt-0.5 text-neutral-900 dark:text-neutral-200 truncate">
+                          {activeOverview.dailyBias} · {activeOverview.weeklyBias}
+                        </div>
+                      </div>
+                      <div className="p-2.5">
+                        <div className="text-[10px] text-neutral-500 uppercase">Dealing Zone</div>
+                        <div className="font-medium mt-0.5 text-neutral-900 dark:text-neutral-200 truncate">
+                          {activeOverview.currentZone}
+                          {activeOverview.inOteZone ? " · OTE" : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-md border border-dpx-border bg-dpx-card px-3 py-2.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-neutral-500">Structure</span>
+                        <span className="font-medium text-neutral-900 dark:text-white text-right">
+                          {activeOverview.marketStructureTrend}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-neutral-500">Latest Event</span>
+                        <span className="font-mono text-[11px] text-neutral-800 dark:text-neutral-200 text-right">
+                          {activeOverview.latestStructureEvent}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-neutral-500">AMD / Target</span>
+                        <span className="font-mono text-[11px] text-neutral-800 dark:text-neutral-200 text-right">
+                          {activeOverview.amdPhase} · {activeOverview.nearestTarget}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Trade Levels Table (Entry / SL / TP1 / TP2 / TP3 / Duration) */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-dpx-muted">
+                        Trade Plan &amp; Take Profit Targets
+                      </span>
+                      {activeOverview.isLongTermSetup && (
+                        <span className="text-[11px] font-mono font-semibold text-amber-600 dark:text-amber-400">
+                          Long-Term Setup (&gt;4h)
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="rounded-md border border-dpx-border divide-y divide-dpx-border bg-dpx-card text-xs font-mono tabular-nums">
+                      <div className="grid grid-cols-2 divide-x divide-dpx-border">
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Entry Zone</div>
+                          <div className="font-semibold text-neutral-950 dark:text-white mt-0.5">
+                            {activeOverview.entryZone}
+                          </div>
+                        </div>
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Stop Loss</div>
+                          <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
+                            {activeOverview.stopLoss}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 divide-x divide-dpx-border">
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">TP1</div>
+                          <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                            {activeOverview.takeProfit1 || "—"}
+                          </div>
+                        </div>
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">TP2</div>
+                          <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                            {activeOverview.takeProfit2 || "—"}
+                          </div>
+                        </div>
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">TP3</div>
+                          <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                            {activeOverview.takeProfit3 || "—"}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 divide-x divide-dpx-border">
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Risk : Reward</div>
+                          <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
+                            {activeOverview.riskRewardRatio ? `1:${activeOverview.riskRewardRatio}` : "—"}
+                          </div>
+                        </div>
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Est. Duration</div>
+                          <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
+                            {activeOverview.estimatedDuration || "1–4 hours"}
+                          </div>
+                        </div>
+                        <div className="p-2.5">
+                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Invalidation</div>
+                          <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
+                            {activeOverview.invalidationLevel || activeOverview.stopLoss}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {activeOverview.isLongTermSetup && activeOverview.longTermExplanation && (
+                      <div className="text-[11px] text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2.5 py-0.5">
+                        {activeOverview.longTermExplanation}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* AI Reasoning & Confluence */}
+                  {(activeOverview.aiReasoning || activeOverview.reasonsFor.length > 0) && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-dpx-muted">
+                        Scan Reasoning &amp; Evidence
+                      </div>
+                      {activeOverview.aiReasoning && (
+                        <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                          {activeOverview.aiReasoning}
+                        </p>
+                      )}
+                      {activeOverview.supportingConcepts.length > 0 && (
+                        <div className="text-[11px] font-mono text-dpx-teal">
+                          {activeOverview.supportingConcepts.join(" · ")}
+                        </div>
+                      )}
+                      {activeOverview.reasonsFor.length > 0 && (
+                        <ul className="space-y-1 text-xs text-neutral-700 dark:text-neutral-300 list-disc pl-4">
+                          {activeOverview.reasonsFor.map((r, idx) => (
+                            <li key={idx}>{r}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Risk Warnings & Confirmations */}
+                  {(activeOverview.reasonsAgainst.length > 0 ||
+                    activeOverview.entryConfirmations.length > 0 ||
+                    activeOverview.recommendedLotsOrUnitsText) && (
+                    <div className="space-y-2 pt-2 border-t border-dpx-border">
+                      {activeOverview.entryConfirmations.length > 0 && (
+                        <div>
+                          <div className="text-[11px] font-medium text-neutral-500 mb-1">
+                            Entry Confirmations
+                          </div>
+                          <ul className="space-y-1 text-xs text-neutral-700 dark:text-neutral-300 list-disc pl-4">
+                            {activeOverview.entryConfirmations.map((c, idx) => (
+                              <li key={idx}>{c}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {activeOverview.reasonsAgainst.length > 0 && (
+                        <div>
+                          <div className="text-[11px] font-medium text-amber-600 dark:text-amber-400 mb-1">
+                            Risks / Invalidating Factors
+                          </div>
+                          <ul className="space-y-1 text-xs text-neutral-600 dark:text-neutral-400 list-disc pl-4">
+                            {activeOverview.reasonsAgainst.map((w, idx) => (
+                              <li key={idx}>{w}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {activeOverview.recommendedLotsOrUnitsText && (
+                        <div className="text-[11px] font-mono text-neutral-500">
+                          Reference Sizing: {activeOverview.recommendedLotsOrUnitsText}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Direction Selector when Setup was WAIT */}
+                  {activeOverview.action === "WAIT" && (
+                    <div className="pt-2 border-t border-dpx-border flex items-center justify-between gap-2 text-xs">
+                      <span className="text-neutral-500">Direction if publishing now:</span>
+                      <div className="inline-flex rounded-md border border-dpx-border overflow-hidden">
+                        {(["BUY", "SELL"] as const).map((dir) => (
+                          <button
+                            key={dir}
+                            type="button"
+                            onClick={() => setDirectionOverride(dir)}
+                            className={`px-3 py-1 font-mono text-xs font-semibold cursor-pointer ${
+                              resolvedOverviewDirection === dir
+                                ? dir === "BUY"
+                                  ? "bg-emerald-500 text-black"
+                                  : "bg-rose-500 text-white"
+                                : "bg-transparent text-neutral-500"
+                            }`}
+                          >
+                            {dir}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {actionError && (
+                <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+                  {actionError}
+                </div>
+              )}
+            </div>
+
+            {/* Sticky Footer Action Bar: Drive Signal to Premium Students */}
+            <div className="px-4 sm:px-5 py-3 border-t border-dpx-border bg-dpx-surface space-y-2 shrink-0">
+              {isAlreadyPublished ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <CheckCheck className="w-4 h-4" />
+                    Published to {publishedTierLabel === "free" ? "Free" : "Premium"} Students
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onNavigateToNotification({
+                        ...inspectedNotif,
+                        targetTab: "signals",
+                      })
+                    }
+                    className="min-h-[34px] px-3 rounded-md bg-dpx-teal text-black text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>View in Signals</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  {onPublishRadarSignal && (
+                    <button
+                      type="button"
+                      disabled={publishingId === inspectedNotif.id}
+                      onClick={() =>
+                        void handleSendSignalFromRadar(
+                          inspectedNotif,
+                          "premium",
+                          resolvedOverviewDirection
+                        )
+                      }
+                      className="flex-1 min-h-[38px] px-3.5 rounded-md bg-dpx-teal text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      {publishingId === inspectedNotif.id ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Publishing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Send to Premium Students</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {onPublishRadarSignal && (
+                    <button
+                      type="button"
+                      disabled={publishingId === inspectedNotif.id}
+                      onClick={() =>
+                        void handleSendSignalFromRadar(
+                          inspectedNotif,
+                          "free",
+                          resolvedOverviewDirection
+                        )
+                      }
+                      className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal cursor-pointer"
+                    >
+                      Send Free
+                    </button>
+                  )}
+
+                  {onCustomizeRadarSignal && (
+                    <button
+                      type="button"
+                      onClick={() => onCustomizeRadarSignal(inspectedNotif, activeOverview)}
+                      className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Customize</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToNotification(inspectedNotif)}
+                    className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CandlestickChart className="w-3.5 h-3.5" />
+                    <span>Live Chart</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Admin-Only Autonomous AI Radar Banner & Manual Trigger */}
+            {isAdmin && (
+              <div className="px-4 sm:px-5 py-3 border-b border-dpx-border bg-dpx-bg flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <div className="text-xs text-neutral-600 dark:text-neutral-400 space-y-0.5 min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 font-medium text-neutral-900 dark:text-neutral-200">
+                    <Activity className="w-3.5 h-3.5 text-dpx-teal shrink-0" />
+                    <span className="truncate">
+                      {scanning
+                        ? "Scanning live Crypto, Forex & Stock charts..."
+                        : lastScanSummary?.headline ||
+                          radarStatus?.lastHeadline ||
+                          "Admin AI Radar: checks live bars every 12m"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-mono text-neutral-500 tabular-nums">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      Last: {radarStatus?.lastScanAt ? formatRelativeTime(radarStatus.lastScanAt) : "Pending"}
+                    </span>
+                    {preferences?.enabled && radarStatus?.nextScanAt && (
+                      <>
+                        <span>·</span>
+                        <span>
+                          Next{" "}
+                          {new Date(radarStatus.nextScanAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => void onScanNow()}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-dpx-teal text-black text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {scanning ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Scanning...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Radar className="w-3.5 h-3.5" />
+                      <span>Scan Live Now</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Collapsible Notification Preferences */}
+            {settingsOpen && (
+              <div className="px-4 sm:px-5 py-4 border-b border-dpx-border bg-dpx-bg space-y-3.5 text-xs max-h-[55vh] overflow-y-auto shrink-0">
+                {isAdmin && preferences && (
+                  <div className="space-y-3 pb-3 border-b border-dpx-border">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-neutral-950 dark:text-white">
+                          Admin AI Market Radar
+                        </div>
+                        <div className="text-[11px] text-neutral-500">
+                          Private scanner for executives · drive verified setups directly to Premium
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void onUpdatePreferences({ enabled: !preferences.enabled })}
+                        className={`px-3 py-1 rounded-md font-semibold text-xs transition cursor-pointer shrink-0 ${
+                          preferences.enabled
+                            ? "bg-dpx-teal text-black"
+                            : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300"
+                        }`}
+                      >
+                        {preferences.enabled ? "Active" : "Paused"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                          Auto-Scan Cadence
+                        </label>
+                        <div className="grid grid-cols-3 gap-1">
+                          {[10, 12, 15].map((mins) => (
+                            <button
+                              key={mins}
+                              type="button"
+                              onClick={() => void onUpdatePreferences({ intervalMinutes: mins })}
+                              className={`py-1.5 rounded-md font-mono text-[11px] font-semibold border transition cursor-pointer ${
+                                preferences.intervalMinutes === mins
+                                  ? "border-dpx-teal bg-dpx-teal/10 text-dpx-teal"
+                                  : "border-dpx-border text-neutral-600 dark:text-neutral-400"
+                              }`}
+                            >
+                              {mins}m
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                          Min Conviction ({preferences.minConfidence}%)
+                        </label>
+                        <div className="grid grid-cols-3 gap-1">
+                          {[80, 85, 90].map((conf) => (
+                            <button
+                              key={conf}
+                              type="button"
+                              onClick={() => void onUpdatePreferences({ minConfidence: conf })}
+                              className={`py-1.5 rounded-md font-mono text-[11px] font-semibold border transition cursor-pointer ${
+                                preferences.minConfidence === conf
+                                  ? "border-dpx-teal bg-dpx-teal/10 text-dpx-teal"
+                                  : "border-dpx-border text-neutral-600 dark:text-neutral-400"
+                              }`}
+                            >
+                              {conf}%+
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                        Monitored Markets
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {["Crypto", "Forex", "Stocks"].map((m) => {
+                          const active = preferences.markets.includes(m);
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => toggleMarket(m)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                                active
+                                  ? "border-dpx-teal bg-dpx-teal/10 text-dpx-teal"
+                                  : "border-dpx-border text-neutral-500"
+                              }`}
+                            >
+                              {active ? "✓ " : ""}
+                              {m}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {userNotificationSettings && onUpdateUserNotificationSettings && (
+                  <div className="space-y-2">
+                    <div className="font-semibold text-neutral-950 dark:text-white">
+                      Platform Alert Categories
+                    </div>
+                    <div className="space-y-1.5">
+                      {appCategoryToggles.map((item) => {
+                        const checked = Boolean(userNotificationSettings[item.key]);
+                        return (
+                          <label
+                            key={item.key}
+                            className="flex items-center justify-between gap-2 py-1 cursor-pointer"
+                          >
+                            <span className="text-[11px] text-neutral-700 dark:text-neutral-300">
+                              {item.label}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                void onUpdateUserNotificationSettings({
+                                  [item.key]: e.target.checked,
+                                })
+                              }
+                              className="accent-[#17C6B8] w-4 h-4 cursor-pointer"
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-dpx-border">
+                  {browserPermission !== "granted" ? (
+                    <button
+                      type="button"
+                      onClick={() => void requestBrowserPush()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-dpx-border text-[11px] font-medium text-neutral-800 dark:text-neutral-200 hover:border-dpx-teal cursor-pointer"
+                    >
+                      <BellRing className="w-3.5 h-3.5 text-dpx-teal" />
+                      Enable Browser Alerts
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                      <Check className="w-3.5 h-3.5" />
+                      Desktop Push Enabled
+                    </span>
+                  )}
+
+                  {preferences && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextVal = !preferences.emailAlertsEnabled;
+                        void onUpdatePreferences({ emailAlertsEnabled: nextVal });
+                        if (onUpdateUserNotificationSettings) {
+                          void onUpdateUserNotificationSettings({ emailAlerts: nextVal });
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer ${
+                        preferences.emailAlertsEnabled
+                          ? "border-dpx-teal bg-dpx-teal/10 text-dpx-teal"
+                          : "border-dpx-border text-neutral-600 dark:text-neutral-400"
+                      }`}
+                      title={
+                        hasResendEmail
+                          ? "Send alert emails to your account email"
+                          : "Requires RESEND_API_KEY in Secrets"
+                      }
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      Email Alerts: {preferences.emailAlertsEnabled ? "On" : "Off"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Filter & Bulk Actions Bar */}
+            <div className="px-4 sm:px-5 py-2.5 border-b border-dpx-border flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-1 overflow-x-auto">
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "unread", label: `Unread (${unreadCount})` },
+                    { id: "signals", label: "Signals" },
+                    { id: "social", label: "Social & DMs" },
+                    { id: "updates", label: "Updates" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition ${
+                      filter === tab.id
+                        ? "bg-neutral-950 text-white dark:bg-[#171C24] dark:text-dpx-teal"
+                        : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-[#141820]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void onMarkAllRead()}
+                    className="text-[11px] font-medium text-dpx-teal hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    Mark read
+                  </button>
+                )}
+                {visibleNotifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void onClearAll()}
+                    className="p-1 text-neutral-400 hover:text-rose-500 cursor-pointer"
+                    title="Clear all notifications"
+                    aria-label="Clear all notifications"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 )}
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={scanning}
-              onClick={() => void onScanNow()}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 dark:bg-emerald-500 text-white dark:text-black text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              {scanning ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Scanning...
-                </>
+            {actionError && (
+              <div className="mx-4 mt-3 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+                {actionError}
+              </div>
+            )}
+
+            {/* Notifications List (Hairline-Divided Feed) */}
+            <div className="flex-1 overflow-y-auto divide-y divide-dpx-border">
+              {filteredNotifications.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center px-6 py-12 space-y-2.5">
+                  <Bell className="w-6 h-6 text-neutral-400" />
+                  <div className="text-sm font-semibold text-neutral-950 dark:text-white">
+                    {filter === "unread" ? "All caught up" : "No notifications yet"}
+                  </div>
+                  <p className="text-xs text-neutral-500 dark:text-dpx-muted max-w-xs leading-relaxed">
+                    {isAdmin
+                      ? "Published signal drops, student replies, DMs, and private Admin AI Radar scans will appear here."
+                      : "You will be notified here whenever a new signal drops in Signals, an announcement is posted, or someone replies or messages you."}
+                  </p>
+                </div>
               ) : (
-                <>
-                  <Radar className="w-3.5 h-3.5" />
-                  Scan Live Now
-                </>
-              )}
-            </button>
-          </div>
-        )}
+                filteredNotifications.map((n) => {
+                  const isTrade = isTradeCardKind(n.kind);
+                  const isRadar = isAdmin && isAdminRadarNotification(n);
+                  const meta = getKindMeta(n);
+                  const isLockedPremium = n.entryZone === "DPX Premium Required";
+                  const publishedId = n.radarAnalysisSnapshot?.publishedSignalId;
+                  const publishedTier = n.radarAnalysisSnapshot?.publishedTier;
 
-        {/* Collapsible Notification Preferences (+ Admin AI Radar controls for Admins only) */}
-        {settingsOpen && (
-          <div className="px-4 sm:px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-100/70 dark:bg-black space-y-3.5 text-xs max-h-[55vh] overflow-y-auto">
-            {isAdmin && preferences && (
-              <div className="space-y-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-neutral-950 dark:text-white">
-                      Admin AI Market Radar
-                    </div>
-                    <div className="text-[11px] text-neutral-500">
-                      Private scanner for executives only (never visible to students)
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void onUpdatePreferences({ enabled: !preferences.enabled })}
-                    className={`px-3 py-1.5 rounded-lg font-semibold text-xs transition cursor-pointer shrink-0 ${
-                      preferences.enabled
-                        ? "bg-emerald-500 text-black"
-                        : "bg-neutral-300 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300"
-                    }`}
-                  >
-                    {preferences.enabled ? "Active" : "Paused"}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                      Auto-Scan Cadence
-                    </label>
-                    <div className="grid grid-cols-3 gap-1">
-                      {[10, 12, 15].map((mins) => (
-                        <button
-                          key={mins}
-                          type="button"
-                          onClick={() => void onUpdatePreferences({ intervalMinutes: mins })}
-                          className={`py-1.5 rounded-md font-mono text-[11px] font-semibold border transition cursor-pointer ${
-                            preferences.intervalMinutes === mins
-                              ? "border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                              : "border-neutral-300 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400"
-                          }`}
-                        >
-                          {mins}m
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                      Min Conviction ({preferences.minConfidence}%)
-                    </label>
-                    <div className="grid grid-cols-3 gap-1">
-                      {[80, 85, 90].map((conf) => (
-                        <button
-                          key={conf}
-                          type="button"
-                          onClick={() => void onUpdatePreferences({ minConfidence: conf })}
-                          className={`py-1.5 rounded-md font-mono text-[11px] font-semibold border transition cursor-pointer ${
-                            preferences.minConfidence === conf
-                              ? "border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                              : "border-neutral-300 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400"
-                          }`}
-                        >
-                          {conf}%+
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                    Monitored Markets
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {["Crypto", "Forex", "Stocks"].map((m) => {
-                      const active = preferences.markets.includes(m);
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => toggleMarket(m)}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
-                            active
-                              ? "border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                              : "border-neutral-300 dark:border-neutral-800 text-neutral-500"
-                          }`}
-                        >
-                          {active ? "✓ " : ""}
-                          {m}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {userNotificationSettings && onUpdateUserNotificationSettings && (
-              <div className="space-y-2">
-                <div className="font-semibold text-neutral-950 dark:text-white">
-                  Platform Alert Categories
-                </div>
-                <div className="space-y-1.5">
-                  {appCategoryToggles.map((item) => {
-                    const checked = Boolean(userNotificationSettings[item.key]);
-                    return (
-                      <label
-                        key={item.key}
-                        className="flex items-center justify-between gap-2 py-1 cursor-pointer"
-                      >
-                        <span className="text-[11px] text-neutral-700 dark:text-neutral-300">
-                          {item.label}
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) =>
-                            void onUpdateUserNotificationSettings({
-                              [item.key]: e.target.checked,
-                            })
-                          }
-                          className="accent-emerald-500 w-4 h-4 cursor-pointer"
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
-              {browserPermission !== "granted" ? (
-                <button
-                  type="button"
-                  onClick={() => void requestBrowserPush()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-[11px] font-medium text-neutral-800 dark:text-neutral-200 hover:bg-white dark:hover:bg-neutral-900 cursor-pointer"
-                >
-                  <BellRing className="w-3.5 h-3.5 text-emerald-500" />
-                  Enable Browser Alerts
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                  <Check className="w-3.5 h-3.5" />
-                  Desktop Push Enabled
-                </span>
-              )}
-
-              {preferences && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextVal = !preferences.emailAlertsEnabled;
-                    void onUpdatePreferences({ emailAlertsEnabled: nextVal });
-                    if (onUpdateUserNotificationSettings) {
-                      void onUpdateUserNotificationSettings({ emailAlerts: nextVal });
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
-                    preferences.emailAlertsEnabled
-                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                      : "border-neutral-300 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400"
-                  }`}
-                  title={
-                    hasResendEmail
-                      ? "Send alert emails to your account email"
-                      : "Requires RESEND_API_KEY in Secrets"
-                  }
-                >
-                  <Mail className="w-3.5 h-3.5" />
-                  Email Alerts: {preferences.emailAlertsEnabled ? "On" : "Off"}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Filter & Bulk Actions Bar */}
-        <div className="px-4 sm:px-5 py-2.5 border-b border-neutral-200 dark:border-neutral-900 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 overflow-x-auto">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "unread", label: `Unread (${unreadCount})` },
-                { id: "signals", label: "Signals" },
-                { id: "social", label: "Social & DMs" },
-                { id: "updates", label: "Updates" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition ${
-                  filter === tab.id
-                    ? "bg-neutral-950 text-white dark:bg-neutral-800 dark:text-emerald-400"
-                    : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={() => void onMarkAllRead()}
-                className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                <CheckCheck className="w-3.5 h-3.5" />
-                Mark read
-              </button>
-            )}
-            {visibleNotifications.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void onClearAll()}
-                className="p-1 text-neutral-400 hover:text-rose-500 cursor-pointer"
-                title="Clear all notifications"
-                aria-label="Clear all notifications"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Notifications List */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {filteredNotifications.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center px-6 py-12 space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 flex items-center justify-center">
-                <Bell className="w-5 h-5 text-neutral-400" />
-              </div>
-              <div className="space-y-1">
-                <div className="text-sm font-semibold text-neutral-950 dark:text-white">
-                  {filter === "unread" ? "All caught up" : "No notifications yet"}
-                </div>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-xs leading-relaxed">
-                  {isAdmin
-                    ? "Published signal drops, student replies, DMs, and private Admin AI Radar scans will appear here."
-                    : "You will be notified here whenever a new signal drops in Signals, an announcement is posted, or someone replies or messages you."}
-                </p>
-              </div>
-            </div>
-          ) : (
-            filteredNotifications.map((n) => {
-              const isTrade = isTradeCardKind(n.kind);
-              const meta = getKindMeta(n);
-              const isLockedPremium = n.entryZone === "DPX Premium Required";
-
-              return (
-                <div
-                  key={n.id}
-                  className={`rounded-xl border p-3.5 space-y-2.5 transition ${
-                    n.isRead
-                      ? "border-neutral-200 dark:border-neutral-800/80 bg-white dark:bg-[#0E1014]/70 opacity-85"
-                      : "border-emerald-500/40 dark:border-emerald-500/35 bg-white dark:bg-[#0E1014] shadow-xs"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold ${meta.badgeClass}`}
-                      >
-                        {renderNotifIcon(n)}
-                        {meta.label}
-                      </span>
-
-                      {isTrade && n.symbol && (
-                        <span className="font-mono text-xs font-bold text-neutral-950 dark:text-white">
-                          {n.symbol}
-                          {n.timeframe ? ` · ${n.timeframe.toUpperCase()}` : ""}
-                        </span>
-                      )}
-
-                      {isTrade && n.confidenceScore > 0 && (
-                        <span className="font-mono text-[11px] text-neutral-500 tabular-nums">
-                          {n.confidenceScore}%
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11px] text-neutral-400">
-                        {formatRelativeTime(n.createdAt)}
-                      </span>
-                      {!n.isRead && (
-                        <button
-                          type="button"
-                          onClick={() => void onMarkRead(n.id, true)}
-                          className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-900 text-emerald-500 cursor-pointer"
-                          title="Mark as read"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void onDeleteNotification(n.id)}
-                        className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-900 text-neutral-400 hover:text-rose-500 cursor-pointer"
-                        title="Dismiss"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="text-xs font-semibold text-neutral-950 dark:text-white">
-                      {n.title}
-                    </div>
-                    <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5 leading-relaxed">
-                      {n.message}
-                    </p>
-                  </div>
-
-                  {isTrade && !isLockedPremium && (n.entryZone || n.stopLoss || n.takeProfit) && (
-                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-black px-2.5 py-2 text-[11px] font-mono">
-                      <div>
-                        <div className="text-[10px] text-neutral-500">ENTRY</div>
-                        <div className="text-neutral-900 dark:text-neutral-200 truncate">
-                          {n.entryZone || "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-neutral-500">STOP LOSS</div>
-                        <div className="text-rose-600 dark:text-rose-400 truncate">
-                          {n.stopLoss || "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-neutral-500">
-                          TARGET{n.riskRewardRatio ? ` (${n.riskRewardRatio}R)` : ""}
-                        </div>
-                        <div className="text-emerald-600 dark:text-emerald-400 truncate">
-                          {n.takeProfit || "—"}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {n.aiReasoning && (
-                    <div className="text-[11px] text-neutral-600 dark:text-neutral-400 bg-neutral-100/80 dark:bg-neutral-900/60 rounded-lg px-2.5 py-2 leading-relaxed">
-                      {n.aiReasoning}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span className="text-[10px] font-mono text-neutral-400 truncate max-w-[180px]">
-                      {n.source || "DPX Platform"}
-                    </span>
-
-                    <div className="flex items-center gap-1.5">
-                      {(n.action === "BUY" || n.action === "SELL") &&
-                        n.kind !== "outcome_update" &&
-                        !isLockedPremium && (
-                          <button
-                            type="button"
-                            disabled={loggedIds[n.id] || loggingId === n.id}
-                            onClick={() => void handleLog(n)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-700 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-60 cursor-pointer"
-                          >
-                            {loggedIds[n.id] ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-500" />
-                                Logged
-                              </>
-                            ) : loggingId === n.id ? (
-                              <>
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                                Logging...
-                              </>
-                            ) : (
-                              <>
-                                <BookmarkPlus className="w-3 h-3 text-emerald-500" />
-                                Log Trade
-                              </>
-                            )}
-                          </button>
-                        )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
+                  return (
+                    <div
+                      key={n.id}
+                      onClick={() => {
+                        if (isRadar) {
+                          void handleOpenRadarOverview(n, false);
+                        } else {
                           if (!n.isRead) void onMarkRead(n.id, true);
                           onNavigateToNotification(n);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-950 dark:bg-emerald-500/15 dark:border dark:border-emerald-500/30 text-white dark:text-emerald-300 text-[11px] font-semibold hover:opacity-90 cursor-pointer"
+                        }
+                      }}
+                      className={`px-4 sm:px-5 py-3.5 space-y-2.5 transition cursor-pointer ${
+                        n.isRead
+                          ? "hover:bg-neutral-50/70 dark:hover:bg-[#11151B]/60"
+                          : "bg-dpx-teal/[0.04] hover:bg-dpx-teal/[0.07]"
+                      }`}
+                    >
+                      {/* Unboxed Metadata Row */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                          {!n.isRead && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-dpx-teal shrink-0" />
+                          )}
+                          <span className={`font-semibold inline-flex items-center gap-1 ${meta.accentText}`}>
+                            {renderNotifIcon(n)}
+                            <span>{meta.label}</span>
+                          </span>
+                          {isTrade && n.symbol && (
+                            <>
+                              <span className="text-neutral-300 dark:text-neutral-700">·</span>
+                              <span className="font-mono font-bold text-neutral-950 dark:text-white">
+                                {n.symbol}
+                                {n.timeframe ? ` ${n.timeframe.toUpperCase()}` : ""}
+                              </span>
+                            </>
+                          )}
+                          {isTrade && n.confidenceScore > 0 && (
+                            <>
+                              <span className="text-neutral-300 dark:text-neutral-700">·</span>
+                              <span className="font-mono text-neutral-500 tabular-nums">
+                                {n.confidenceScore}%
+                              </span>
+                            </>
+                          )}
+                          {publishedId && (
+                            <>
+                              <span className="text-neutral-300 dark:text-neutral-700">·</span>
+                              <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                                Sent ({publishedTier === "free" ? "Free" : "Premium"})
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <div
+                          className="flex items-center gap-1.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span className="text-[11px] font-mono tabular-nums text-neutral-400">
+                            {formatRelativeTime(n.createdAt)}
+                          </span>
+                          {!n.isRead && (
+                            <button
+                              type="button"
+                              onClick={() => void onMarkRead(n.id, true)}
+                              className="p-1 rounded hover:bg-neutral-200/60 dark:hover:bg-[#171C24] text-dpx-teal cursor-pointer"
+                              title="Mark as read"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteNotification(n.id)}
+                            className="p-1 rounded hover:bg-neutral-200/60 dark:hover:bg-[#171C24] text-neutral-400 hover:text-rose-500 cursor-pointer"
+                            title="Dismiss"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-xs font-semibold text-neutral-950 dark:text-white">
+                          {n.title}
+                        </div>
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5 leading-relaxed">
+                          {n.message}
+                        </p>
+                      </div>
+
+                      {isTrade && !isLockedPremium && (n.entryZone || n.stopLoss || n.takeProfit) && (
+                        <div className="grid grid-cols-3 divide-x divide-dpx-border rounded-md border border-dpx-border bg-dpx-bg text-[11px] font-mono tabular-nums">
+                          <div className="px-2.5 py-1.5">
+                            <div className="text-[10px] font-sans text-neutral-500">Entry</div>
+                            <div className="text-neutral-900 dark:text-neutral-200 truncate">
+                              {n.entryZone || "—"}
+                            </div>
+                          </div>
+                          <div className="px-2.5 py-1.5">
+                            <div className="text-[10px] font-sans text-neutral-500">Stop Loss</div>
+                            <div className="text-rose-600 dark:text-rose-400 truncate">
+                              {n.stopLoss || "—"}
+                            </div>
+                          </div>
+                          <div className="px-2.5 py-1.5">
+                            <div className="text-[10px] font-sans text-neutral-500">
+                              TP1{n.riskRewardRatio ? ` (${n.riskRewardRatio}R)` : ""}
+                            </div>
+                            <div className="text-emerald-600 dark:text-emerald-400 truncate">
+                              {n.takeProfit || "—"}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {n.aiReasoning && (
+                        <p className="text-[11px] text-neutral-600 dark:text-neutral-400 leading-relaxed line-clamp-2">
+                          {n.aiReasoning}
+                        </p>
+                      )}
+
+                      {/* Action Footer */}
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2 pt-0.5"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Compass className="w-3 h-3" />
-                        {meta.ctaLabel}
-                      </button>
+                        <span className="text-[10px] font-mono text-neutral-400 truncate max-w-[160px]">
+                          {n.source || "DPX Platform"}
+                        </span>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isRadar ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenRadarOverview(n, false)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-dpx-border text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:border-dpx-teal cursor-pointer"
+                              >
+                                <Compass className="w-3 h-3 text-dpx-teal" />
+                                <span>Scan Overview</span>
+                              </button>
+
+                              {onPublishRadarSignal && !publishedId && (
+                                <button
+                                  type="button"
+                                  disabled={publishingId === n.id}
+                                  onClick={() => void handleSendSignalFromRadar(n, "premium")}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dpx-teal text-black text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {publishingId === n.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Send className="w-3 h-3" />
+                                  )}
+                                  <span>Send to Premium</span>
+                                </button>
+                              )}
+
+                              {publishedId && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onNavigateToNotification({
+                                      ...n,
+                                      targetTab: "signals",
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>View Signal</span>
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              {(n.action === "BUY" || n.action === "SELL") &&
+                                n.kind !== "outcome_update" &&
+                                !isLockedPremium && (
+                                  <button
+                                    type="button"
+                                    disabled={loggedIds[n.id] || loggingId === n.id}
+                                    onClick={() => void handleLog(n)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-dpx-border text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:border-dpx-teal disabled:opacity-60 cursor-pointer"
+                                  >
+                                    {loggedIds[n.id] ? (
+                                      <>
+                                        <Check className="w-3 h-3 text-emerald-500" />
+                                        <span>Logged</span>
+                                      </>
+                                    ) : loggingId === n.id ? (
+                                      <>
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                        <span>Logging...</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <BookmarkPlus className="w-3 h-3 text-dpx-teal" />
+                                        <span>Log Trade</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!n.isRead) void onMarkRead(n.id, true);
+                                  onNavigateToNotification(n);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-dpx-border hover:border-dpx-teal text-neutral-800 dark:text-neutral-200 text-[11px] font-semibold cursor-pointer"
+                              >
+                                <span>{meta.ctaLabel}</span>
+                                <ArrowUpRight className="w-3 h-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
       </aside>
     </div>
   );
