@@ -136,11 +136,22 @@ export const App: React.FC = () => {
     courseId?: string;
     threadId?: string;
     memberId?: string;
+    signalId?: string;
+    subtab?: string;
+    journalEntryId?: string;
   }>({});
   const [navHistory, setNavHistory] = useState<
     Array<{
       tab: PlatformViewTab;
-      context: { spaceId?: string; courseId?: string; threadId?: string; memberId?: string };
+      context: {
+        spaceId?: string;
+        courseId?: string;
+        threadId?: string;
+        memberId?: string;
+        signalId?: string;
+        subtab?: string;
+        journalEntryId?: string;
+      };
     }>
   >([]);
 
@@ -606,7 +617,15 @@ export const App: React.FC = () => {
 
   const handleNavigate = (
     tab: PlatformViewTab,
-    context?: { spaceId?: string; courseId?: string; threadId?: string; memberId?: string }
+    context?: {
+      spaceId?: string;
+      courseId?: string;
+      threadId?: string;
+      memberId?: string;
+      signalId?: string;
+      subtab?: string;
+      journalEntryId?: string;
+    }
   ) => {
     if (tab === "admin" && !isClientStaffRole(user?.role)) {
       setNav("home");
@@ -952,6 +971,55 @@ export const App: React.FC = () => {
       })
     );
     return { signalId: data.signal.id, tier: data.signal.tier };
+  };
+
+  const handleClosePositionFromAlert = async (n: TradeNotification) => {
+    if (!isClientExecutiveAdmin(user?.role)) return;
+    if (n.targetContext?.signalId) {
+      const { ok, data } = await fetchJsonWithWarmup<{
+        signal?: { id: string };
+        detail?: string;
+      }>(
+        `/api/admin/signals/${encodeURIComponent(n.targetContext.signalId)}/close-and-learn`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            outcomeStatus: "INVALIDATED",
+            closeReason: n.message || n.aiReasoning || "Admin closed deviating position.",
+            notifId: n.id,
+          }),
+        }
+      );
+      if (!ok) {
+        throw new Error(data?.detail || "Failed to close deviating signal.");
+      }
+      window.dispatchEvent(
+        new CustomEvent("dpx:platform-event", {
+          detail: { type: "signal:updated", signalId: n.targetContext.signalId, action: "updated" },
+        })
+      );
+    } else if (n.targetContext?.journalEntryId) {
+      const { ok, data } = await fetchJsonWithWarmup<{ detail?: string }>(
+        `/api/journal/${encodeURIComponent(n.targetContext.journalEntryId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            outcome: "LOST",
+            closeReason: n.message || n.aiReasoning || "Admin closed deviating journal position.",
+          }),
+        }
+      );
+      if (!ok) {
+        throw new Error(data?.detail || "Failed to close deviating journal trade.");
+      }
+      await loadJournal();
+    }
+    if (!n.isRead) {
+      await handleMarkNotifRead(n.id, true);
+    }
+    await loadMemories();
   };
 
   const handleCustomizeRadarSignal = (
@@ -1367,12 +1435,14 @@ export const App: React.FC = () => {
           onFetchRadarOverview={isExec ? handleFetchRadarOverview : undefined}
           onPublishRadarSignal={isExec ? handlePublishRadarSignal : undefined}
           onCustomizeRadarSignal={isExec ? handleCustomizeRadarSignal : undefined}
+          onClosePositionFromAlert={isExec ? handleClosePositionFromAlert : undefined}
         />
 
         <NotificationToast
           notification={toastNotif}
           onDismiss={() => setToastNotif(null)}
           onOpen={handleNavigateFromNotification}
+          onClosePositionFromAlert={isExec ? handleClosePositionFromAlert : undefined}
         />
 
         {/* Active View Content */}
@@ -1557,6 +1627,7 @@ export const App: React.FC = () => {
               onFullRestore={() => reloadAllState()}
               onOpenAiModal={() => setAiModalOpen(true)}
               onOpenNotifDrawer={() => setNotifDrawerOpen(true)}
+              navContext={navContext}
               onNavigate={handleNavigate}
             />
           )}

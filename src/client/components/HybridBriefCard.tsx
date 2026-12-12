@@ -1,13 +1,16 @@
 import React, { useState } from "react";
 import { BookmarkCheck, BookmarkPlus, Radio } from "lucide-react";
 import { AdminSignalDraft, buildSignalDraftFromBrief } from "../signalExtractor";
-import { ConfluenceReport, HybridBrief } from "../types";
+import { AnnotatedChartResult, ConfluenceReport, HybridBrief, IctAnalysisReport } from "../types";
+import { FundamentalContextSection, VerifiedAnnotatedMarketChart } from "./AnnotatedChartPanel";
 import { MarketPriceChart } from "./PriceChart";
 
 interface HybridBriefCardProps {
   brief: HybridBrief;
   quant?: ConfluenceReport;
   htfQuant?: ConfluenceReport;
+  annotatedChart?: AnnotatedChartResult | null;
+  ictReport?: IctAnalysisReport | null;
   accountBalance: number;
   onLogToJournal: (brief: HybridBrief, quant?: ConfluenceReport) => Promise<void>;
   onAddToSignal?: (draft: AdminSignalDraft) => void;
@@ -33,6 +36,8 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
   brief,
   quant,
   htfQuant,
+  annotatedChart,
+  ictReport,
   accountBalance,
   onLogToJournal,
   onAddToSignal,
@@ -216,7 +221,27 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
             </div>
           </div>
 
-          <MarketPriceChart quant={quant} />
+          <VerifiedAnnotatedMarketChart
+            annotatedChart={annotatedChart}
+            ictReport={ictReport}
+            quant={quant}
+            fallbackChart={<MarketPriceChart quant={quant} />}
+          />
+        </div>
+      )}
+
+      {!quant && (annotatedChart || ictReport) && (
+        <div className="p-4">
+          <VerifiedAnnotatedMarketChart
+            annotatedChart={annotatedChart}
+            ictReport={ictReport}
+          />
+        </div>
+      )}
+
+      {brief.fundamentalContext && (
+        <div className="p-4">
+          <FundamentalContextSection context={brief.fundamentalContext} />
         </div>
       )}
 

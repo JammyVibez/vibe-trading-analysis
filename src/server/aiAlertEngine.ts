@@ -18,6 +18,7 @@ import {
   updateAlertPreferences,
 } from "./journalStore.js";
 import { isExecutiveAdminRole } from "./rbac.js";
+import { formatMistakeGuardrailsForPrompt } from "./mistakeLearning.js";
 
 const MARKET_UNIVERSE: Record<"crypto" | "forex" | "stocks", string[]> = {
   crypto: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT"],
@@ -345,7 +346,7 @@ export async function runAutonomousAiMarketScanForUser(
       prefs: getAlertPreferences(),
       profile: getCurrentUserProfile(),
       wallet: getWalletSummary(),
-      memories: listMemories().slice(0, 6),
+      memories: listMemories().slice(0, 12),
     }));
 
     const { prefs, profile, wallet, memories } = contextSnapshot;
@@ -436,9 +437,10 @@ export async function runAutonomousAiMarketScanForUser(
         });
 
         const memoryNote =
-          memories.length > 0
+          formatMistakeGuardrailsForPrompt(memories) ||
+          (memories.length > 0
             ? memories.map((m) => `- [${m.symbol}] ${m.title}: ${m.lesson}`).join("\n")
-            : "None logged yet.";
+            : "None logged yet.");
 
         const prompt = [
           `You are DPX Autonomous AI Market Radar inspecting LIVE market data for a trader with $${balance.toFixed(2)} ${currency} capital (${riskPct}% risk/trade).`,

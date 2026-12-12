@@ -12,6 +12,7 @@ import {
 } from "./journalStore.js";
 import { fetchMarketOHLCV, OHLCVBar } from "./marketData.js";
 import { marketStreamManager } from "./marketStream.js";
+import { classifyMistakeTag } from "./mistakeLearning.js";
 
 export interface ParsedSetupLevels {
   entryMin: number;
@@ -339,9 +340,11 @@ export async function checkAllOpenJournalSetups(): Promise<AutoTrackSummary> {
       lesson: `${entry.action} setup (${entry.entryZone}, SL ${entry.stopLoss}, TP ${entry.takeProfit}) resolved as ${evaluation.outcome} at ${evaluation.hitPrice} (${evaluation.hitDate}). ${entry.notes || ""}`.trim(),
       mistakeTag:
         evaluation.outcome === "LOST"
-          ? !entry.aligned
-            ? "visual_quant_conflict"
-            : "auto_sl_hit"
+          ? classifyMistakeTag({
+              aligned: entry.aligned,
+              note: `${evaluation.reason} ${entry.notes || ""}`,
+              outcome: evaluation.outcome,
+            })
           : undefined,
       sourceType: "journal_review",
       sourceRefId: entry.id,

@@ -61,6 +61,8 @@ export interface ChatTurn {
   sources?: Array<{ title: string; uri: string }>;
   walletUpdate?: any;
   screenshotReport?: any;
+  annotatedChart?: any;
+  ictReport?: any;
   imageDataUrl?: string;
   toolsUsed?: string[];
   providerMeta?: {
@@ -306,7 +308,8 @@ export type NotificationKind =
   | "direct_message"
   | "academy"
   | "economic_alert"
-  | "breaking_news";
+  | "breaking_news"
+  | "trade_exit_alert";
 
 export interface RadarScannedAnalysisSnapshot {
   symbol: string;
@@ -3837,13 +3840,28 @@ export function buildCrossSessionLearningContext(params?: {
     `WALLET & READINESS: Balance $${wallet.balance.toFixed(2)} (Start $${wallet.startingBalance.toFixed(2)}, Peak $${wallet.peakBalance.toFixed(2)}) | Target ${riskPct}% Risk = $${maxRiskUsd.toFixed(2)} (ALWAYS calibrate sizing to $${wallet.balance.toFixed(2)}) | Net P&L: ${wallet.netPnlUsd >= 0 ? "+" : ""}$${wallet.netPnlUsd.toFixed(2)} (${wallet.netReturnPct >= 0 ? "+" : ""}${wallet.netReturnPct}%) | MaxDD ${wallet.maxDrawdownPct}% | Streak ${wallet.consecutiveLosses}L | Readiness: ${readiness.verdict} (${readiness.score}/100) — ${readiness.headline}`
   );
 
-  if (rankedMemories.length > 0) {
+  const mistakeMemories = rankedMemories.filter((m) => m.category === "mistake_lesson");
+  const otherMemories = rankedMemories.filter((m) => m.category !== "mistake_lesson");
+
+  if (mistakeMemories.length > 0) {
     sections.push(
-      `LEARNED MEMORIES (${rankedMemories.length}):\n` +
-        rankedMemories
+      `PAST MISTAKES TO AVOID (DO NOT REPEAT THESE ERRORS — ${mistakeMemories.length}):\n` +
+        mistakeMemories
           .map(
             (m) =>
-              `- [${m.category.toUpperCase()} | ${m.symbol} ${m.timeframe} | P${m.importance}] ${m.title}: ${m.lesson.slice(0, 220)}${m.mistakeTag ? ` (${m.mistakeTag})` : ""}`
+              `- [${m.symbol} ${m.timeframe} | P${m.importance}${m.mistakeTag ? ` | #${m.mistakeTag}` : ""}] ${m.title}: ${m.lesson.slice(0, 260)}`
+          )
+          .join("\n")
+    );
+  }
+
+  if (otherMemories.length > 0) {
+    sections.push(
+      `LEARNED RULES & WINNING PATTERNS (${otherMemories.length}):\n` +
+        otherMemories
+          .map(
+            (m) =>
+              `- [${m.category.toUpperCase()} | ${m.symbol} ${m.timeframe} | P${m.importance}] ${m.title}: ${m.lesson.slice(0, 220)}`
           )
           .join("\n")
     );
@@ -3901,22 +3919,31 @@ async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Pr
   if (!user?.email || user.isBanned) return;
   const wantsEmail = ws.alertPreferences.emailAlertsEnabled || user.notificationSettings?.emailAlerts;
   if (!wantsEmail) return;
-  if (notif.adminOnlyRadar && !isExecutiveAdminRole(user.role)) return;
+  if ((notif.adminOnlyRadar || notif.kind === "trade_exit_alert") && !isExecutiveAdminRole(user.role)) return;
 
   const fromAddr = (process.env.EMAIL_FROM || "DPX Trading Signals <onboarding@resend.dev>").trim();
   const appUrl = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
   const badgeColor =
-    notif.bias === "Bullish" ? "#10b981" : notif.bias === "Bearish" ? "#f43f5e" : "#17C6B8";
+    notif.kind === "trade_exit_alert"
+      ? "#f43f5e"
+      : notif.bias === "Bullish"
+        ? "#10b981"
+        : notif.bias === "Bearish"
+          ? "#f43f5e"
+          : "#17C6B8";
 
-  const headerTag = notif.adminOnlyRadar
-    ? `DPX AI Market Radar · ${notif.bias} ${notif.action}`
-    : notif.kind === "economic_alert"
-      ? `DPX Economic Event Alert · ${notif.symbol} ${notif.timeframe}`
-      : notif.kind === "breaking_news"
-        ? `DPX Breaking Market News · ${notif.symbol}`
-        : notif.kind === "signal_drop" || notif.kind === "outcome_update" || notif.kind === "trade_signal"
-          ? `DPX Signal Alert · ${notif.symbol} ${notif.timeframe}`
-          : `DPX Platform Notification`;
+  const headerTag =
+    notif.kind === "trade_exit_alert"
+      ? `DPX Close Position Alert · ${notif.symbol} ${notif.timeframe}`
+      : notif.adminOnlyRadar
+        ? `DPX AI Market Radar · ${notif.bias} ${notif.action}`
+        : notif.kind === "economic_alert"
+          ? `DPX Economic Event Alert · ${notif.symbol} ${notif.timeframe}`
+          : notif.kind === "breaking_news"
+            ? `DPX Breaking Market News · ${notif.symbol}`
+            : notif.kind === "signal_drop" || notif.kind === "outcome_update" || notif.kind === "trade_signal"
+              ? `DPX Signal Alert · ${notif.symbol} ${notif.timeframe}`
+              : `DPX Platform Notification`;
 
   const html = `
     <div style="font-family:system-ui,-apple-system,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#0a0a0a;color:#f5f5f5;border-radius:12px;border:1px solid #262626">

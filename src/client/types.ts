@@ -198,6 +198,59 @@ export interface HybridBrief {
   riskNotes: string;
   teachingNote: string;
   summary: string;
+  fundamentalContext?: FundamentalContextSnapshot | null;
+}
+
+export interface FundamentalNewsHeadline {
+  title: string;
+  sourceName: string;
+  category: string;
+  publishedAt: string;
+  url: string;
+  isBreaking: boolean;
+  summary: string;
+}
+
+export interface FundamentalCalendarHighlight {
+  id: string;
+  title: string;
+  currency: string;
+  category: string;
+  impact: string;
+  status: string;
+  scheduledAtUtc: string;
+  previousValue?: string;
+  forecastValue?: string;
+  actualValue?: string;
+  actualVerified: boolean;
+  surpriseSummary: string;
+  minutesFromNow: number | null;
+}
+
+export interface FundamentalContextSnapshot {
+  symbol: string;
+  assetCategory: "Crypto" | "Forex" | "Gold" | "Indices" | "Stocks";
+  relatedCurrencies: string[];
+  dataFreshness: "live" | "delayed" | "unavailable";
+  lastSyncedAt?: string;
+  staleOrUnavailableNote?: string;
+  highImpactCautionActive: boolean;
+  highImpactCautionReason: string | null;
+  relevantNews: FundamentalNewsHeadline[];
+  upcomingOrRecentEvents: FundamentalCalendarHighlight[];
+  verifiedFactsSummary: string[];
+  fundamentalInterpretationNote: string;
+}
+
+export interface AnnotatedChartResult {
+  available: boolean;
+  reason?: string;
+  symbol: string;
+  timeframe: string;
+  sourceLabel: string;
+  dataFreshness: string;
+  svgDataUrl: string | null;
+  levelsMarked: Array<{ label: string; price: number; category: string }>;
 }
 
 export interface WatchlistScanItem {
@@ -386,6 +439,8 @@ export interface ChatTurn {
   sources?: GroundedSource[];
   walletUpdate?: WalletUpdateSummary;
   screenshotReport?: ScreenshotAnalysisReport;
+  annotatedChart?: AnnotatedChartResult | null;
+  ictReport?: IctAnalysisReport | null;
   toolsUsed?: string[];
   providerMeta?: {
     providerId: string;
@@ -1172,6 +1227,8 @@ export interface ScreenshotAnalysisReport {
   setup: IctTradeSetup;
   visualAnnotations: VisualAnnotation[];
   verifiedLiveIct: IctAnalysisReport | null;
+  verifiedAnnotatedChart?: AnnotatedChartResult | null;
+  fundamentalContext?: FundamentalContextSnapshot | null;
   screenshotObservations?: string[];
   liveMarketObservations?: string[];
   aiInterpretations?: string[];
@@ -1230,6 +1287,7 @@ export type NotificationKind =
   | "academy"
   | "economic_alert"
   | "breaking_news"
+  | "trade_exit_alert"
   | "system";
 
 export interface RadarScannedAnalysisSnapshot {
@@ -1308,10 +1366,48 @@ export interface TradeNotification {
     courseId?: string;
     threadId?: string;
     memberId?: string;
+    subtab?: string;
+    journalEntryId?: string;
   };
   adminOnlyRadar?: boolean;
   radarAnalysisSnapshot?: RadarScannedAnalysisSnapshot;
   isRead: boolean;
+}
+
+export type PositionHealthStatus = "ON_TRACK" | "CAUTION" | "CLOSE_POSITION";
+export type PositionRecommendedAction = "HOLD" | "TIGHTEN_SL" | "CLOSE_POSITION";
+
+export interface ActivePositionAssessment {
+  id: string;
+  sourceKind: "signal" | "journal";
+  userId?: string;
+  symbol: string;
+  timeframe: string;
+  direction: "BUY" | "SELL";
+  entryMid: number;
+  stopLoss: number;
+  takeProfit1: number | null;
+  invalidationLevel: number | null;
+  livePrice: number;
+  status: PositionHealthStatus;
+  severity: "low" | "warning" | "urgent";
+  recommendedAction: PositionRecommendedAction;
+  adverseRatioToSl: number;
+  unrealizedR: number | null;
+  reasons: string[];
+  closeInstruction: string;
+  mistakeCandidate: string;
+  checkedAt: string;
+}
+
+export interface ActivePositionMonitorSummary {
+  checkedAt: string;
+  activeCount: number;
+  closeCount: number;
+  cautionCount: number;
+  alertsCreated: number;
+  assessments: ActivePositionAssessment[];
+  notifications: TradeNotification[];
 }
 
 export interface AutoAlertPreferences {

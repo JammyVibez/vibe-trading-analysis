@@ -1,0 +1,40 @@
+Build an advanced AI Trading Intelligence Engine for DPX that analyses markets with the depth, discipline, and structured decision-making expected from a professional trader with 15 years of market-analysis experience.
+
+Create the actual backend logic, scripts, and integrations required to make this work. Do not just create a UI or a chatbot that gives generic trading opinions.
+
+The engine must be able to:
+
+1. Live Market Analysis: Analyse real-time market prices, price movements, volume, volatility, and market structure using reliable live data providers.
+
+2. Chart Screenshot Analysis: Allow users to upload screenshots from TradingView, MT5, Exness, or other charting platforms. Use computer vision to interpret the chart, identify the timeframe and instrument where possible, and analyse visible price action.
+
+3. Advanced Technical Analysis: Apply multi-timeframe analysis, ICT, SMC, liquidity sweeps, order blocks, fair value gaps, BOS, CHOCH, support and resistance, trend structure, EMA, RSI, MACD, ATR, VWAP, Fibonacci, and other relevant indicators.
+
+4. Market Research: Research relevant market developments using credible financial news sources, economic calendars, central bank announcements, and important economic data.
+
+5. News and Fundamental Analysis: Understand how news, CPI, NFP, interest-rate decisions, GDP, inflation, and other economic events may affect different instruments. Compare actual results with forecasts and previous figures where available.
+
+6. Short-Term Trade Analysis: Do not focus only on long-term setups. Prioritise:
+   
+   - Scalping opportunities: approximately 10–30 minutes.
+   - Short-term opportunities: approximately 1–4 hours.
+   - Longer-term setups only when market conditions genuinely justify them.
+
+7. Trade Setup Structure: Every valid proposed setup should contain:
+   
+   - Instrument and direction.
+   - Entry price.
+   - One Stop Loss (SL).
+   - Three Take Profit levels (TP1, TP2, TP3).
+   - Timeframe and estimated holding duration.
+   - Technical and fundamental reasoning.
+   - Invalidation conditions.
+   - Risk-to-reward ratio.
+
+8. Professional Decision-Making: Never force a trade. Evaluate the available evidence, identify conflicting signals, account for upcoming news and volatility, and return NO TRADE when conditions are unsuitable.
+
+Use live data rather than invented prices. Clearly identify delayed or unavailable information. Distinguish actual market data from AI interpretation, and never present unverified confidence scores as guaranteed probabilities.
+
+Integrate this engine with DPX's existing AI infrastructure without breaking the current chart vision, ICT/SMC analysis, market data integrations, or other working features.
+
+The final result should behave like a disciplined professional market-analysis assistant, not a generic AI chatbot.

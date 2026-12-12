@@ -7,6 +7,7 @@ import { attachFinalErrorHandler, createApiApp } from "./src/app.js";
 import { runDueAutonomousScans } from "./src/server/aiAlertEngine.js";
 import { startMarketIntelligenceScheduler } from "./src/server/marketIntelligence.js";
 import { checkAllUsersOpenJournalSetups } from "./src/server/outcomeTracker.js";
+import { runScheduledPositionMonitorSweep } from "./src/server/tradePositionMonitor.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, "dist");
@@ -104,6 +105,23 @@ async function startServer() {
 
   // Market Intelligence background news/calendar sync & major release monitor
   startMarketIntelligenceScheduler();
+
+  // Active Placed-Trade Deviation Monitor (checks open Admin signals & journal positions every 90s)
+  const triggerPositionGuard = () => {
+    void runScheduledPositionMonitorSweep()
+      .then((res) => {
+        if (res && res.alertsCreated > 0) {
+          console.log(
+            `[PositionGuard] Flagged ${res.closeCount} deviating position(s) -> sent ${res.alertsCreated} Admin close-position alert(s).`
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn("[PositionGuard] Periodic check warning:", err instanceof Error ? err.message : String(err));
+      });
+  };
+  setTimeout(triggerPositionGuard, 35_000);
+  setInterval(triggerPositionGuard, 90_000);
 }
 
 startServer().catch((err) => {

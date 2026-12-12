@@ -72,7 +72,7 @@ Options:
   --password <pass>       Optional DPX password for login before analysis
   --standalone            Call Gemini Vision API directly using GEMINI_API_KEY
   --gemini-key <key>      Override GEMINI_API_KEY in standalone mode
-  --model <name>          Gemini model in standalone mode (default: gemini-2.5-flash)
+  --model <name>          Gemini model in standalone mode (default: gemini-4-hydrogen)
   --json                  Output raw JSON only
   --out <file>            Save full JSON report to file
   -h, --help              Show this help message
@@ -102,7 +102,7 @@ function parseArgs(argv) {
     password: process.env.DPX_PASSWORD || "",
     standalone: false,
     geminiKey: process.env.GEMINI_API_KEY || "",
-    model: "gemini-2.5-flash",
+    model: "gemini-4-hydrogen",
     jsonOnly: false,
     outFile: "",
     help: false,
@@ -209,7 +209,8 @@ Extra trader note: "${opts.note || "None"}".
 NON-NEGOTIABLE RULES:
 1. NEVER fabricate or hallucinate price numbers that are unreadable in the screenshot. If candles/axes are blurry or truncated, mark screenshotClear = false and action = "NO TRADE".
 2. Evaluate ALL applicable pillars on the chart: Market Structure (BOS/CHoCH/HH/HL/LH/LL), Liquidity Sweeps & Equal Highs/Lows, Order Blocks & Supply/Demand, Fair Value Gaps (FVG), Indicators visible (EMA/RSI/MACD/VWAP/Volume), and Risk-to-Reward.
-3. STRICT 80-100% ACCURACY GATE:
+3. PRIORITIZE SHORT-TERM OPPORTUNITIES (10-30 min or 1-4 hours max on 15m/1h; 4h normal upper limit; label >4h clearly as Long-Term Setup).
+4. STRICT 80-100% ACCURACY GATE:
    - Only emit action = "BUY" or "SELL" if confidenceScore >= 80 AND riskRewardRatio >= 2.0 AND structure + momentum + key POI clearly align without major counter-trend warnings.
    - In ALL other cases (choppy range, conflicting signals, extended move, R:R < 2.0, confidenceScore < 80, unclear chart), you MUST set action = "NO TRADE" and be completely firm: tell the user NOT to take this trade, and state clearly that if they choose to enter anyway it is strictly at their own risk.
 
@@ -228,6 +229,9 @@ Return strictly valid JSON matching this schema:
   "stopLoss": null,
   "takeProfit1": null,
   "takeProfit2": null,
+  "takeProfit3": null,
+  "estimatedDuration": "string",
+  "isLongTermSetup": false,
   "recommendedRiskUsd": 0,
   "firmDecisionMessage": "string",
   "ownRiskWarning": "string",
@@ -388,7 +392,8 @@ function formatTerminalSummary(result) {
     } else {
       lines.push(`Entry Zone:  ${r.entryZone?.low ?? "?"} - ${r.entryZone?.high ?? "?"}`);
       lines.push(`Stop-Loss:   ${r.stopLoss ?? "N/A"}`);
-      lines.push(`Targets:     TP1 ${r.takeProfit1 ?? "N/A"} | TP2 ${r.takeProfit2 ?? "N/A"}`);
+      lines.push(`Targets:     TP1 ${r.takeProfit1 ?? "N/A"} | TP2 ${r.takeProfit2 ?? "N/A"} | TP3 ${r.takeProfit3 ?? "N/A"}`);
+      lines.push(`Duration:    ${r.estimatedDuration || "1–4 hours"}${r.isLongTermSetup ? " [Long-Term Setup]" : ""}`);
       lines.push(`Risk Budget: $${r.recommendedRiskUsd ?? "?"}`);
     }
     if (Array.isArray(r.reasonsFor) && r.reasonsFor.length) {
@@ -429,7 +434,8 @@ function formatTerminalSummary(result) {
       lines.push("    Do NOT trade this setup. Entering anyway is strictly at your own risk.");
     }
     lines.push(`Entry Zone:  ${s.entryZone?.low ?? "N/A"} - ${s.entryZone?.high ?? "N/A"}`);
-    lines.push(`Stop-Loss:   ${s.stopLoss ?? "N/A"} | TP1: ${s.takeProfit1 ?? "N/A"} | TP2: ${s.takeProfit2 ?? "N/A"}`);
+    lines.push(`Stop-Loss:   ${s.stopLoss ?? "N/A"} | TP1: ${s.takeProfit1 ?? "N/A"} | TP2: ${s.takeProfit2 ?? "N/A"} | TP3: ${s.takeProfit3 ?? "N/A"}`);
+    lines.push(`Duration:    ${s.estimatedDuration || "1–4 hours"}${s.isLongTermSetup ? " [Long-Term Setup]" : ""}`);
     if (s.positionSizing?.recommendedLotsOrUnitsText) {
       lines.push(`Sizing:      ${s.positionSizing.recommendedLotsOrUnitsText}`);
     }

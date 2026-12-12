@@ -1080,6 +1080,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         brief: result.brief,
         quant: result.quant ?? undefined,
         htfQuant: result.htfQuant ?? undefined,
+        annotatedChart: result.annotatedChart ?? null,
         toolsUsed: result.toolsUsed,
         providerMeta: result.providerMeta,
       });
@@ -1155,6 +1156,8 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         brief: chatResult.brief,
         quant: chatResult.quant,
         htfQuant: chatResult.htfQuant,
+        annotatedChart: chatResult.annotatedChart ?? null,
+        ictReport: chatResult.ictReport ?? null,
         scanResults: chatResult.scanResults,
         backtest: chatResult.backtest,
         sources: chatResult.sources,
@@ -1169,6 +1172,8 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         reply: chatResult.reply,
         brief: chatResult.brief ?? null,
         fetchedQuant: chatResult.quant ?? null,
+        annotatedChart: chatResult.annotatedChart ?? null,
+        ictReport: chatResult.ictReport ?? null,
         scanResults: chatResult.scanResults ?? null,
         backtest: chatResult.backtest ?? null,
         sources: chatResult.sources ?? [],
@@ -1623,6 +1628,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         accountBalance,
         riskPct,
         accountCurrency,
+        memories: listMemories(),
       });
 
       const rawDataUrl = imageBase64.startsWith("data:")
@@ -1817,6 +1823,18 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         patch.notes = body.notes;
       }
 
+      const closeReason =
+        typeof body.closeReason === "string" && body.closeReason.trim()
+          ? body.closeReason.trim().slice(0, 400)
+          : undefined;
+      const livePrice =
+        Number.isFinite(Number(body.livePrice)) && Number(body.livePrice) > 0
+          ? Number(body.livePrice)
+          : null;
+      if (closeReason && typeof patch.notes !== "string") {
+        patch.notes = closeReason;
+      }
+
       const updated = updateJournalEntry(id, patch);
       if (!updated) {
         res.status(404).json({ detail: "Journal entry not found" });
@@ -1825,7 +1843,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
       let memoryCreated = null;
       if (patch.outcome && patch.outcome !== "OPEN") {
-        memoryCreated = await recordTradeOutcomeMemory(updated);
+        memoryCreated = await recordTradeOutcomeMemory(updated, { closeReason, livePrice });
       }
 
       await flushIfServerless();
@@ -2189,6 +2207,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   // --- Notifications & Admin-Only Autonomous AI Market Radar ---
   const isRadarOnlyNotification = (n: TradeNotification): boolean => {
     if (n.adminOnlyRadar) return true;
+    if (n.kind === "trade_exit_alert") return true;
     if (n.kind === "market_opportunity") return true;
     if (n.kind === "trade_signal" && !n.targetTab) {
       return Boolean(

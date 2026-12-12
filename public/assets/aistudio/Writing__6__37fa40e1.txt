@@ -1,0 +1,24 @@
+Upgrade the AI analysis output so that whenever a user submits a chart screenshot or requests market analysis, the AI can generate and return its own annotated trading chart alongside the written analysis.
+
+The generated chart must visually show the actual analysis performed, not just return a random chart or a decorative illustration.
+
+The chart should:
+
+- Display realistic candlesticks using verified historical or live OHLC market data.
+- Mark the identified market structure, trend direction, support and resistance.
+- Highlight relevant liquidity zones, order blocks, fair value gaps, BOS and CHOCH where applicable.
+- Clearly plot the proposed Entry, Stop Loss (SL), TP1, TP2 and TP3 levels.
+- Include timeframe, instrument, price labels and relevant analysis annotations.
+- Visually distinguish bullish and bearish scenarios.
+- Match the actual prices and reasoning in the written analysis.
+
+When a user uploads a screenshot, use it as the visual reference and preserve its instrument, timeframe and chart context where identifiable. Do not invent missing chart information.
+
+Return two outputs together:
+
+1. The annotated chart image.
+2. A detailed written explanation of the analysis and the reasoning behind the marked levels.
+
+The generated chart must look like a professional TradingView-style technical analysis chart, with clean candlesticks, accurate price scales, readable labels and properly positioned annotations.
+
+Important: The chart must be generated from actual market data and the AI's analysis results. Never fabricate candlesticks, prices, indicators or trade levels just to make the chart look convincing. If the available data is insufficient, clearly say so.

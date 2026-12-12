@@ -1737,6 +1737,13 @@ export function listAdminSignals(actingUser: UserProfile): PublishedSignalRecord
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+export function listActivePublishedSignals(): PublishedSignalRecord[] {
+  loadPlatformFromDisk();
+  return state.signals
+    .filter((s) => s.status === "published" && s.outcomeStatus === "ACTIVE")
+    .slice();
+}
+
 function notifyPublishedSignal(
   sig: PublishedSignalRecord,
   eventKind: "new_signal" | "outcome_update"

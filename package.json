@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "tsc --noEmit && vite build",
+    "build:vercel": "if [ -n \"$CONVEX_DEPLOY_KEY\" ]; then npx convex deploy --cmd 'npm run build'; else npm run build; fi",
     "start": "node server.ts",
     "lint": "eslint src server.ts",
     "analyze:chart": "node scripts/dpx_chart_analyzer.mjs"

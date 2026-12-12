@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   Bell,
@@ -74,6 +75,7 @@ interface NotificationCenterProps {
     notif: TradeNotification,
     overview?: RadarScannedAnalysisSnapshot | null
   ) => void;
+  onClosePositionFromAlert?: (notif: TradeNotification) => Promise<void>;
 }
 
 function formatRelativeTime(iso: string): string {
@@ -102,12 +104,17 @@ function isTradeCardKind(kind: NotificationKind): boolean {
     kind === "signal_drop" ||
     kind === "outcome_update" ||
     kind === "trade_signal" ||
-    kind === "market_opportunity"
+    kind === "market_opportunity" ||
+    kind === "trade_exit_alert"
   );
 }
 
 function isAdminRadarNotification(n: TradeNotification): boolean {
-  return Boolean(n.adminOnlyRadar || n.kind === "trade_signal" || n.kind === "market_opportunity");
+  return Boolean(
+    (n.adminOnlyRadar && n.kind !== "trade_exit_alert") ||
+      n.kind === "trade_signal" ||
+      n.kind === "market_opportunity"
+  );
 }
 
 function getKindMeta(n: TradeNotification): {
@@ -186,6 +193,12 @@ function getKindMeta(n: TradeNotification): {
         ctaLabel: "Read News",
         accentText: "text-rose-600 dark:text-rose-400",
       };
+    case "trade_exit_alert":
+      return {
+        label: "Close Position Alert",
+        ctaLabel: "Inspect Position",
+        accentText: "text-rose-600 dark:text-rose-400",
+      };
     default:
       return {
         label: "Platform Update",
@@ -197,6 +210,8 @@ function getKindMeta(n: TradeNotification): {
 
 function renderNotifIcon(n: TradeNotification) {
   switch (n.kind) {
+    case "trade_exit_alert":
+      return <AlertTriangle className="w-4 h-4" />;
     case "signal_drop":
     case "outcome_update":
     case "trade_signal":
@@ -226,14 +241,24 @@ export const NotificationToast: React.FC<{
   notification: TradeNotification | null;
   onDismiss: () => void;
   onOpen: (notif: TradeNotification) => void;
-}> = ({ notification, onDismiss, onOpen }) => {
+  onClosePositionFromAlert?: (notif: TradeNotification) => Promise<void>;
+}> = ({ notification, onDismiss, onOpen, onClosePositionFromAlert }) => {
+  const [closingToast, setClosingToast] = useState(false);
   if (!notification) return null;
 
   const isTrade = isTradeCardKind(notification.kind);
   const meta = getKindMeta(notification);
+  const canCloseExitAlert =
+    notification.kind === "trade_exit_alert" &&
+    Boolean(onClosePositionFromAlert) &&
+    Boolean(notification.targetContext?.signalId || notification.targetContext?.journalEntryId);
 
   return (
-    <div className="fixed top-16 sm:top-auto sm:bottom-4 right-3 sm:right-4 z-50 w-[min(380px,calc(100vw-1.5rem))] rounded-lg border border-dpx-border bg-white dark:bg-[#11151B] shadow-lg p-4 space-y-2.5 dpx-view-enter">
+    <div
+      className={`fixed top-16 sm:top-auto sm:bottom-4 right-3 sm:right-4 z-50 w-[min(380px,calc(100vw-1.5rem))] rounded-lg border bg-white dark:bg-[#11151B] shadow-lg p-4 space-y-2.5 dpx-view-enter ${
+        notification.kind === "trade_exit_alert" ? "border-rose-500/60" : "border-dpx-border"
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2.5 min-w-0">
           <div className={`mt-0.5 shrink-0 ${meta.accentText}`}>
@@ -271,23 +296,42 @@ export const NotificationToast: React.FC<{
         {notification.message}
       </p>
 
-      <div className="flex items-center justify-between gap-2 pt-1 border-t border-dpx-border">
-        <span className="text-[11px] font-mono text-neutral-500 truncate tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-dpx-border">
+        <span className="text-[11px] font-mono text-neutral-500 whitespace-nowrap tabular-nums">
           {isTrade && notification.confidenceScore > 0
-            ? `${notification.confidenceScore}% confidence`
+            ? canCloseExitAlert
+              ? `${notification.confidenceScore}% urgent`
+              : `${notification.confidenceScore}% confidence`
             : notification.source || "DPX Platform"}
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            onOpen(notification);
-            onDismiss();
-          }}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dpx-teal text-black text-xs font-semibold hover:opacity-90 cursor-pointer shrink-0"
-        >
-          <span>{meta.ctaLabel}</span>
-          <ArrowUpRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canCloseExitAlert && onClosePositionFromAlert && (
+            <button
+              type="button"
+              disabled={closingToast}
+              onClick={() => {
+                setClosingToast(true);
+                void onClosePositionFromAlert(notification)
+                  .then(() => onDismiss())
+                  .finally(() => setClosingToast(false));
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 cursor-pointer disabled:opacity-60"
+            >
+              <span>{closingToast ? "Closing..." : "Close & Teach AI"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onOpen(notification);
+              onDismiss();
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dpx-teal text-black text-xs font-semibold hover:opacity-90 cursor-pointer shrink-0"
+          >
+            <span>{meta.ctaLabel}</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -317,11 +361,14 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   onFetchRadarOverview,
   onPublishRadarSignal,
   onCustomizeRadarSignal,
+  onClosePositionFromAlert,
 }) => {
   const [filter, setFilter] = useState<"all" | "unread" | "signals" | "social" | "updates">("all");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loggedIds, setLoggedIds] = useState<Record<string, boolean>>({});
   const [loggingId, setLoggingId] = useState<string | null>(null);
+  const [closingNotifId, setClosingNotifId] = useState<string | null>(null);
+  const [closedExitIds, setClosedExitIds] = useState<Record<string, boolean>>({});
   const [browserPermission, setBrowserPermission] = useState<string>(() =>
     typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported"
   );
@@ -343,7 +390,11 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const visibleNotifications = useMemo(() => {
     if (isAdmin) return notifications;
     return notifications.filter(
-      (n) => !n.adminOnlyRadar && n.kind !== "trade_signal" && n.kind !== "market_opportunity"
+      (n) =>
+        !n.adminOnlyRadar &&
+        n.kind !== "trade_signal" &&
+        n.kind !== "market_opportunity" &&
+        n.kind !== "trade_exit_alert"
     );
   }, [notifications, isAdmin]);
 
@@ -355,7 +406,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
           n.kind === "signal_drop" ||
           n.kind === "outcome_update" ||
           n.kind === "economic_alert" ||
-          (isAdmin && (n.kind === "trade_signal" || n.kind === "market_opportunity"))
+          (isAdmin &&
+            (n.kind === "trade_signal" ||
+              n.kind === "market_opportunity" ||
+              n.kind === "trade_exit_alert"))
         );
       }
       if (filter === "social") return n.kind === "community" || n.kind === "direct_message";
@@ -1471,8 +1525,53 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                             </>
                           ) : (
                             <>
+                              {n.kind === "trade_exit_alert" &&
+                                isAdmin &&
+                                onClosePositionFromAlert &&
+                                (n.targetContext?.signalId || n.targetContext?.journalEntryId) && (
+                                  <button
+                                    type="button"
+                                    disabled={closingNotifId === n.id || closedExitIds[n.id]}
+                                    onClick={() => {
+                                      setActionError(null);
+                                      setClosingNotifId(n.id);
+                                      void onClosePositionFromAlert(n)
+                                        .then(() => {
+                                          setClosedExitIds((prev) => ({ ...prev, [n.id]: true }));
+                                        })
+                                        .catch((err) => {
+                                          setActionError(err instanceof Error ? err.message : String(err));
+                                        })
+                                        .finally(() => setClosingNotifId(null));
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer disabled:opacity-60 ${
+                                      closedExitIds[n.id]
+                                        ? "border border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-rose-600 text-white hover:bg-rose-500"
+                                    }`}
+                                  >
+                                    {closingNotifId === n.id ? (
+                                      <>
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                        <span>Closing...</span>
+                                      </>
+                                    ) : closedExitIds[n.id] ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>Closed · AI Learned</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <AlertTriangle className="w-3 h-3" />
+                                        <span>Close &amp; Teach AI</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+
                               {(n.action === "BUY" || n.action === "SELL") &&
                                 n.kind !== "outcome_update" &&
+                                n.kind !== "trade_exit_alert" &&
                                 !isLockedPremium && (
                                   <button
                                     type="button"

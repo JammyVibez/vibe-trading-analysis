@@ -14,6 +14,7 @@ import {
   issueEmailVerificationCode,
   listPublicMemberDirectory,
   listTeamMembersPublic,
+  markNotificationRead,
   muteUserByAdmin,
   revokePremiumForUser,
   toggleClassReminder,
@@ -21,6 +22,8 @@ import {
   UserProfile,
   verifyEmailCode,
 } from "../server/journalStore.js";
+import { learnFromClosedSignalOutcome } from "../server/mistakeLearning.js";
+import { assessAllActiveAdminPositions } from "../server/tradePositionMonitor.js";
 import {
   deleteMediaAssetById,
   listAllMediaAssets,
@@ -1303,13 +1306,103 @@ platformRouter.post("/api/admin/signals", async (req: Request, res: Response) =>
   }
 });
 
+platformRouter.get("/api/admin/position-monitor", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const refresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const monitor = await assessAllActiveAdminPositions({
+      forceRefresh: refresh,
+      notifyAdmins: refresh,
+    });
+    if (refresh) await flushIfServerless();
+    res.json({ monitor });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/position-monitor/check", async (_req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const monitor = await assessAllActiveAdminPositions({
+      forceRefresh: true,
+      notifyAdmins: true,
+    });
+    await flushIfServerless();
+    res.json({ monitor });
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/signals/:id/close-and-learn", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const signalId = String(req.params.id);
+    const body = req.body ?? {};
+    const rawOutcome = String(body.outcomeStatus || "INVALIDATED").toUpperCase();
+    const outcomeStatus =
+      rawOutcome === "SL_HIT" || rawOutcome === "CLOSED" || rawOutcome === "TP_HIT"
+        ? rawOutcome
+        : "INVALIDATED";
+    const closeReason =
+      typeof body.closeReason === "string" && body.closeReason.trim()
+        ? body.closeReason.trim().slice(0, 400)
+        : "Admin closed deviating position to protect capital before Stop Loss.";
+    const livePrice =
+      Number.isFinite(Number(body.livePrice)) && Number(body.livePrice) > 0
+        ? Number(body.livePrice)
+        : null;
+    const notifId = typeof body.notifId === "string" ? body.notifId.trim() : "";
+
+    const signal = updateAdminSignal(staff, signalId, { outcomeStatus });
+    const memoryCreated = await learnFromClosedSignalOutcome({
+      signal,
+      outcomeStatus,
+      adminUserId: staff.id,
+      closeReason,
+      livePrice,
+    });
+    if (notifId) {
+      markNotificationRead(notifId, true);
+    }
+    const monitor = await assessAllActiveAdminPositions({
+      forceRefresh: true,
+      notifyAdmins: false,
+    });
+    await flushIfServerless();
+    res.json({ signal, memoryCreated, monitor });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 platformRouter.patch("/api/admin/signals/:id", async (req: Request, res: Response) => {
   try {
     const staff = requireStaff(res);
     if (!staff) return;
     const signal = updateAdminSignal(staff, String(req.params.id), req.body ?? {});
+    let memoryCreated = null;
+    if (
+      req.body?.outcomeStatus &&
+      ["SL_HIT", "INVALIDATED", "TP_HIT", "CLOSED"].includes(String(req.body.outcomeStatus))
+    ) {
+      memoryCreated = await learnFromClosedSignalOutcome({
+        signal,
+        outcomeStatus: signal.outcomeStatus,
+        adminUserId: staff.id,
+        closeReason: typeof req.body?.closeReason === "string" ? req.body.closeReason.trim() : undefined,
+        livePrice:
+          Number.isFinite(Number(req.body?.livePrice)) && Number(req.body.livePrice) > 0
+            ? Number(req.body.livePrice)
+            : null,
+      });
+    }
     await flushIfServerless();
-    res.json({ signal });
+    res.json({ signal, memoryCreated });
   } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
   }

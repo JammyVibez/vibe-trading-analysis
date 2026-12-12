@@ -2283,6 +2283,26 @@ export function getAdminMarketIntelligenceOverview(actingUser: UserProfile) {
   };
 }
 
+export function getMarketIntelligenceRawSnapshot(): {
+  lastSuccessfulSyncAt?: string;
+  sourcesOnlineCount: number;
+  sourcesTotalCount: number;
+  articles: NewsArticleRecord[];
+  calendarEvents: EconomicCalendarEvent[];
+} {
+  const enabledSources = state.sources.filter((s) => s.enabled);
+  return {
+    lastSuccessfulSyncAt: state.lastSuccessfulSyncAt,
+    sourcesOnlineCount: enabledSources.filter((s) => s.status === "ok").length,
+    sourcesTotalCount: enabledSources.length,
+    articles: state.articles.slice(0, 120),
+    calendarEvents: state.calendarEvents.map((ev) => ({
+      ...ev,
+      status: computeCalendarEventStatus(ev.scheduledAtUtc, ev.actualValue),
+    })),
+  };
+}
+
 // --- Background Auto-Refresh & Release Monitor ---
 
 let schedulerStarted = false;

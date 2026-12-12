@@ -1,14 +1,23 @@
 import { FunctionDeclaration, ThinkingLevel, Type } from "@google/genai";
 import {
-  isProviderConfigured,
   ProviderExecutionMeta,
   runProviderChatWithTools,
   runProviderStructuredJson,
 } from "./aiProviders.js";
+import {
+  type AnnotatedChartBuildResult,
+  buildVerifiedAnnotatedChartSvg,
+  extractPrimaryNumericPrice,
+} from "./annotatedChartBuilder.js";
 import { BacktestDirection, BacktestOutput, runLiveBacktest, StrategyId } from "./backtester.js";
 import { getExchangeSyncStatus } from "./brokerSync.js";
 import { analyzeConfluence, ConfluenceReport } from "./confluence.js";
-import { runLiveIctAnalysis } from "./ictEngine.js";
+import {
+  formatFundamentalContextForPrompt,
+  type FundamentalContextSnapshot,
+  getFundamentalContextForSymbol,
+} from "./fundamentalContext.js";
+import { type IctAnalysisReport, type OHLCVBar, runLiveIctAnalysis } from "./ictEngine.js";
 import {
   addMemory,
   buildCrossSessionLearningContext,
@@ -30,6 +39,11 @@ import {
 } from "./journalStore.js";
 import { fetchMarketOHLCV, higherTimeframeOf, normalizeTimeframe, PreferredExchange } from "./marketData.js";
 import { AssetWatchlistCategory, scanMarketWatchlist, WatchlistScanItem } from "./marketScanner.js";
+import {
+  findMatchingMistakeWarnings,
+  formatMistakeGuardrailsForPrompt,
+  learnFromClosedJournalTrade,
+} from "./mistakeLearning.js";
 import { checkAllOpenJournalSetups } from "./outcomeTracker.js";
 
 export interface VisionExtraction {
@@ -128,6 +142,7 @@ export interface HybridBrief {
   riskNotes: string;
   teachingNote: string;
   summary: string;
+  fundamentalContext?: FundamentalContextSnapshot | null;
 }
 
 export interface GroundedSource {
@@ -412,6 +427,7 @@ export async function synthesizeBriefFromQuant(params: {
   resolvedTf: string;
   quant: ConfluenceReport | null;
   htfQuant: ConfluenceReport | null;
+  fundamentalContext?: FundamentalContextSnapshot | null;
   dataError?: string;
   vision?: VisionExtraction | null;
   imageBase64?: string;
@@ -419,20 +435,37 @@ export async function synthesizeBriefFromQuant(params: {
   userMessage?: string;
   accountBalance?: number;
   sessionId?: string;
-}): Promise<{ brief: HybridBrief; providerMeta: ProviderExecutionMeta }> {
+}): Promise<{ brief: HybridBrief; fundamentalContext: FundamentalContextSnapshot | null; providerMeta: ProviderExecutionMeta }> {
   const userProfile = getCurrentUserProfile();
   const riskPct = userProfile?.defaultRiskPct ?? 1.0;
   const accountBalance = Number(params.accountBalance) > 0 ? Number(params.accountBalance) : 100;
   const maxRiskUsd = Number(((accountBalance * riskPct) / 100).toFixed(2));
 
+  const fundamentalContext =
+    params.fundamentalContext ??
+    (params.resolvedSymbol
+      ? await getFundamentalContextForSymbol(params.resolvedSymbol).catch(() => null)
+      : null);
+
   const quantContextText = params.quant
     ? JSON.stringify(summarizeQuantForPrompt(params.quant, params.htfQuant))
     : `LIVE MARKET DATA UNAVAILABLE: ${params.dataError || "Unknown error"}. Do NOT fabricate numbers; set Confidence=Low and SuggestedAction=Wait.`;
 
-  const memoryContextText = buildCrossSessionLearningContext({
-    focusSymbol: params.resolvedSymbol,
-    excludeSessionId: params.sessionId,
-  });
+  const allMemories = listMemories();
+  const mistakeGuardrailsText = formatMistakeGuardrailsForPrompt(allMemories, params.resolvedSymbol);
+  const memoryContextText = [
+    mistakeGuardrailsText,
+    buildCrossSessionLearningContext({
+      focusSymbol: params.resolvedSymbol,
+      excludeSessionId: params.sessionId,
+    }),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const fundamentalPromptBlock = fundamentalContext
+    ? formatFundamentalContextForPrompt(fundamentalContext)
+    : "FUNDAMENTAL & MACRO CONTEXT: Unavailable — cite technical/data limits transparently.";
 
   const attachRawImage = Boolean(!params.vision && params.imageBase64 && params.imageMimeType);
 
@@ -447,23 +480,25 @@ Vision: ${
         : "No screenshot uploaded (set Visual Bias=Neutral)."
   }
 Live Quant+HTF JSON: ${quantContextText}
+${fundamentalPromptBlock}
 Memory & Past Mistakes:
 ${memoryContextText}`;
 
-  const systemInstruction = `You are DPX Trading Signals' Hybrid Chart & Institutional Analyst. Evaluate ALL 6 skill categories cleanly:
-1. Never invent prices/indicators/Footprint/TPO. If Footprint/TPO is absent, note "Footprint/TPO not plotted — using OHLCV volume, OBV, VWAP, and Volume-by-Price POC."
-2. Anti-Clutter Pillars: Market Structure (S/R, HH/HL/LH/LL, BOS, CHOCH), Institutional SMC (OB, FVG, Liquidity Sweeps, PDH/PDL, PWH/PWL, Premium/Discount), Indicators (EMA 20/50/SMA200, RSI 14, MACD, ADX 14, ATR 14, BB, VWAP, OBV), Volume Profile POC/HVN, Fib (0.382/0.5/0.618/0.786/1.272/1.618, R:R >= 2.0:1), and HTF Context.
+  const systemInstruction = `You are DPX Trading Signals' Hybrid Technical + Fundamental + Institutional Analyst. Evaluate ALL 6 skill categories plus Macro Fundamentals cleanly:
+1. Never invent prices/indicators/news/Footprint/TPO. Separate Verified Market Data from AI Interpretation; never claim scores or probabilities guarantee profits.
+2. Anti-Clutter Pillars: Market Structure (S/R, HH/HL/LH/LL, BOS, CHOCH), Institutional SMC (OB, FVG, Liquidity Sweeps, PDH/PDL, PWH/PWL, Premium/Discount), Indicators (EMA 20/50/SMA200, RSI 14, MACD, ADX 14, ATR 14, BB, VWAP, OBV), Volume Profile POC/HVN, Fib (0.382/0.5/0.618/0.786/1.272/1.618, R:R >= 2.0:1), HTF Context, AND Live Macro News/Economic Calendar (CPI, NFP, FOMC, Rate Decisions, GDP — evaluate Actual vs Forecast vs Previous impact).
 3. Memory Guardrail: Check Memory & Past Mistakes; if this setup repeats a prior loss/conflict/counter-HTF mistake, call it out in riskNotes & teachingNote and lean Wait.
 4. SHORT-TERM PRIORITY & STRICT 80–100% NO-TRADE GATE:
    - Prioritize short-term opportunities targeting 10–30 minutes (5m/15m) or 1–4 hours max (15m/1h preferred; 4h is the upper limit for normal setups).
    - Do NOT default to multi-day Swing/Position trades when clean 15m/1h intraday setups exist.
-   - NEVER force short-term setups when market conditions are choppy, overextended, or conflicted — output SuggestedAction="Wait" (NO TRADE) instead of a weak setup!
+   - NEVER force short-term setups when market conditions are choppy, overextended, conflicted, or blocked by imminent high-impact macro news — output SuggestedAction="Wait" (NO TRADE) instead of a weak setup!
    - Output SuggestedAction="Buy"/"Sell" ONLY when ALL pillars align (Confidence="High" >=80%, R:R >=2.0:1, ADX>=16, zero Visual/Quant conflict).
 5. REQUIRED SETUP STRUCTURE & WALLET SIZING ($${accountBalance.toFixed(2)} · ${riskPct}% = $${maxRiskUsd.toFixed(2)} max risk):
    - Every proposed Buy/Sell setup MUST include: ONE clear Entry (entryZone), ONE clear Stop Loss (stopLossOrder), THREE Take Profit levels (takeProfit1, takeProfit2, takeProfit3 — and summarize them in takeProfitOrder), clear trade direction + timeframe (symbolAndTimeframe), estimated duration (holdingPeriod.approximateDuration), and clear invalidation conditions (keyLevels.invalidation & exitLogic.stopInvalidationIdea).
+   - Include fundamental impact context in whyPriceMayMoveThisWay and riskNotes (explicitly stating if macro news is delayed/unavailable or poses event-volatility risk).
    - If Wait (NO TRADE): set orderType="NO TRADE — Do NOT place any order right now", takeProfit1/2/3="None", and state what confirmation would invalidate waiting.
    - platformExecutionGuides: concrete wallet-sized steps for metaTrader5, bybit (Spot or Isolated 1x-3x), exness (Cent if <=$50), and otherApps.
-6. howAnalysisWasDone: 4-6 concise steps; whyPriceMayMoveThisWay: causal market mechanics.
+6. howAnalysisWasDone: 4-6 concise steps covering live price, HTF structure, indicators, and macro news/calendar checks; whyPriceMayMoveThisWay: causal technical + fundamental market mechanics.
 7. LONG-TERM SETUP LABEL (> 4 HOURS):
    - Normal preferred setups take 10–30 min (Scalp) or 1–4 hours max (Short-Term / Intraday) on 15m/1h (max 4h).
    - If a setup is expected to take LONGER than 4 hours (e.g., 6h+, 1d, 1w), you MUST set holdingPeriod.type="Long-Term Setup", holdingPeriod.isLongTermSetup=true, prefix approximateDuration with "Long-Term Setup · ", and explain the expected holding period in holdingPeriod.longTermReason. Otherwise set holdingPeriod.isLongTermSetup=false and holdingPeriod.longTermReason="".`;
@@ -478,14 +513,58 @@ ${memoryContextText}`;
     thinkingLevel: ThinkingLevel.LOW,
   });
 
-  const guarded = enforceStrictHybridBriefGate(data, params.quant, params.htfQuant);
-  return { brief: guarded, providerMeta };
+  let guarded = enforceStrictHybridBriefGate(data, params.quant, params.htfQuant, fundamentalContext);
+  const alignedFlag =
+    guarded.visualBias.bias === "Neutral" ||
+    guarded.quantitativeBias.bias === "Neutral" ||
+    guarded.visualBias.bias === guarded.quantitativeBias.bias;
+  const matchingMistakes = findMatchingMistakeWarnings(allMemories, {
+    symbol: params.quant?.symbol || params.resolvedSymbol,
+    direction: guarded.combinedBias,
+    htfBias: params.htfQuant?.quantBias,
+    overextended: params.quant?.indicators.overextended,
+    aligned: alignedFlag,
+  });
+  if (matchingMistakes.length > 0) {
+    const mistakeNote = matchingMistakes.join(" ");
+    const criticalMistake = matchingMistakes.some((w) =>
+      /#(against_htf_bias|visual_quant_conflict|chasing_overextended)/.test(w)
+    );
+    if (criticalMistake && guarded.suggestedAction !== "Wait") {
+      guarded = {
+        ...guarded,
+        suggestedAction: "Wait",
+        confidence: "Low",
+        howToPlaceTrade: {
+          ...guarded.howToPlaceTrade,
+          orderType: "NO TRADE — Blocked by Learned Past Mistake Guardrail",
+          takeProfit1: "None",
+          takeProfit2: "None",
+          takeProfit3: "None",
+          recommendedUnits: "0 units (Stand aside — learned guardrail triggered)",
+        },
+        riskNotes: `${mistakeNote} ${guarded.riskNotes}`.trim(),
+        summary: `FIRM NO TRADE — PAST MISTAKE GUARDRAIL: ${mistakeNote}\n\n${guarded.summary}`.trim(),
+      };
+    } else {
+      guarded = {
+        ...guarded,
+        riskNotes: `${mistakeNote} ${guarded.riskNotes}`.trim(),
+      };
+    }
+  }
+  return {
+    brief: { ...guarded, fundamentalContext },
+    fundamentalContext,
+    providerMeta,
+  };
 }
 
-function enforceStrictHybridBriefGate(
+export function enforceStrictHybridBriefGate(
   brief: HybridBrief,
   quant: ConfluenceReport | null,
-  htfQuant: ConfluenceReport | null
+  htfQuant: ConfluenceReport | null,
+  fundamentalContext?: FundamentalContextSnapshot | null
 ): HybridBrief {
   const reasonsToBlock: string[] = [];
 
@@ -524,6 +603,10 @@ function enforceStrictHybridBriefGate(
         `Higher timeframe (${htfQuant.timeframe.toUpperCase()}) is ${htfQuant.quantBias}, opposing the trade direction.`
       );
     }
+  }
+
+  if (fundamentalContext?.highImpactCautionActive && fundamentalContext.highImpactCautionReason) {
+    reasonsToBlock.push(fundamentalContext.highImpactCautionReason);
   }
 
   if (brief.combinedBias === "Neutral") {
@@ -664,6 +747,8 @@ export async function runHybridChartAnalysis(params: {
   vision: VisionExtraction | null;
   quant: ConfluenceReport | null;
   htfQuant: ConfluenceReport | null;
+  annotatedChart?: AnnotatedChartBuildResult | null;
+  fundamentalContext?: FundamentalContextSnapshot | null;
   toolsUsed: string[];
   providerMeta?: ProviderExecutionMeta;
   dataError?: string;
@@ -819,28 +904,49 @@ export async function runHybridChartAnalysis(params: {
 
   let quant: ConfluenceReport | null = null;
   let htfQuant: ConfluenceReport | null = null;
+  let rawBars: OHLCVBar[] = [];
+  let feedFreshness = "live_rest";
+  let fundamentalContext: FundamentalContextSnapshot | null = null;
   let dataError: string | undefined;
 
   try {
-    const [baseData, htfData] = await Promise.all([
+    const [baseRes, htfRes, fundRes] = await Promise.allSettled([
       fetchMarketOHLCV(resolvedSymbol, resolvedTf, 240),
       fetchMarketOHLCV(resolvedSymbol, higherTimeframeOf(resolvedTf), 200),
+      getFundamentalContextForSymbol(resolvedSymbol),
     ]);
-    quant = analyzeConfluence({
-      symbol: baseData.instrument.display,
-      timeframe: baseData.timeframe,
-      source: baseData.source,
-      bars: baseData.bars,
-    });
-    htfQuant = analyzeConfluence({
-      symbol: htfData.instrument.display,
-      timeframe: htfData.timeframe,
-      source: htfData.source,
-      bars: htfData.bars,
-    });
-    toolsUsed.push(`Live ${quant.timeframe.toUpperCase()} + ${htfQuant.timeframe.toUpperCase()} HTF Data (${quant.source})`);
+    if (baseRes.status === "fulfilled") {
+      const baseData = baseRes.value;
+      rawBars = baseData.bars;
+      feedFreshness = baseData.feedStatus?.dataFreshness || "live_rest";
+      quant = analyzeConfluence({
+        symbol: baseData.instrument.display,
+        timeframe: baseData.timeframe,
+        source: baseData.source,
+        bars: baseData.bars,
+      });
+    } else {
+      throw baseRes.reason;
+    }
+    if (htfRes.status === "fulfilled") {
+      const htfData = htfRes.value;
+      htfQuant = analyzeConfluence({
+        symbol: htfData.instrument.display,
+        timeframe: htfData.timeframe,
+        source: htfData.source,
+        bars: htfData.bars,
+      });
+      toolsUsed.push(`Live ${quant.timeframe.toUpperCase()} + ${htfQuant.timeframe.toUpperCase()} HTF Data (${quant.source})`);
+    } else {
+      toolsUsed.push(`Live ${quant.timeframe.toUpperCase()} Data (${quant.source})`);
+    }
+    if (fundRes.status === "fulfilled") {
+      fundamentalContext = fundRes.value;
+      toolsUsed.push(`Macro News & Calendar (${fundamentalContext.dataFreshness})`);
+    }
   } catch (err) {
     dataError = err instanceof Error ? err.message : String(err);
+    fundamentalContext = await getFundamentalContextForSymbol(resolvedSymbol).catch(() => null);
   }
 
   const { brief, providerMeta } = await synthesizeBriefFromQuant({
@@ -848,6 +954,7 @@ export async function runHybridChartAnalysis(params: {
     resolvedTf,
     quant,
     htfQuant,
+    fundamentalContext,
     dataError,
     vision,
     imageBase64: cleanBase64,
@@ -857,7 +964,30 @@ export async function runHybridChartAnalysis(params: {
     sessionId: params.sessionId,
   });
 
-  return { brief, vision, quant, htfQuant, toolsUsed, providerMeta, dataError };
+  const annotatedChart = buildVerifiedAnnotatedChartSvg({
+    symbol: quant?.symbol || resolvedSymbol,
+    timeframe: quant?.timeframe || resolvedTf,
+    bars: rawBars,
+    quant,
+    tradeLevels: {
+      action: brief.suggestedAction,
+      entry: extractPrimaryNumericPrice(brief.howToPlaceTrade.entryZone),
+      stopLoss: extractPrimaryNumericPrice(brief.howToPlaceTrade.stopLossOrder),
+      tp1: extractPrimaryNumericPrice(brief.howToPlaceTrade.takeProfit1 || brief.howToPlaceTrade.takeProfitOrder),
+      tp2: extractPrimaryNumericPrice(brief.howToPlaceTrade.takeProfit2),
+      tp3: extractPrimaryNumericPrice(brief.howToPlaceTrade.takeProfit3),
+      support: extractPrimaryNumericPrice(brief.keyLevels.support),
+      resistance: extractPrimaryNumericPrice(brief.keyLevels.resistance),
+      trendLabel: quant ? `${quant.structure.trend} · ${brief.combinedBias}` : brief.combinedBias,
+    },
+    sourceLabel: quant?.source || "Unavailable",
+    dataFreshness: feedFreshness,
+  });
+  if (annotatedChart.available) {
+    toolsUsed.push("Verified Annotated OHLCV Chart");
+  }
+
+  return { brief, vision, quant, htfQuant, annotatedChart, fundamentalContext, toolsUsed, providerMeta, dataError };
 }
 
 const analyzeMarketSymbolDeclaration: FunctionDeclaration = {
@@ -1140,6 +1270,22 @@ const getBrokerSyncStatusDeclaration: FunctionDeclaration = {
   },
 };
 
+const getMarketNewsAndCalendarDeclaration: FunctionDeclaration = {
+  name: "get_market_news_and_calendar",
+  description:
+    "Fetches DPX's live financial news RSS headlines, central bank releases (Fed/ECB/BOE), and economic calendar events (CPI, Core CPI, NFP, FOMC, Interest Rates, GDP, PPI) with Actual vs Forecast vs Previous surprise comparison and high-impact volatility alerts for any instrument.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      symbol: {
+        type: Type.STRING,
+        description: "Instrument symbol e.g. BTCUSDT, XAUUSD, EURUSD, NAS100, NVDA.",
+      },
+    },
+    required: ["symbol"],
+  },
+};
+
 export interface WalletUpdateSummary {
   transaction: PaperWalletTransaction;
   wallet: PaperWalletState;
@@ -1182,6 +1328,8 @@ export async function runResearchChatTurn(params: {
   brief?: HybridBrief;
   quant?: ConfluenceReport;
   htfQuant?: ConfluenceReport;
+  annotatedChart?: AnnotatedChartBuildResult | null;
+  ictReport?: IctAnalysisReport | null;
   scanResults?: WatchlistScanItem[];
   backtest?: BacktestOutput;
   sources?: GroundedSource[];
@@ -1200,6 +1348,7 @@ export async function runResearchChatTurn(params: {
   const declarations: FunctionDeclaration[] = [
     analyzeMarketSymbolDeclaration,
     analyzeIctMarketDeclaration,
+    getMarketNewsAndCalendarDeclaration,
     scanMarketWatchlistDeclaration,
     runQuickBacktestDeclaration,
     getPaperJournalSummaryDeclaration,
@@ -1252,11 +1401,12 @@ export async function runResearchChatTurn(params: {
 
 User: ${params.message}`;
 
-  const systemInstruction = `You are DPX Trading Signals, an institutional trading research AI and mentor with persistent memory.
+  const systemInstruction = `You are DPX Trading Signals, an institutional technical, ICT/SMC, and macro fundamental research AI with persistent memory.
 Tools:
-- googleSearch: market news, earnings, macro catalysts.
+- googleSearch: broad live news & web search when requested.
 - analyze_market_symbol: OHLCV + HTF + Market Structure + SMC + 10-indicator quant + Volume POC + Fib.
 - analyze_ict_market: 12-step ICT + SMC + Kill Zones + exact lot/unit sizing.
+- get_market_news_and_calendar: DPX verified financial RSS headlines + central bank releases + CPI/NFP/FOMC/GDP calendar with Actual vs Forecast vs Previous & event-volatility risk. Always call this alongside technical analysis for complete macro awareness!
 - scan_market_watchlist: live rank across crypto/stocks/forex.
 - run_quick_backtest: Long+Short ATR SL & R:R backtests up to 1500 bars.
 - get_paper_journal_summary / check_open_setups_outcomes / get_broker_sync_status: paper journal & broker sync.
@@ -1264,17 +1414,21 @@ Tools:
 - save_trading_memory / recall_trading_memories: store or query user rules, platforms, and mistakes.
 
 Rules:
-1. NEVER invent prices, indicator values, wallet balances, or fills — cite real tool outputs.
+1. NEVER invent prices, indicator values, candlesticks, calendar prints, wallet balances, or fills — cite real tool outputs and clearly state if data is delayed or unavailable. Separate **Verified Market Data** from **AI Interpretation**, and never represent confidence percentages as guaranteed probabilities.
 2. Size all setups to exact $${accountBalance.toFixed(2)} wallet (${userRiskPct}% = $${maxRiskUsd.toFixed(2)} risk; warn if 0.01 lot exceeds max risk on $15–$100 accounts and suggest cent/nano or fractional crypto). Warn if consecutive losses >= 3 or drawdown > 10%, or if setup matches a past mistake.
 3. Live-trade readiness requires all 5 gates: 15+ closed trades, Profit Factor >= 1.25, positive net profit, Max Drawdown <= 15%, < 3 consecutive losses.
 4. SHORT-TERM PRIORITY & MANDATORY SETUP FORMAT:
    - Prioritize short-term opportunities targeting 10–30 minutes (5m/15m) or 1–4 hours max (15m/1h preferred; 4h is upper limit for normal setups). Do not default to multi-day swings when 15m/1h setups exist.
-   - Every proposed trade MUST clearly list: Trade Direction + Timeframe, ONE Entry, ONE Stop Loss (SL), THREE Take Profit levels (TP1, TP2, TP3), Estimated Duration, Invalidation Conditions, plus step-by-step MT5/Bybit/Exness execution.
+   - Every proposed trade MUST clearly list: Trade Direction + Timeframe, ONE Entry, ONE Stop Loss (SL), THREE Take Profit levels (TP1, TP2, TP3), Estimated Duration, Invalidation Conditions, Fundamental/Macro Context, plus step-by-step MT5/Bybit/Exness execution.
    - If a setup is expected to take longer than 4 hours, clearly label it **"Long-Term Setup"** and explain the expected holding period.
-5. FIRM NO-TRADE DISCIPLINE: Do NOT force weak short-term setups when conditions are unsuitable. Only endorse Buy/Sell when >=80% ICT/SMC + Quant + HTF + >=2.0:1 R:R align. Otherwise state **"NO TRADE — Stand Aside"** and explain why.`;
+5. FIRM NO-TRADE DISCIPLINE: Do NOT force weak short-term setups when conditions are unsuitable, choppy, overextended, conflicted, or right before/during a high-impact news release. Only endorse Buy/Sell when >=80% ICT/SMC + Quant + HTF + >=2.0:1 R:R align. Otherwise state **"NO TRADE — Stand Aside"** and explain why.`;
 
   let latestQuant: ConfluenceReport | undefined;
   let latestHtfQuant: ConfluenceReport | undefined;
+  let latestBars: OHLCVBar[] | undefined;
+  let latestFeedFreshness = "live_rest";
+  let latestIctReport: IctAnalysisReport | undefined;
+  let latestFundamental: FundamentalContextSnapshot | undefined;
   let latestScanResults: WatchlistScanItem[] | undefined;
   let latestBacktest: BacktestOutput | undefined;
   let latestWalletUpdate: WalletUpdateSummary | undefined;
@@ -1291,16 +1445,26 @@ Rules:
     allowGoogleSearch: needsWebSearch,
     thinkingLevel: ThinkingLevel.LOW,
     executeTool: async (name, args) => {
+      if (name === "get_market_news_and_calendar") {
+        const sym = String(args.symbol || "BTCUSDT").trim();
+        latestFundamental = await getFundamentalContextForSymbol(sym);
+        toolsUsed.add(`Macro News & Calendar (${latestFundamental.symbol} · ${latestFundamental.dataFreshness})`);
+        return latestFundamental;
+      }
       if (name === "analyze_market_symbol") {
         const sym = String(args.symbol || "BTCUSDT").trim();
         const tf = normalizeTimeframe(String(args.timeframe || "1h"));
         const ex = (["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "yahoo"].includes(String(args.exchange))
           ? String(args.exchange)
           : "auto") as PreferredExchange;
-        const [baseData, htfData] = await Promise.all([
+        const [baseData, htfData, fundData] = await Promise.all([
           fetchMarketOHLCV(sym, tf, 240, ex),
           fetchMarketOHLCV(sym, higherTimeframeOf(tf), 200, ex),
+          getFundamentalContextForSymbol(sym).catch(() => null),
         ]);
+        latestBars = baseData.bars;
+        latestFeedFreshness = baseData.feedStatus?.dataFreshness || "live_rest";
+        if (fundData) latestFundamental = fundData;
         latestQuant = analyzeConfluence({
           symbol: baseData.instrument.display,
           timeframe: baseData.timeframe,
@@ -1314,26 +1478,37 @@ Rules:
           bars: htfData.bars,
         });
         toolsUsed.add(`Analyze ${latestQuant.symbol} ${latestQuant.timeframe.toUpperCase()} + ${latestHtfQuant.timeframe.toUpperCase()} HTF`);
-        return summarizeQuantForPrompt(latestQuant, latestHtfQuant);
+        if (latestFundamental) toolsUsed.add(`Macro News & Calendar (${latestFundamental.dataFreshness})`);
+        return {
+          ...summarizeQuantForPrompt(latestQuant, latestHtfQuant),
+          fundamentalContext: latestFundamental ?? null,
+        };
       }
       if (name === "analyze_ict_market") {
         const sym = String(args.symbol || "BTCUSDT").trim();
-        const tf = String(args.timeframe || "4h").trim();
+        const tf = String(args.timeframe || "1h").trim();
         const riskPct = Number(args.riskPct) > 0 ? Number(args.riskPct) : userRiskPct;
         const accountCurrency = typeof args.accountCurrency === "string" ? args.accountCurrency : (userProfile?.accountCurrency || "USD");
         const modeRaw = String(args.analysisMode || userProfile?.preferredAnalysisMode || "ict_smc").toLowerCase();
         const analysisMode = (["ict_only", "smc_only", "ict_smc", "existing", "all_combined"].includes(modeRaw)
           ? modeRaw
           : "ict_smc") as "ict_only" | "smc_only" | "ict_smc" | "existing" | "all_combined";
-        const ictReport = await runLiveIctAnalysis({
-          symbol: sym,
-          timeframe: tf,
-          accountBalance,
-          riskPct,
-          accountCurrency,
-          analysisMode,
-        });
+        const [ictReport, fundData] = await Promise.all([
+          runLiveIctAnalysis({
+            symbol: sym,
+            timeframe: tf,
+            accountBalance,
+            riskPct,
+            accountCurrency,
+            analysisMode,
+          }),
+          getFundamentalContextForSymbol(sym).catch(() => null),
+        ]);
+        latestIctReport = ictReport;
+        latestBars = ictReport.bars;
+        latestFeedFreshness = ictReport.feedStatus?.dataFreshness || "live_rest";
         latestQuant = ictReport.quant;
+        if (fundData) latestFundamental = fundData;
         toolsUsed.add(`Unified ICT+SMC (${ictReport.symbol} ${ictReport.timeframe.toUpperCase()})`);
         return {
           symbol: ictReport.symbol,
@@ -1376,6 +1551,7 @@ Rules:
           sessions: ictReport.sessions,
           advanced: ictReport.advanced,
           setup: ictReport.setup,
+          fundamentalContext: latestFundamental ?? null,
         };
       }
       if (name === "scan_market_watchlist") {
@@ -1586,6 +1762,7 @@ Rules:
         resolvedTf: latestQuant.timeframe,
         quant: latestQuant,
         htfQuant: latestHtfQuant ?? null,
+        fundamentalContext: latestFundamental ?? null,
         userMessage: params.message,
         accountBalance: currentWalletBalance,
         sessionId: params.sessionId,
@@ -1596,11 +1773,54 @@ Rules:
     }
   }
 
+  let annotatedChart: AnnotatedChartBuildResult | null = null;
+  if (latestQuant && latestBars && latestBars.length >= 10) {
+    annotatedChart = buildVerifiedAnnotatedChartSvg({
+      symbol: latestQuant.symbol,
+      timeframe: latestQuant.timeframe,
+      bars: latestBars,
+      ictReport: latestIctReport ?? null,
+      quant: latestQuant,
+      tradeLevels: structuredBrief
+        ? {
+            action: structuredBrief.suggestedAction,
+            entry: extractPrimaryNumericPrice(structuredBrief.howToPlaceTrade.entryZone),
+            stopLoss: extractPrimaryNumericPrice(structuredBrief.howToPlaceTrade.stopLossOrder),
+            tp1: extractPrimaryNumericPrice(structuredBrief.howToPlaceTrade.takeProfit1 || structuredBrief.howToPlaceTrade.takeProfitOrder),
+            tp2: extractPrimaryNumericPrice(structuredBrief.howToPlaceTrade.takeProfit2),
+            tp3: extractPrimaryNumericPrice(structuredBrief.howToPlaceTrade.takeProfit3),
+            support: extractPrimaryNumericPrice(structuredBrief.keyLevels.support),
+            resistance: extractPrimaryNumericPrice(structuredBrief.keyLevels.resistance),
+            trendLabel: `${latestQuant.structure.trend} · ${structuredBrief.combinedBias}`,
+          }
+        : latestIctReport
+          ? {
+              action: latestIctReport.setup.action,
+              entry: latestIctReport.setup.entryZone.triggerPrice,
+              stopLoss: latestIctReport.setup.stopLoss,
+              tp1: latestIctReport.setup.takeProfit1,
+              tp2: latestIctReport.setup.takeProfit2,
+              tp3: latestIctReport.setup.takeProfit3 ?? null,
+              trendLabel: latestIctReport.marketStructure.trend,
+            }
+          : undefined,
+      sourceLabel: latestQuant.source,
+      dataFreshness: latestFeedFreshness,
+    });
+    if (annotatedChart.available) {
+      toolsUsed.add("Verified Annotated OHLCV Chart");
+    }
+  }
+
   return {
     reply: chatRes.text || "Analysis complete.",
     brief: structuredBrief,
     quant: latestQuant,
     htfQuant: latestHtfQuant,
+    annotatedChart,
+    ictReport: latestIctReport
+      ? { ...latestIctReport, bars: latestIctReport.bars.slice(-120) }
+      : undefined,
     scanResults: latestScanResults,
     backtest: latestBacktest,
     sources: chatRes.sources.length > 0 ? chatRes.sources : undefined,
@@ -1612,105 +1832,15 @@ Rules:
   };
 }
 
-export async function recordTradeOutcomeMemory(entry: JournalEntry): Promise<TradingMemory | null> {
-  if (entry.outcome === "OPEN") return null;
-
-  const isLoss = entry.outcome === "LOST";
-  const isWinOrWait = entry.outcome === "WON" || entry.outcome === "SAVED_BY_WAIT";
-  const defaultCategory: MemoryCategory = isLoss
-    ? "mistake_lesson"
-    : isWinOrWait
-      ? "winning_pattern"
-      : "market_insight";
-
-  const deterministicTitle = isLoss
-    ? `${entry.symbol} ${entry.timeframe} Loss Post-Mortem (${entry.pnlPct}%)`
-    : entry.outcome === "SAVED_BY_WAIT"
-      ? `${entry.symbol} ${entry.timeframe} Saved By Wait`
-      : `${entry.symbol} ${entry.timeframe} ${entry.outcome} (${entry.pnlPct >= 0 ? "+" : ""}${entry.pnlPct}%)`;
-
-  const deterministicLesson = isLoss
-    ? `${entry.action} setup on ${entry.symbol} (${entry.timeframe}) ended LOST (${entry.pnlPct}%). Visual=${entry.visualBias}, Quant=${entry.quantBias}, Aligned=${entry.aligned}. ${
-        !entry.aligned
-          ? "Avoid taking trades when Visual and Quantitative biases conflict. "
-          : ""
-      }${entry.notes ? `Trader notes: ${entry.notes}` : "Re-check HTF ceiling/floor and invalidation before next entry."}`
-    : `${entry.action} setup on ${entry.symbol} (${entry.timeframe}) finished ${entry.outcome} (${entry.pnlPct >= 0 ? "+" : ""}${entry.pnlPct}%). Visual=${entry.visualBias}, Quant=${entry.quantBias}, Aligned=${entry.aligned}. ${entry.notes || ""}`.trim();
-
-  const hasAnyProvider = (
-    ["gemini", "openrouter", "groq", "openai", "xai", "anthropic"] as const
-  ).some((id) => isProviderConfigured(id));
-
-  if (!hasAnyProvider) {
-    return addMemory({
-      category: defaultCategory,
-      symbol: entry.symbol,
-      timeframe: entry.timeframe,
-      title: deterministicTitle,
-      lesson: deterministicLesson,
-      mistakeTag: isLoss && !entry.aligned ? "visual_quant_conflict" : isLoss ? "loss_review" : undefined,
-      sourceType: "journal_review",
-      sourceRefId: entry.id,
-      importance: isLoss ? 5 : 4,
-    });
-  }
-
-  try {
-    const { data: parsed } = await runProviderStructuredJson<{
-      title: string;
-      lesson: string;
-      mistakeTag?: string;
-      importance: number;
-    }>({
-      label: "Post-mortem memory generator",
-      systemInstruction: "Summarize closed paper trade outcomes into crisp, actionable trading memory rules.",
-      userPrompt: `Create a concise trading memory lesson from this closed Paper Journal trade: ${JSON.stringify({
-        symbol: entry.symbol,
-        timeframe: entry.timeframe,
-        action: entry.action,
-        outcome: entry.outcome,
-        pnlPct: entry.pnlPct,
-        visualBias: entry.visualBias,
-        quantBias: entry.quantBias,
-        aligned: entry.aligned,
-        notes: entry.notes,
-      })}. If LOST, name the sharpest root mistake/guardrail; if WON/SAVED_BY_WAIT, capture the repeatable winning habit.`,
-      geminiSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          lesson: { type: Type.STRING },
-          mistakeTag: { type: Type.STRING },
-          importance: { type: Type.NUMBER },
-        },
-        required: ["title", "lesson", "importance"],
-      },
-    });
-
-    return addMemory({
-      category: defaultCategory,
-      symbol: entry.symbol,
-      timeframe: entry.timeframe,
-      title: parsed.title || deterministicTitle,
-      lesson: parsed.lesson || deterministicLesson,
-      mistakeTag: parsed.mistakeTag || (isLoss ? "loss_review" : undefined),
-      sourceType: "journal_review",
-      sourceRefId: entry.id,
-      importance: parsed.importance || (isLoss ? 5 : 4),
-    });
-  } catch {
-    return addMemory({
-      category: defaultCategory,
-      symbol: entry.symbol,
-      timeframe: entry.timeframe,
-      title: deterministicTitle,
-      lesson: deterministicLesson,
-      mistakeTag: isLoss && !entry.aligned ? "visual_quant_conflict" : isLoss ? "loss_review" : undefined,
-      sourceType: "journal_review",
-      sourceRefId: entry.id,
-      importance: isLoss ? 5 : 4,
-    });
-  }
+export async function recordTradeOutcomeMemory(
+  entry: JournalEntry,
+  opts?: { closeReason?: string; livePrice?: number | null }
+): Promise<TradingMemory | null> {
+  return learnFromClosedJournalTrade({
+    entry,
+    closeReason: opts?.closeReason,
+    livePrice: opts?.livePrice,
+  });
 }
 
 export async function distillMemoriesFromChatsAndJournal(): Promise<TradingMemory[]> {

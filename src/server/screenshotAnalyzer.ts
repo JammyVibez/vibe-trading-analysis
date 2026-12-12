@@ -1,6 +1,16 @@
 import { Type } from "@google/genai";
 import { ProviderExecutionMeta, runProviderStructuredJson } from "./aiProviders.js";
 import {
+  type AnnotatedChartBuildResult,
+  buildVerifiedAnnotatedChartSvg,
+  refineScreenshotAnnotations,
+} from "./annotatedChartBuilder.js";
+import {
+  formatFundamentalContextForPrompt,
+  type FundamentalContextSnapshot,
+  getFundamentalContextForSymbol,
+} from "./fundamentalContext.js";
+import {
   AnalysisMode,
   calculatePositionSize,
   IctAnalysisReport,
@@ -11,6 +21,11 @@ import {
   runLiveIctAnalysis,
 } from "./ictEngine.js";
 import { normalizeSymbol, normalizeTimeframe, Timeframe } from "./marketData.js";
+import type { TradingMemory } from "./journalStore.js";
+import {
+  findMatchingMistakeWarnings,
+  formatMistakeGuardrailsForPrompt,
+} from "./mistakeLearning.js";
 
 export type ChartPlatform = "TradingView" | "Exness" | "MetaTrader" | "Mobile" | "Auto";
 export type ScreenshotAnalysisMode =
@@ -96,6 +111,8 @@ export interface ScreenshotAnalysisReport {
   setup: IctTradeSetup;
   visualAnnotations: VisualAnnotation[];
   verifiedLiveIct: IctAnalysisReport | null;
+  verifiedAnnotatedChart?: AnnotatedChartBuildResult | null;
+  fundamentalContext?: FundamentalContextSnapshot | null;
   screenshotObservations: string[];
   liveMarketObservations: string[];
   aiInterpretations: string[];
@@ -118,6 +135,8 @@ const SCREENSHOT_VISION_SCHEMA = {
     detectedSymbol: { type: Type.STRING },
     detectedTimeframe: { type: Type.STRING },
     visibleScaleDetected: { type: Type.STRING },
+    detectedScaleHigh: { type: Type.NUMBER },
+    detectedScaleLow: { type: Type.NUMBER },
     estimatedLastPrice: { type: Type.NUMBER },
     estimatedEntryLow: { type: Type.NUMBER },
     estimatedEntryHigh: { type: Type.NUMBER },
@@ -365,6 +384,7 @@ export async function analyzeChartScreenshot(params: {
   accountBalance?: number;
   riskPct?: number;
   accountCurrency?: string;
+  memories?: TradingMemory[];
 }): Promise<ScreenshotAnalysisReport> {
   const platform = params.platform ?? "Auto";
   const analysisMode = params.analysisMode ?? "ict_smc";
@@ -375,11 +395,12 @@ export async function analyzeChartScreenshot(params: {
   const riskPct = Number(params.riskPct) > 0 ? Number(params.riskPct) : 1.0;
   const accountCurrency = (params.accountCurrency || "USD").toUpperCase();
 
-  // Attempt live OHLCV verification upfront if the user explicitly specified an instrument
+  // Attempt live OHLCV & fundamental macro verification upfront if instrument is provided
   let verifiedLiveIct: IctAnalysisReport | null = null;
+  let fundamentalContext: FundamentalContextSnapshot | null = null;
   if (cleanSymbolInput) {
-    try {
-      verifiedLiveIct = await runLiveIctAnalysis({
+    const [ictRes, fundRes] = await Promise.allSettled([
+      runLiveIctAnalysis({
         symbol: cleanSymbolInput,
         timeframe: cleanTfInput || "1h",
         accountBalance,
@@ -387,10 +408,11 @@ export async function analyzeChartScreenshot(params: {
         accountCurrency,
         includeSmt: true,
         analysisMode: engineMode,
-      });
-    } catch {
-      verifiedLiveIct = null;
-    }
+      }),
+      getFundamentalContextForSymbol(cleanSymbolInput),
+    ]);
+    if (ictRes.status === "fulfilled") verifiedLiveIct = ictRes.value;
+    if (fundRes.status === "fulfilled") fundamentalContext = fundRes.value;
   }
 
   const verifiedContextBlock = verifiedLiveIct
@@ -407,21 +429,33 @@ export async function analyzeChartScreenshot(params: {
 Cross-check the image against live prices; if image is older or shifted, never claim it matches live state.`
     : `\nNo live OHLCV match yet — treat visual price readings strictly as VISUALLY ESTIMATED.`;
 
+  const fundamentalPromptBlock = fundamentalContext
+    ? `\n\n${formatFundamentalContextForPrompt(fundamentalContext)}`
+    : "";
+
+  const memories = params.memories ?? [];
+  const mistakeGuardrailsBlock = formatMistakeGuardrailsForPrompt(memories, cleanSymbolInput);
+  const guardrailsPromptBlock = mistakeGuardrailsBlock ? `\n\n${mistakeGuardrailsBlock}` : "";
+
   const maxRiskUsd = Number(((accountBalance * riskPct) / 100).toFixed(2));
-  const systemInstruction = `You are DPX Trading Signals' senior institutional ICT, SMC, and technical chart vision analyst.
+  const systemInstruction = `You are DPX Trading Signals' senior institutional ICT, SMC, Macro, and Chart Vision analyst.
 Rules:
-1. NEVER force ICT/SMC concepts without clear visual evidence.
-2. Separate screenshotObservations (objective pixels), aiInterpretations (ICT+SMC read), and unverifiedAssumptions (missing scale, unknown HTF/spread).
-3. Distinguish visually estimated prices vs live prices; set isClear=false if cropped/blurry.
-4. Focus on mode="${analysisMode}": ict/ict_only (sweeps, MSS, FVG/IFVG, OB/Breaker, OTE, Kill Zones), smc_only (Int/Ext structure, BOS/CHOCH, Supply/Demand, EQH/EQL, Inducement), traditional (candles, S/R, breakouts, MAs/oscillators), combined/ict_smc/all_combined (unify ICT+SMC+traditional; note conflicts openly).
-5. visualAnnotations: up to 10 normalized boxes/lines/markers (0..100 coordinates) over visible chart features.
-6. Respect $${accountBalance.toFixed(2)} wallet (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss); note micro/cent/fractional considerations for small accounts.
-7. SHORT-TERM PRIORITY & REQUIRED LEVELS: Prioritize short-term setups (10–30 min or 1–4 hours max; 15m/1h preferred, 4h normal upper limit). Every setup must include 1 Entry, 1 Stop Loss, and 3 Take Profits (estimatedTakeProfit1, estimatedTakeProfit2, estimatedTakeProfit3), estimatedDuration, and clear invalidation. If holding >4h is expected, set isLongTermSetup=true and explain why in longTermExplanation.
-8. STRICT 80-100% CONVICTION GATE: Output setupExists=true and BUY/SELL ONLY if confidence >= 80, R:R >= 2.0:1, and price is at a clean unmitigated level. Never force a weak setup — output action="NO TRADE" and explain why NOT to trade.`;
+1. NEVER force ICT/SMC concepts without clear visual evidence on the chart.
+2. Separate screenshotObservations (objective chart pixels), aiInterpretations (technical + fundamental read), and unverifiedAssumptions (missing scale, unknown HTF/spread). Never present confidence scores as guaranteed probabilities.
+3. Distinguish visually estimated prices vs live verified prices; set isClear=false if cropped/blurry or candlesticks are illegible.
+4. Read the chart's visible right-side price axis carefully and populate detectedScaleHigh and detectedScaleLow accurately when visible.
+5. Focus on mode="${analysisMode}": ict/ict_only (sweeps, MSS, FVG/IFVG, OB/Breaker, OTE, Kill Zones), smc_only (Int/Ext structure, BOS/CHOCH, Supply/Demand, EQH/EQL, Inducement), traditional (candles, S/R, trend direction, breakouts, MAs/oscillators), combined/ict_smc/all_combined (unify ICT+SMC+traditional; note conflicts openly).
+6. visualAnnotations (direct markup onto the original screenshot, 0..100 normalized coordinates matching visible chart regions without covering candles or the right price axis):
+   - Mark ONLY levels you can identify confidently from the actual screenshot (omit anything uncertain!).
+   - Include: BOS / CHOCH structure events (category="structure_events", shape="marker"), Order Blocks ("order_block", "box"), Fair Value Gaps ("fvg", "box"), Liquidity pools & sweeps ("liquidity_pool", "line" or "marker"), Support & Resistance ("support_resistance", "box" or "line"), plus Entry ("entry_zone", "line"), SL and TP1/TP2/TP3 ("sl_tp", "line") aligned to the visible price scale!
+7. Respect $${accountBalance.toFixed(2)} wallet (${riskPct}% risk = $${maxRiskUsd.toFixed(2)} max loss).
+8. SHORT-TERM PRIORITY & REQUIRED LEVELS: Prioritize short-term setups (10–30 min or 1–4 hours max; 15m/1h preferred, 4h normal upper limit). Every BUY/SELL setup must include 1 Entry, 1 Stop Loss, and 3 Take Profits (estimatedTakeProfit1, estimatedTakeProfit2, estimatedTakeProfit3), estimatedDuration, and invalidation. If holding >4h is expected, set isLongTermSetup=true and explain why in longTermExplanation.
+9. STRICT 80-100% CONVICTION GATE & NEWS CAUTION: Output setupExists=true and BUY/SELL ONLY if confidence >= 80, R:R >= 2.0:1, market isn't choppy/overextended, and no contradictory high-impact catalyst blocks execution. Otherwise output action="NO TRADE" and explain why NOT to trade.
+10. PAST MISTAKE GUARDRAILS: Check MANDATORY PAST MISTAKE GUARDRAILS below. Never repeat previously learned errors; if current price action matches a logged mistake condition, explain it in aiInterpretations and set action="NO TRADE".`;
 
   const userPrompt = `Platform: ${platform} | Instrument: ${cleanSymbolInput || "Detect"} | Timeframe: ${cleanTfInput || "Detect"} | Mode: ${analysisMode} | Wallet: $${accountBalance.toFixed(2)} ($${maxRiskUsd.toFixed(2)} risk)
-Scale Hint: ${params.visibleScaleHint?.trim() || "None"} | Context: ${params.contextNote?.trim() || "None"}${verifiedContextBlock}
-Examine the chart screenshot and output the structured report and overlay annotations.`;
+Scale Hint: ${params.visibleScaleHint?.trim() || "None"} | Context: ${params.contextNote?.trim() || "None"}${verifiedContextBlock}${fundamentalPromptBlock}${guardrailsPromptBlock}
+Examine the chart screenshot and output the structured technical + fundamental report and precision pixel-aligned annotations.`;
 
   const { data: vision, providerMeta } = await runProviderStructuredJson<any>({
     label: "Screenshot Chart Vision Analyzer",
@@ -435,21 +469,40 @@ Examine the chart screenshot and output the structured report and overlay annota
   const resolvedSymbol = cleanSymbolInput || String(vision.detectedSymbol || "").trim() || "UNKNOWN";
   const resolvedTf = normalizeTimeframe(cleanTfInput || String(vision.detectedTimeframe || "1h"));
 
-  // Second chance to fetch verified live OHLCV if vision detected a symbol that wasn't passed explicitly
-  if (!verifiedLiveIct && resolvedSymbol !== "UNKNOWN") {
-    try {
-      verifiedLiveIct = await runLiveIctAnalysis({
-        symbol: resolvedSymbol,
-        timeframe: resolvedTf,
-        accountBalance,
-        riskPct,
-        accountCurrency,
-        includeSmt: true,
-        analysisMode: engineMode,
-      });
-    } catch {
-      verifiedLiveIct = null;
+  // Second chance to fetch verified live OHLCV & fundamental macro data if vision detected symbol
+  if (resolvedSymbol !== "UNKNOWN") {
+    const tasks: Array<Promise<void>> = [];
+    if (!verifiedLiveIct) {
+      tasks.push(
+        runLiveIctAnalysis({
+          symbol: resolvedSymbol,
+          timeframe: resolvedTf,
+          accountBalance,
+          riskPct,
+          accountCurrency,
+          includeSmt: true,
+          analysisMode: engineMode,
+        })
+          .then((r) => {
+            verifiedLiveIct = r;
+          })
+          .catch(() => {
+            verifiedLiveIct = null;
+          })
+      );
     }
+    if (!fundamentalContext) {
+      tasks.push(
+        getFundamentalContextForSymbol(resolvedSymbol)
+          .then((f) => {
+            fundamentalContext = f;
+          })
+          .catch(() => {
+            fundamentalContext = null;
+          })
+      );
+    }
+    if (tasks.length > 0) await Promise.allSettled(tasks);
   }
 
   const priceOriginDefault: "visually_estimated" | "verified_ohlc" = verifiedLiveIct
@@ -525,7 +578,7 @@ Examine the chart screenshot and output the structured report and overlay annota
   let rawConfidence = Math.max(15, Math.min(96, Number(vision.confidenceScore) || (isClear ? 65 : 30)));
   const extraRejectReasons: string[] = [];
 
-  // Build position sizing if clear Entry & SL numbers exist (preferring verifiedLiveIct setup if aligned, or vision estimates)
+  // Build position sizing if clear Entry & SL numbers exist (only fuse verifiedLiveIct SL/TP when screenshot scale matches live feed)
   const estEntryLow = Number(vision.estimatedEntryLow);
   const estEntryHigh = Number(vision.estimatedEntryHigh);
   const estLast = Number(vision.estimatedLastPrice);
@@ -534,38 +587,56 @@ Examine the chart screenshot and output the structured report and overlay annota
   const estTp2 = Number(vision.estimatedTakeProfit2);
   const estTp3 = Number(vision.estimatedTakeProfit3);
 
+  const feedDiscrepancies = evaluateScreenshotLiveDiscrepancy({
+    screenshotLastPrice: Number.isFinite(estLast) ? estLast : null,
+    liveReport: verifiedLiveIct,
+    visibleScaleDetected: String(vision.visibleScaleDetected || ""),
+  });
+
+  const canFallbackLiveLevels = Boolean(verifiedLiveIct && !feedDiscrepancies.hasDiscrepancy);
+
   const entryTrigger = !isClear
     ? null
     : Number.isFinite(estEntryLow) && Number.isFinite(estEntryHigh) && estEntryLow > 0 && estEntryHigh > 0
       ? roundPrice((estEntryLow + estEntryHigh) / 2)
       : Number.isFinite(estLast) && estLast > 0
         ? roundPrice(estLast)
-        : verifiedLiveIct?.lastPrice ?? null;
+        : canFallbackLiveLevels
+          ? verifiedLiveIct!.lastPrice
+          : null;
 
   const stopLoss = !isClear
     ? null
     : Number.isFinite(estSl) && estSl > 0
       ? roundPrice(estSl)
-      : verifiedLiveIct?.setup.stopLoss ?? null;
+      : canFallbackLiveLevels
+        ? verifiedLiveIct!.setup.stopLoss
+        : null;
   const takeProfit1 = !isClear
     ? null
     : Number.isFinite(estTp1) && estTp1 > 0
       ? roundPrice(estTp1)
-      : verifiedLiveIct?.setup.takeProfit1 ?? null;
+      : canFallbackLiveLevels
+        ? verifiedLiveIct!.setup.takeProfit1
+        : null;
   const riskDistForTp = entryTrigger && stopLoss ? Math.abs(entryTrigger - stopLoss) : null;
   const signDir = direction === "Bearish" || action === "SELL" ? -1 : 1;
   const takeProfit2 = !isClear
     ? null
     : Number.isFinite(estTp2) && estTp2 > 0
       ? roundPrice(estTp2)
-      : verifiedLiveIct?.setup.takeProfit2 ??
-        (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 2.8)) : null);
+      : canFallbackLiveLevels
+        ? (verifiedLiveIct!.setup.takeProfit2 ??
+          (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 2.8)) : null))
+        : null;
   const takeProfit3 = !isClear
     ? null
     : Number.isFinite(estTp3) && estTp3 > 0
       ? roundPrice(estTp3)
-      : verifiedLiveIct?.setup.takeProfit3 ??
-        (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 3.8)) : null);
+      : canFallbackLiveLevels
+        ? (verifiedLiveIct!.setup.takeProfit3 ??
+          (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 3.8)) : null))
+        : null;
 
   let riskRewardRatio: number | null = null;
   if (entryTrigger && stopLoss && takeProfit1) {
@@ -573,12 +644,6 @@ Examine the chart screenshot and output the structured report and overlay annota
     const rewDist = Math.abs(takeProfit1 - entryTrigger);
     if (riskDist > 0) riskRewardRatio = Number((rewDist / riskDist).toFixed(2));
   }
-
-  const feedDiscrepancies = evaluateScreenshotLiveDiscrepancy({
-    screenshotLastPrice: Number.isFinite(estLast) ? estLast : null,
-    liveReport: verifiedLiveIct,
-    visibleScaleDetected: String(vision.visibleScaleDetected || ""),
-  });
 
   if (verifiedLiveIct && direction !== "Neutral") {
     const liveDir = verifiedLiveIct.setup.marketDirection;
@@ -610,6 +675,33 @@ Examine the chart screenshot and output the structured report and overlay annota
     action = "NO TRADE";
   }
 
+  if (fundamentalContext?.highImpactCautionActive && fundamentalContext.highImpactCautionReason) {
+    extraRejectReasons.push(
+      `HIGH-IMPACT EVENT RISK: ${fundamentalContext.highImpactCautionReason}`
+    );
+    rawConfidence = Math.min(rawConfidence, 74);
+  }
+
+  const alignedWithLive =
+    !verifiedLiveIct ||
+    direction === "Neutral" ||
+    verifiedLiveIct.setup.marketDirection === "Neutral" ||
+    verifiedLiveIct.setup.marketDirection === direction;
+  const matchedGuardrails = findMatchingMistakeWarnings(memories, {
+    symbol: verifiedLiveIct?.symbol || resolvedSymbol,
+    direction,
+    htfBias: verifiedLiveIct?.htfBias,
+    overextended: verifiedLiveIct?.quant.indicators.overextended,
+    aligned: alignedWithLive,
+  });
+  const criticalGuardrailTriggered = matchedGuardrails.some((w) =>
+    /#(against_htf_bias|visual_quant_conflict|chasing_overextended)/.test(w)
+  );
+  if (criticalGuardrailTriggered) {
+    rawConfidence = Math.min(rawConfidence, 65);
+    extraRejectReasons.push(...matchedGuardrails);
+  }
+
   if (action !== "NO TRADE") {
     if (rawConfidence < 80) {
       extraRejectReasons.push(
@@ -625,6 +717,21 @@ Examine the chart screenshot and output the structured report and overlay annota
       action = "NO TRADE";
     }
   }
+
+  const detectedScaleLow = Number(vision.detectedScaleLow);
+  const detectedScaleHigh = Number(vision.detectedScaleHigh);
+  const refinedAnnotations = refineScreenshotAnnotations({
+    rawAnnotations: annotations,
+    action,
+    isClear,
+    entryPrice: entryTrigger,
+    stopLoss,
+    takeProfit1,
+    takeProfit2,
+    takeProfit3,
+    scaleLow: Number.isFinite(detectedScaleLow) && detectedScaleLow > 0 ? detectedScaleLow : null,
+    scaleHigh: Number.isFinite(detectedScaleHigh) && detectedScaleHigh > 0 ? detectedScaleHigh : null,
+  });
 
   const instrumentSpec = normalizeSymbol(verifiedLiveIct?.symbol || resolvedSymbol);
   const positionSizing =
@@ -743,14 +850,16 @@ Examine the chart screenshot and output the structured report and overlay annota
       ]
     : ["No verified live exchange/market feed matched — live price cross-check unavailable."];
 
-  const aiInterpretations: string[] =
-    Array.isArray(vision.aiInterpretations) && vision.aiInterpretations.length > 0
+  const aiInterpretations: string[] = [
+    ...(Array.isArray(vision.aiInterpretations) && vision.aiInterpretations.length > 0
       ? vision.aiInterpretations.map((x: unknown) => String(x))
       : [
           `Directional read: ${direction} (${setup.setupType})`,
           ...(Array.isArray(vision.identifiedIctConcepts) ? vision.identifiedIctConcepts.map((c: unknown) => `ICT: ${String(c)}`) : []),
           ...(Array.isArray(vision.identifiedSmcConcepts) ? vision.identifiedSmcConcepts.map((c: unknown) => `SMC: ${String(c)}`) : []),
-        ];
+        ]),
+    ...matchedGuardrails.filter((w) => !extraRejectReasons.includes(w)),
+  ];
 
   const unverifiedAssumptions: string[] = [
     ...(Array.isArray(vision.unverifiedAssumptions) ? vision.unverifiedAssumptions.map((x: unknown) => String(x)) : []),
@@ -774,6 +883,26 @@ Examine the chart screenshot and output the structured report and overlay annota
         ? "FIRM DECISION: Do NOT trade this chart right now. The setup lacks 80–100% institutional alignment or acceptable 2.0:1+ R:R. If you choose to enter anyway, it is strictly at your own risk."
         : `Wait for price near ${setup.entryZone.low}–${setup.entryZone.high}, verify live broker price matches${feedDiscrepancies.hasDiscrepancy ? " (WARNING: live price shifted since screenshot)" : ""}, and protect with Stop Loss ${stopLoss ?? "below swing"}.`,
   };
+
+  const verifiedAnnotatedChart = verifiedLiveIct
+    ? buildVerifiedAnnotatedChartSvg({
+        symbol: verifiedLiveIct.symbol,
+        timeframe: verifiedLiveIct.timeframe,
+        bars: verifiedLiveIct.bars,
+        ictReport: verifiedLiveIct,
+        tradeLevels: {
+          action,
+          entry: entryTrigger,
+          stopLoss,
+          tp1: takeProfit1,
+          tp2: takeProfit2,
+          tp3: takeProfit3,
+          trendLabel: `${verifiedLiveIct.marketStructure.trend} · HTF ${verifiedLiveIct.htfBias}`,
+        },
+        sourceLabel: verifiedLiveIct.source,
+        dataFreshness: verifiedLiveIct.feedStatus?.dataFreshness || "live_rest",
+      })
+    : null;
 
   return {
     id: `scr_${Date.now().toString(36)}`,
@@ -808,12 +937,20 @@ Examine the chart screenshot and output the structured report and overlay annota
     bearishInvalidation: String(vision.bearishInvalidation || ""),
     setupExists: action !== "NO TRADE",
     setup,
-    visualAnnotations: annotations,
+    visualAnnotations: refinedAnnotations,
     verifiedLiveIct,
+    verifiedAnnotatedChart,
+    fundamentalContext,
     screenshotObservations,
-    liveMarketObservations,
+    liveMarketObservations: [
+      ...liveMarketObservations,
+      ...(fundamentalContext?.verifiedFactsSummary ?? []).slice(0, 3),
+    ],
     aiInterpretations,
-    unverifiedAssumptions,
+    unverifiedAssumptions: [
+      ...unverifiedAssumptions,
+      "Confidence scores represent AI heuristic confluence alignment, not guaranteed win probabilities.",
+    ],
     feedDiscrepancies,
     beginnerSummary,
     providerMeta,

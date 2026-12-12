@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUp,
@@ -6,7 +6,6 @@ import {
   BookOpen,
   Brain,
   Camera,
-  Download,
   ExternalLink,
   Eye,
   ImagePlus,
@@ -31,9 +30,13 @@ import {
   ScreenshotAnalysisMode,
   ScreenshotAnalysisReport,
   UserProfile,
-  VisualAnnotation,
   WatchlistScanItem,
 } from "../types";
+import {
+  AnnotatedOriginalScreenshot,
+  FundamentalContextSection,
+  VerifiedAnnotatedMarketChart,
+} from "./AnnotatedChartPanel";
 import { DpxLogo } from "./DpxLogo";
 import { HybridBriefCard } from "./HybridBriefCard";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -63,17 +66,6 @@ const ANNOTATION_MODES: Array<{ id: ScreenshotAnalysisMode; label: string }> = [
   { id: "traditional", label: "Traditional TA" },
   { id: "all_combined", label: "All Combined" },
 ];
-
-function colorForAnnotation(a: VisualAnnotation): string {
-  if (a.category === "sl_tp") return a.label.toLowerCase().includes("stop") ? "#ef4444" : "#10b981";
-  if (a.category === "entry_zone") return "#34d399";
-  if (a.category === "supply_demand") return a.direction === "bearish" ? "#fb7185" : "#22c55e";
-  if (a.category === "fvg") return a.direction === "bearish" ? "#f43f5e" : "#14b8a6";
-  if (a.category === "order_block") return a.direction === "bearish" ? "#ef4444" : "#10b981";
-  if (a.category === "liquidity_pool") return "#f59e0b";
-  if (a.category === "premium_discount") return "#a3a3a3";
-  return "#a3a3a3";
-}
 
 const WatchlistScanTable: React.FC<{
   items: WatchlistScanItem[];
@@ -230,125 +222,8 @@ const AnnotatedScreenshotReportCard: React.FC<{
   onJournalChanged?: () => Promise<void> | void;
   onAddToSignal?: (draft: AdminSignalDraft) => void;
 }> = ({ report, imageUrl, accountBalance, riskPct, onJournalChanged, onAddToSignal }) => {
-  const [enabledCategories, setEnabledCategories] = useState<Record<string, boolean>>({
-    order_block: true,
-    supply_demand: true,
-    fvg: true,
-    liquidity_pool: true,
-    support_resistance: true,
-    structure_events: true,
-    premium_discount: true,
-    entry_zone: true,
-    sl_tp: true,
-  });
   const [logging, setLogging] = useState(false);
   const [loggedNote, setLoggedNote] = useState<string | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const visibleAnnotations = useMemo(
-    () => (report.visualAnnotations ?? []).filter((a) => enabledCategories[a.category] !== false),
-    [report, enabledCategories]
-  );
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !imageUrl) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const img = new Image();
-    img.onload = () => {
-      const targetW = Math.min(1320, Math.max(760, img.naturalWidth || 960));
-      const scale = targetW / (img.naturalWidth || 960);
-      const targetH = Math.round((img.naturalHeight || 540) * scale);
-      canvas.width = targetW;
-      canvas.height = targetH;
-
-      ctx.clearRect(0, 0, targetW, targetH);
-      ctx.drawImage(img, 0, 0, targetW, targetH);
-
-      for (const a of visibleAnnotations) {
-        const x1 = (a.x1Pct / 100) * targetW;
-        const y1 = (a.y1Pct / 100) * targetH;
-        const x2 = (a.x2Pct / 100) * targetW;
-        const y2 = (a.y2Pct / 100) * targetH;
-        const color = colorForAnnotation(a);
-
-        ctx.save();
-        if (a.shape === "box") {
-          const left = Math.min(x1, x2);
-          const top = Math.min(y1, y2);
-          const w = Math.max(24, Math.abs(x2 - x1));
-          const h = Math.max(14, Math.abs(y2 - y1));
-          ctx.fillStyle = `${color}26`;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 2;
-          ctx.fillRect(left, top, w, h);
-          ctx.strokeRect(left, top, w, h);
-
-          const tag = `${a.label}${a.priceText ? ` (${a.priceText})` : ""}`;
-          ctx.font = "bold 12px ui-monospace, monospace";
-          const textW = ctx.measureText(tag).width + 10;
-          ctx.fillStyle = "rgba(0, 0, 0, 0.88)";
-          ctx.fillRect(left, Math.max(0, top - 18), textW, 18);
-          ctx.fillStyle = color;
-          ctx.fillText(tag, left + 5, Math.max(13, top - 5));
-        } else if (a.shape === "line") {
-          const y = y1;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 2;
-          ctx.setLineDash([7, 5]);
-          ctx.beginPath();
-          ctx.moveTo(x1, y);
-          ctx.lineTo(Math.max(x1 + 40, x2), y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          const tag = `${a.label}${a.priceText ? `: ${a.priceText}` : ""}`;
-          ctx.font = "bold 12px ui-monospace, monospace";
-          const textW = ctx.measureText(tag).width + 10;
-          ctx.fillStyle = "rgba(0, 0, 0, 0.88)";
-          ctx.fillRect(x1, Math.max(0, y - 19), textW, 18);
-          ctx.fillStyle = color;
-          ctx.fillText(tag, x1 + 5, Math.max(13, y - 6));
-        } else {
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.arc(x1, y1, 6, 0, Math.PI * 2);
-          ctx.fill();
-          const tag = `${a.label}`;
-          ctx.font = "bold 12px ui-monospace, monospace";
-          const textW = ctx.measureText(tag).width + 10;
-          ctx.fillStyle = "rgba(0, 0, 0, 0.88)";
-          ctx.fillRect(x1 + 8, Math.max(0, y1 - 10), textW, 18);
-          ctx.fillStyle = "#ffffff";
-          ctx.fillText(tag, x1 + 13, Math.max(12, y1 + 3));
-        }
-        ctx.restore();
-      }
-
-      const stamp = `DPX SIGNALS · ${report.instrument} ${report.timeframe.toUpperCase()} · ${report.platform}`;
-      ctx.save();
-      ctx.font = "11px ui-monospace, monospace";
-      const sw = ctx.measureText(stamp).width + 14;
-      ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
-      ctx.fillRect(10, targetH - 26, sw, 20);
-      ctx.fillStyle = "#10b981";
-      ctx.fillText(stamp, 17, targetH - 12);
-      ctx.restore();
-    };
-    img.src = imageUrl;
-  }, [imageUrl, visibleAnnotations, report]);
-
-  const handleDownloadAnnotated = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const url = canvas.toDataURL("image/png");
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `dpx_${(report.instrument || "chart").replace(/[^a-zA-Z0-9]/g, "_")}_${Date.now()}.png`;
-    a.click();
-  };
 
   const handleLogSetup = async () => {
     setLogging(true);
@@ -423,56 +298,18 @@ const AnnotatedScreenshotReportCard: React.FC<{
         </div>
       </div>
 
-      {/* Annotated Canvas when image available */}
+      {/* Direct Original Screenshot Markup */}
       {imageUrl && (
-        <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden bg-black">
-          <div className="px-3.5 py-2.5 border-b border-neutral-800 bg-[#0A0A0A] flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-neutral-200">
-              Auto-Annotated Chart ({visibleAnnotations.length} zones)
-            </span>
-            <button
-              type="button"
-              onClick={handleDownloadAnnotated}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-500 text-black font-semibold text-[11px] hover:bg-emerald-400 transition cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export PNG
-            </button>
-          </div>
-          <div className="px-3 py-2 border-b border-neutral-800 bg-black flex flex-wrap gap-1.5">
-            {[
-              { id: "order_block", label: "Order Blocks" },
-              { id: "supply_demand", label: "Supply / Demand" },
-              { id: "fvg", label: "FVG" },
-              { id: "liquidity_pool", label: "Liquidity" },
-              { id: "support_resistance", label: "S/R" },
-              { id: "structure_events", label: "Structure" },
-              { id: "entry_zone", label: "Entry" },
-              { id: "sl_tp", label: "SL / TP" },
-            ].map((cat) => {
-              const active = enabledCategories[cat.id] !== false;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() =>
-                    setEnabledCategories((prev) => ({ ...prev, [cat.id]: !active }))
-                  }
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium border transition cursor-pointer ${
-                    active
-                      ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
-                      : "border-neutral-800 text-neutral-500"
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="p-2 flex justify-center bg-black">
-            <canvas ref={canvasRef} className="max-w-full h-auto rounded" />
-          </div>
-        </div>
+        <AnnotatedOriginalScreenshot
+          imageUrl={imageUrl}
+          annotations={report.visualAnnotations ?? []}
+          instrument={report.instrument}
+          timeframe={report.timeframe}
+          platform={report.platform}
+          overallDirection={report.overallDirection}
+          setupAction={report.setup.action}
+          visibleScaleDetected={report.visibleScaleDetected}
+        />
       )}
 
       {/* Verification Banner */}
@@ -653,17 +490,41 @@ const AnnotatedScreenshotReportCard: React.FC<{
         )}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums text-[11px] text-neutral-700 dark:text-neutral-300">
           <div>
-            Entry: {report.setup.entryZone.low} – {report.setup.entryZone.high}
+            Entry:{" "}
+            {report.setup.action === "NO TRADE" && !report.setup.stopLoss
+              ? "Stand aside"
+              : `${report.setup.entryZone.low} – ${report.setup.entryZone.high}`}
           </div>
           <div>SL: {report.setup.stopLoss ?? "N/A"}</div>
           <div>
             TP1/2/3: {report.setup.takeProfit1 ?? "—"} / {report.setup.takeProfit2 ?? "—"} / {report.setup.takeProfit3 ?? "—"}
           </div>
           <div className="text-emerald-600 dark:text-emerald-400">
+            {report.setup.isLongTermSetup ? "Long-Term Setup: " : ""}
             {report.setup.estimatedDuration || report.setup.positionSizing?.recommendedLotsOrUnitsText || "1–4h"}
           </div>
         </div>
+        {report.setup.keyInvalidationLevel !== null && (
+          <div className="text-[11px] text-neutral-600 dark:text-neutral-400">
+            <strong className="text-neutral-800 dark:text-neutral-200">Invalidation:</strong>{" "}
+            <span className="font-mono tabular-nums">{report.setup.keyInvalidationLevel}</span>
+            {report.setup.longTermExplanation ? ` — ${report.setup.longTermExplanation}` : ""}
+          </div>
+        )}
       </div>
+
+      {/* Verified Live OHLCV Chart Reference (when exchange/broker bars were fused) */}
+      {(report.verifiedAnnotatedChart || report.verifiedLiveIct) && (
+        <VerifiedAnnotatedMarketChart
+          annotatedChart={report.verifiedAnnotatedChart}
+          ictReport={report.verifiedLiveIct}
+        />
+      )}
+
+      {/* Fundamental & Macro Calendar Context */}
+      {report.fundamentalContext && (
+        <FundamentalContextSection context={report.fundamentalContext} />
+      )}
     </div>
   );
 };
@@ -682,7 +543,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
   const [prompt, setPrompt] = useState("");
   const [symbolOverride, setSymbolOverride] = useState("");
   const [timeframeOverride, setTimeframeOverride] = useState("1h");
-  const [chartAnalysisStyle, setChartAnalysisStyle] = useState<"hybrid" | "annotate">("hybrid");
+  const [chartAnalysisStyle, setChartAnalysisStyle] = useState<"hybrid" | "annotate">("annotate");
   const [platform, setPlatform] = useState<ChartPlatform>(
     user.preferredPlatform === "MetaTrader"
       ? "MetaTrader"
@@ -1005,7 +866,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
       </div>
 
       {/* Unified Stream */}
-      <div className="flex-1 max-w-4xl w-full mx-auto pb-8 space-y-6">
+      <div className="flex-1 max-w-4xl w-full mx-auto pb-28 sm:pb-14 space-y-6">
         {turns.length === 0 && !pendingUserTurn ? (
           <div className="pt-6 md:pt-10 pb-4 space-y-7">
             <div className="space-y-2.5 max-w-2xl">
@@ -1183,13 +1044,22 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                           brief={turn.brief}
                           quant={turn.quant}
                           htfQuant={turn.htfQuant}
+                          annotatedChart={turn.annotatedChart}
+                          ictReport={turn.ictReport}
                           accountBalance={accountBalance}
                           onLogToJournal={onLogToJournal}
                           onAddToSignal={onAddToSignal}
                         />
                       )}
 
-                      {!turn.brief && turn.quant && <MarketPriceChart quant={turn.quant} />}
+                      {!turn.brief && (turn.annotatedChart || turn.ictReport || turn.quant) && (
+                        <VerifiedAnnotatedMarketChart
+                          annotatedChart={turn.annotatedChart}
+                          ictReport={turn.ictReport}
+                          quant={turn.quant}
+                          fallbackChart={turn.quant ? <MarketPriceChart quant={turn.quant} /> : undefined}
+                        />
+                      )}
 
                       {turn.walletUpdate && (
                         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl bg-white dark:bg-[#0E1014] p-4 space-y-2.5 text-xs">
@@ -1325,7 +1195,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
       </div>
 
       {/* Unified Bottom Prompt & Screenshot Composer */}
-      <div className="sticky bottom-2 sm:bottom-3 z-20 max-w-4xl w-full mx-auto">
+      <div className="sticky bottom-[4.5rem] sm:bottom-3 z-20 max-w-4xl w-full mx-auto">
         {errorMsg && (
           <div className="mb-2 px-3.5 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs text-rose-700 dark:text-rose-200 flex items-center justify-between gap-2">
             <span>{errorMsg}</span>
@@ -1387,7 +1257,7 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                     {imageBase64 ? `${Math.round((imageBase64.length * 0.75) / 1024)} KB` : "ready"})
                   </div>
                   <div className="text-neutral-500">
-                    Choose Hybrid Signal Brief or Deep Chart Annotation below
+                    Marks your exact original screenshot with Entry, SL, TP1–TP3, OB, FVG, Liquidity &amp; BOS/CHOCH
                   </div>
                 </div>
                 <button
@@ -1404,6 +1274,17 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                 <div className="inline-flex rounded-lg border border-neutral-200 dark:border-neutral-800 p-0.5 bg-neutral-100 dark:bg-black">
                   <button
                     type="button"
+                    onClick={() => setChartAnalysisStyle("annotate")}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                      chartAnalysisStyle === "annotate"
+                        ? "bg-emerald-500 text-black"
+                        : "text-neutral-500"
+                    }`}
+                  >
+                    Annotate Original Chart
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setChartAnalysisStyle("hybrid")}
                     className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
                       chartAnalysisStyle === "hybrid"
@@ -1412,17 +1293,6 @@ export const UnifiedAiStudio: React.FC<UnifiedAiStudioProps> = ({
                     }`}
                   >
                     Hybrid Signal Brief
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChartAnalysisStyle("annotate")}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                      chartAnalysisStyle === "annotate"
-                        ? "bg-emerald-500 text-black"
-                        : "text-neutral-500"
-                    }`}
-                  >
-                    Deep Chart Annotation
                   </button>
                 </div>
 

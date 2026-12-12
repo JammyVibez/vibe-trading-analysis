@@ -14,6 +14,8 @@ import {
 } from "./marketData.js";
 import { analyzeSmcOnBars, SmcAnalysisOutput } from "./smcEngine.js";
 
+export type { OHLCVBar };
+
 // --- Core Unified ICT + SMC Types ---
 
 export type IctBias = "Bullish" | "Bearish" | "Neutral";

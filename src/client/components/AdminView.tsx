@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Ban,
   BarChart3,
   Bell,
@@ -52,6 +53,8 @@ import {
   AcademyCourseSummary,
   AcademyLessonItem,
   AcademyModuleItem,
+  ActivePositionAssessment,
+  ActivePositionMonitorSummary,
   AdminMediaAssetView,
   AdminOverviewData,
   AdminPlatformAnalytics,
@@ -120,6 +123,11 @@ export interface AdminViewProps {
   onOpenAiModal: () => void;
   onOpenNotifDrawer: () => void;
   onNavigate: (tab: PlatformViewTab) => void;
+  navContext?: {
+    subtab?: string;
+    signalId?: string;
+    journalEntryId?: string;
+  };
 }
 
 type AdminModuleTab =
@@ -170,6 +178,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOpenAiModal,
   onOpenNotifDrawer,
   onNavigate,
+  navContext,
 }) => {
   const isExecutive = isClientExecutiveAdmin(currentUser.role);
   const isSuperAdmin = isClientSuperAdmin(currentUser.role);
@@ -228,6 +237,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [sigSaving, setSigSaving] = useState(false);
   const [quickSignalDraft, setQuickSignalDraft] = useState<AdminSignalDraft | null>(null);
   const [quickSignalSaving, setQuickSignalSaving] = useState(false);
+  const [positionMonitor, setPositionMonitor] = useState<ActivePositionMonitorSummary | null>(null);
+  const [checkingPositions, setCheckingPositions] = useState(false);
+  const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
 
   // Academy CMS state
   const [courses, setCourses] = useState<AcademyCourseSummary[]>([]);
@@ -404,6 +416,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           proposedSignals?: ProposedEconomicSignalView[];
           deliveryRecords?: AlertDeliveryRecordView[];
         }>("/api/admin/market-intelligence/overview"),
+        fetchJsonWithWarmup<{ monitor: ActivePositionMonitorSummary }>("/api/admin/position-monitor"),
       ]);
 
       const unwrap = <T,>(idx: number) => {
@@ -494,6 +507,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
         setMiProposals(miRes.data.proposedSignals || []);
         setMiDeliveries(miRes.data.deliveryRecords || []);
       }
+      const posRes = unwrap<{ monitor: ActivePositionMonitorSummary }>(17);
+      if (posRes?.ok && posRes.data?.monitor) {
+        setPositionMonitor(posRes.data.monitor);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -505,6 +522,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   useEffect(() => {
     void loadAllAdminData(false);
   }, []);
+
+  useEffect(() => {
+    if (navContext?.subtab === "signals" || navContext?.signalId || navContext?.journalEntryId) {
+      setModuleTab("signals");
+    }
+  }, [navContext?.subtab, navContext?.signalId, navContext?.journalEntryId]);
 
   useEffect(() => {
     if (!selectedCourseId) {
@@ -644,11 +667,73 @@ export const AdminView: React.FC<AdminViewProps> = ({
     patch: Partial<Pick<AdminSignalRecord, "status" | "outcomeStatus">>
   ) => {
     try {
-      await apiRequest(`/api/admin/signals/${encodeURIComponent(signalId)}`, "PATCH", patch);
+      const res = await apiRequest<{ signal: AdminSignalRecord; memoryCreated?: unknown }>(
+        `/api/admin/signals/${encodeURIComponent(signalId)}`,
+        "PATCH",
+        patch
+      );
       await loadAllAdminData(true);
-      flashNotice("Signal status updated.");
+      if (res.memoryCreated) {
+        await onRefreshMemories();
+        flashNotice("Signal closed · AI extracted a new trade lesson into memory.");
+      } else {
+        flashNotice("Signal status updated.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCheckLivePositions = async () => {
+    setCheckingPositions(true);
+    setError(null);
+    try {
+      const res = await apiRequest<{ monitor: ActivePositionMonitorSummary }>(
+        "/api/admin/position-monitor/check",
+        "POST"
+      );
+      setPositionMonitor(res.monitor);
+      if (res.monitor.alertsCreated > 0) {
+        flashNotice(
+          `Checked live positions: ${res.monitor.alertsCreated} close-position alert(s) triggered for review.`
+        );
+      } else {
+        flashNotice(
+          `Checked ${res.monitor.activeCount} active position(s) against live market data.`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCheckingPositions(false);
+    }
+  };
+
+  const handleClosePositionFromGuard = async (item: ActivePositionAssessment) => {
+    setClosingPositionId(item.id);
+    setError(null);
+    try {
+      if (item.sourceKind === "signal") {
+        await apiRequest(`/api/admin/signals/${encodeURIComponent(item.id)}/close-and-learn`, "POST", {
+          outcomeStatus: "INVALIDATED",
+          closeReason: item.closeInstruction,
+          livePrice: item.livePrice,
+        });
+      } else {
+        await apiRequest(`/api/journal/${encodeURIComponent(item.id)}`, "PATCH", {
+          outcome: "LOST",
+          notes: item.closeInstruction,
+          closeReason: item.closeInstruction,
+          livePrice: item.livePrice,
+        });
+      }
+      await Promise.all([loadAllAdminData(true), onRefreshMemories(), onJournalChanged()]);
+      await handleCheckLivePositions();
+      flashNotice(`Closed ${item.symbol} and stored an AI mistake lesson to prevent repeating this setup.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setClosingPositionId(null);
     }
   };
 
@@ -1906,7 +1991,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {studioTab === "studio" && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-3 rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-3 space-y-2 max-h-[600px] overflow-y-auto">
+              <div className="lg:col-span-3 lg:sticky lg:top-20 lg:self-start rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-3 space-y-2 max-h-[600px] overflow-y-auto">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 px-1">
                   Admin AI Sessions ({sessions.length})
                 </div>
@@ -1974,7 +2059,179 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* MODULE 3: SIGNALS CMS */}
       {moduleTab === "signals" && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="space-y-5">
+          {/* Active Position Guard & Exit Monitor */}
+          <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-neutral-200 dark:border-dpx-border flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    (positionMonitor?.closeCount || 0) > 0
+                      ? "text-rose-500"
+                      : (positionMonitor?.cautionCount || 0) > 0
+                        ? "text-amber-500"
+                        : "text-dpx-teal"
+                  }`}
+                />
+                <div>
+                  <h2 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                    Active Position Guard
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Monitors active signals and open admin trades against live price action, invalidation levels, and structure flips.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <div className="flex items-center gap-3 tabular-nums">
+                  <span className="text-neutral-500 dark:text-neutral-400">
+                    Active{" "}
+                    <strong className="text-neutral-950 dark:text-white font-semibold">
+                      {positionMonitor?.activeCount ?? 0}
+                    </strong>
+                  </span>
+                  <span className="text-rose-600 dark:text-rose-400">
+                    Close Position{" "}
+                    <strong className="font-semibold">
+                      {positionMonitor?.closeCount ?? 0}
+                    </strong>
+                  </span>
+                  <span className="text-amber-600 dark:text-amber-400">
+                    Caution{" "}
+                    <strong className="font-semibold">
+                      {positionMonitor?.cautionCount ?? 0}
+                    </strong>
+                  </span>
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    On Track{" "}
+                    <strong className="font-semibold">
+                      {Math.max(
+                        0,
+                        (positionMonitor?.activeCount ?? 0) -
+                          (positionMonitor?.closeCount ?? 0) -
+                          (positionMonitor?.cautionCount ?? 0)
+                      )}
+                    </strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={checkingPositions}
+                  onClick={() => void handleCheckLivePositions()}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-dpx-teal cursor-pointer disabled:opacity-50"
+                >
+                  {checkingPositions ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-dpx-teal" />
+                  )}
+                  Check Live Positions
+                </button>
+              </div>
+            </div>
+
+            {!positionMonitor || positionMonitor.assessments.length === 0 ? (
+              <div className="px-4 py-4 text-xs text-neutral-500 dark:text-neutral-400">
+                No active published signals or open admin trades are currently running. Click Check Live Positions after publishing a signal.
+              </div>
+            ) : (
+              <div className="divide-y divide-neutral-200 dark:divide-dpx-border">
+                {positionMonitor.assessments.map((pos) => {
+                  const rowId = pos.id;
+                  const isFocused =
+                    Boolean(navContext?.signalId && pos.id === navContext.signalId) ||
+                    Boolean(navContext?.journalEntryId && pos.id === navContext.journalEntryId);
+                  const statusTone =
+                    pos.status === "CLOSE_POSITION"
+                      ? "text-rose-600 dark:text-rose-400"
+                      : pos.status === "CAUTION"
+                        ? "text-amber-600 dark:text-amber-400"
+                        : "text-emerald-600 dark:text-emerald-400";
+                  const statusLabel =
+                    pos.status === "CLOSE_POSITION"
+                      ? "Close Position"
+                      : pos.status === "CAUTION"
+                        ? "Caution"
+                        : "On Track";
+
+                  return (
+                    <div
+                      key={pos.id}
+                      className={`px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                        isFocused ? "bg-rose-500/5" : ""
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          <span className="font-mono font-bold text-neutral-950 dark:text-white">
+                            {pos.symbol}
+                          </span>
+                          <span className="text-neutral-500 dark:text-neutral-400">
+                            {pos.direction} · {pos.timeframe} · {pos.sourceKind === "signal" ? "Published Signal" : "Admin Journal"}
+                          </span>
+                          <span className={`font-semibold ${statusTone}`}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+                          <span>Entry {pos.entryMid}</span>
+                          <span>Live {pos.livePrice}</span>
+                          <span>SL {pos.stopLoss}</span>
+                          {pos.unrealizedR !== null && (
+                            <span>
+                              Unrealized{" "}
+                              <strong
+                                className={
+                                  pos.unrealizedR < 0
+                                    ? "text-rose-600 dark:text-rose-400"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                                }
+                              >
+                                {pos.unrealizedR >= 0 ? `+${pos.unrealizedR}R` : `${pos.unrealizedR}R`}
+                              </strong>
+                            </span>
+                          )}
+                          {pos.adverseRatioToSl > 0 && (
+                            <span className="text-neutral-500 dark:text-neutral-400">
+                              {Math.round(pos.adverseRatioToSl * 100)}% to SL
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                          {pos.closeInstruction}
+                        </p>
+                        {pos.reasons.length > 0 && (
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {pos.reasons.join(" · ")}
+                          </p>
+                        )}
+                      </div>
+
+                      {(pos.status === "CLOSE_POSITION" || pos.status === "CAUTION") && (
+                        <div className="shrink-0 flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={closingPositionId === rowId}
+                            onClick={() => void handleClosePositionFromGuard(pos)}
+                            className={`min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+                              pos.status === "CLOSE_POSITION"
+                                ? "bg-rose-600 text-white hover:bg-rose-500"
+                                : "border border-amber-500/40 text-amber-600 dark:text-amber-300 hover:bg-amber-500/10"
+                            }`}
+                          >
+                            {closingPositionId === rowId ? "Closing..." : "Close & Teach AI"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5 rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-display font-bold text-neutral-950 dark:text-white">
@@ -2382,6 +2639,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               ))
             )}
           </div>
+        </div>
         </div>
       )}
 
