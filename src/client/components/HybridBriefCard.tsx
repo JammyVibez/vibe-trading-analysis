@@ -97,7 +97,13 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
           {onAddToSignal && (
             <button
               type="button"
-              onClick={() => onAddToSignal(buildSignalDraftFromBrief(brief, quant))}
+              onClick={() => {
+                const draft = buildSignalDraftFromBrief(brief, quant);
+                if (annotatedChart?.svgDataUrl) {
+                  draft.chartImageUrl = annotatedChart.svgDataUrl;
+                }
+                onAddToSignal(draft);
+              }}
               className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-dpx-teal text-black hover:opacity-90 transition whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Radio className="w-4 h-4" />

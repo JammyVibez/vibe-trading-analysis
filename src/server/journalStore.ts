@@ -360,6 +360,10 @@ export interface RadarScannedAnalysisSnapshot {
   publishedSignalId?: string;
   publishedTier?: "free" | "premium";
   publishedAt?: string;
+  leverage?: string;
+  capitalAllocationPct?: string;
+  executionNote?: string;
+  chartImageUrl?: string;
 }
 
 export interface TradeNotification {
@@ -378,6 +382,10 @@ export interface TradeNotification {
   stopLoss?: string;
   takeProfit?: string;
   riskRewardRatio?: number;
+  leverage?: string;
+  capitalAllocationPct?: string;
+  executionNote?: string;
+  chartImageUrl?: string;
   source?: string;
   aiReasoning?: string;
   targetTab?: string;
@@ -3951,13 +3959,15 @@ async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Pr
         ${headerTag}
       </div>
       <h2 style="margin:8px 0 12px;font-size:18px;color:#fff">${notif.title}</h2>
-      <p style="font-size:14px;line-height:1.55;color:#d4d4d4">${notif.message}</p>
+      <p style="font-size:14px;line-height:1.55;color:#d4d4d4;white-space:pre-line">${notif.message}</p>
       ${
         notif.entryZone || notif.stopLoss || notif.takeProfit
           ? `<div style="margin:16px 0;padding:12px;background:#000;border:1px solid #262626;border-radius:8px;font-size:12px;color:#e5e5e5">
               <div><strong>Entry Zone:</strong> ${notif.entryZone || "—"}</div>
+              ${notif.leverage ? `<div><strong>Leverage:</strong> ${notif.leverage}</div>` : ""}
               <div><strong>Stop Loss:</strong> ${notif.stopLoss || "—"}</div>
               <div><strong>Take Profit:</strong> ${notif.takeProfit || "—"}</div>
+              ${notif.capitalAllocationPct ? `<div><strong>Capital:</strong> Use ${notif.capitalAllocationPct} of capital</div>` : ""}
               <div><strong>Confidence:</strong> ${notif.confidenceScore}%${notif.riskRewardRatio ? ` · R:R ${notif.riskRewardRatio}:1` : ""}</div>
             </div>`
           : ""
@@ -4050,6 +4060,10 @@ export function addNotification(
     stopLoss: input.stopLoss,
     takeProfit: input.takeProfit,
     riskRewardRatio: input.riskRewardRatio,
+    leverage: input.leverage,
+    capitalAllocationPct: input.capitalAllocationPct,
+    executionNote: input.executionNote,
+    chartImageUrl: input.chartImageUrl,
     source: input.source,
     aiReasoning: input.aiReasoning,
     targetTab: input.targetTab,
@@ -4076,6 +4090,10 @@ export function addNotification(
       : convexKind === "signal_drop"
         ? "trade_signal"
         : "system";
+  const safeConvexChart =
+    notif.chartImageUrl && notif.chartImageUrl.length <= 160_000
+      ? notif.chartImageUrl
+      : undefined;
   fireConvexWrite(
     async () => {
       const baseArgs = {
@@ -4104,13 +4122,26 @@ export function addNotification(
           ...baseArgs,
           kind: convexKind,
           adminOnlyRadar: notif.adminOnlyRadar,
+          leverage: notif.leverage,
+          capitalAllocationPct: notif.capitalAllocationPct,
+          executionNote: notif.executionNote,
+          chartImageUrl: safeConvexChart,
         });
       } catch (err) {
         if (!isMissingConvexFunctionError(err)) throw err;
-        await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
-          ...baseArgs,
-          kind: legacyKind,
-        });
+        try {
+          await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+            ...baseArgs,
+            kind: convexKind,
+            adminOnlyRadar: notif.adminOnlyRadar,
+          });
+        } catch (err2) {
+          if (!isMissingConvexFunctionError(err2)) throw err2;
+          await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+            ...baseArgs,
+            kind: legacyKind,
+          });
+        }
       }
     },
     { optionalSchema: true, label: "createNotification" }

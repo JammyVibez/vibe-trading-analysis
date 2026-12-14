@@ -233,6 +233,40 @@ export function buildVerifiedAnnotatedChartSvg(params: {
     );
   }
 
+  // TradingView-style Long / Short Risk-Reward projection shading anchored from recent structure to right axis
+  if (isTradeActive) {
+    const entryLvl = markedLevels.find((l) => l.label === "ENTRY")?.price;
+    const slLvl = markedLevels.find((l) => l.label === "SL")?.price;
+    const tpLvl =
+      markedLevels.find((l) => l.label === "TP1")?.price ??
+      markedLevels.find((l) => l.label === "TP2")?.price ??
+      markedLevels.find((l) => l.label === "TP3")?.price;
+
+    if (entryLvl && slLvl && tpLvl) {
+      const yEntry = priceToY(entryLvl);
+      const ySl = priceToY(slLvl);
+      const yTp = priceToY(tpLvl);
+      const rrStartIdx = Math.max(0, visibleBars.length - 10);
+      const rrX = Math.max(padLeft + plotW * 0.68, idxToX(rrStartIdx));
+      const rrW = Math.max(24, width - padRight - rrX);
+
+      const profitTop = Math.min(yEntry, yTp);
+      const profitH = Math.max(4, Math.abs(yTp - yEntry));
+      const riskTop = Math.min(yEntry, ySl);
+      const riskH = Math.max(4, Math.abs(ySl - yEntry));
+
+      svgParts.push(
+        `<rect id="tv-rr-profit" x="${rrX.toFixed(1)}" y="${profitTop.toFixed(1)}" width="${rrW.toFixed(1)}" height="${profitH.toFixed(1)}" fill="#10b981" fill-opacity="0.16" stroke="#10b981" stroke-opacity="0.38" stroke-width="0.9" />`
+      );
+      svgParts.push(
+        `<rect id="tv-rr-risk" x="${rrX.toFixed(1)}" y="${riskTop.toFixed(1)}" width="${rrW.toFixed(1)}" height="${riskH.toFixed(1)}" fill="#ef4444" fill-opacity="0.16" stroke="#ef4444" stroke-opacity="0.38" stroke-width="0.9" />`
+      );
+      svgParts.push(
+        `<line x1="${rrX.toFixed(1)}" y1="${yEntry.toFixed(1)}" x2="${(rrX + rrW).toFixed(1)}" y2="${yEntry.toFixed(1)}" stroke="#94a3b8" stroke-width="1" />`
+      );
+    }
+  }
+
   // Candlesticks
   const stepW = plotW / visibleBars.length;
   const candleW = Math.max(2.5, Math.min(9, stepW * 0.64));

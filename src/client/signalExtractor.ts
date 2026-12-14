@@ -1,4 +1,10 @@
 import {
+  DEFAULT_CRYPTO_CAPITAL_PCT,
+  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  inferRecommendedLeverage,
+  isCryptoSignalCategory,
+} from "../shared/cryptoSignalFormat";
+import {
   AdminSignalRecord,
   ConfluenceReport,
   HybridBrief,
@@ -19,6 +25,9 @@ export interface AdminSignalDraft {
   takeProfit1: string;
   takeProfit2: string;
   takeProfit3?: string;
+  leverage?: string;
+  capitalAllocationPct?: string;
+  executionNote?: string;
   estimatedDuration?: string;
   isLongTermSetup?: boolean;
   riskRewardRatio: string;
@@ -27,6 +36,7 @@ export interface AdminSignalDraft {
   marketContext: string;
   educationalExplanation: string;
   ictSmcEvidence: string[];
+  chartImageUrl?: string;
   wasWaitOrNoTrade: boolean;
   sourceLabel: string;
 }
@@ -74,15 +84,17 @@ export function buildSignalDraftFromBrief(
 
   const confidenceScore =
     brief.confidence === "High" ? 86 : brief.confidence === "Medium" ? 74 : 58;
+  const category = inferSignalCategory(symbol);
+  const isCrypto = isCryptoSignalCategory(category, symbol);
 
   return {
     symbol,
-    category: inferSignalCategory(symbol),
+    category,
     direction,
     timeframe,
     tier: "premium",
     confidenceScore,
-    entryZone: brief.howToPlaceTrade.entryZone || "Confirm entry on LTF BOS",
+    entryZone: brief.howToPlaceTrade.entryZone || (isCrypto ? "Market Price" : "Confirm entry on LTF BOS"),
     stopLoss: brief.howToPlaceTrade.stopLossOrder || brief.keyLevels.invalidation || "Invalidation level",
     takeProfit1: brief.howToPlaceTrade.takeProfit1 || brief.howToPlaceTrade.takeProfitOrder || "Liquidity Draw TP1",
     takeProfit2:
@@ -93,6 +105,14 @@ export function buildSignalDraftFromBrief(
         .filter((s) => s && s !== brief.howToPlaceTrade.takeProfitOrder)[0] ||
       "",
     takeProfit3: brief.howToPlaceTrade.takeProfit3 || "",
+    leverage: isCrypto
+      ? inferRecommendedLeverage({
+          entry: brief.howToPlaceTrade.entryZone,
+          stopLoss: brief.howToPlaceTrade.stopLossOrder || brief.keyLevels.invalidation,
+        })
+      : undefined,
+    capitalAllocationPct: isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined,
+    executionNote: isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined,
     estimatedDuration: brief.holdingPeriod?.approximateDuration || "",
     isLongTermSetup: Boolean(brief.holdingPeriod?.isLongTermSetup || brief.holdingPeriod?.type === "Long-Term Setup"),
     riskRewardRatio: brief.riskRewardCheck.ratio || "1:2.0",
@@ -148,18 +168,30 @@ export function buildSignalDraftFromIctSetup(
       ? `1:${Number(setup.riskRewardRatio).toFixed(1)}`
       : "1:2.0";
 
+  const confidenceScore = Math.max(40, Math.min(99, Math.round(setup.confidenceScore || 78)));
+  const category = inferSignalCategory(symbol);
+  const isCrypto = isCryptoSignalCategory(category, symbol);
+
   return {
     symbol,
-    category: inferSignalCategory(symbol),
+    category,
     direction,
     timeframe,
     tier: "premium",
-    confidenceScore: Math.max(40, Math.min(99, Math.round(setup.confidenceScore || 78))),
+    confidenceScore,
     entryZone: formatRange(entryLow, entryHigh),
     stopLoss: sl || String(setup.keyInvalidationLevel ?? ""),
     takeProfit1: tp1 || "Liquidity Target 1",
     takeProfit2: tp2,
     takeProfit3: tp3,
+    leverage: isCrypto
+      ? inferRecommendedLeverage({
+          entry: formatRange(entryLow, entryHigh),
+          stopLoss: sl || setup.keyInvalidationLevel,
+        })
+      : undefined,
+    capitalAllocationPct: isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined,
+    executionNote: isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined,
     estimatedDuration: setup.estimatedDuration || "",
     isLongTermSetup: Boolean(setup.isLongTermSetup),
     riskRewardRatio: rrString,
@@ -206,6 +238,7 @@ export function buildSignalDraftFromScreenshot(
       report.marketBehavior ||
       base.marketContext,
     educationalExplanation: report.beginnerSummary?.whatToDo || base.educationalExplanation,
+    chartImageUrl: report.verifiedAnnotatedChart?.svgDataUrl || undefined,
     sourceLabel: "Chart Vision AI",
   };
 }

@@ -35,6 +35,12 @@ import {
   setAuthToken,
   setStoredAiRouting,
 } from "./apiClient";
+import {
+  DEFAULT_CRYPTO_CAPITAL_PCT,
+  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  inferRecommendedLeverage,
+  isCryptoSignalCategory,
+} from "../shared/cryptoSignalFormat";
 import { AcademyView } from "./components/AcademyView";
 import { AdminView } from "./components/AdminView";
 import { AiRoutingModal } from "./components/AiRoutingModal";
@@ -1047,6 +1053,8 @@ export const App: React.FC = () => {
             ? "Forex"
             : "Stocks");
     const rrNum = Number(snap?.riskRewardRatio ?? notif.riskRewardRatio);
+    const isCrypto = isCryptoSignalCategory(category, symbol);
+    const conf = snap?.confidenceScore ?? notif.confidenceScore ?? 82;
 
     setRadarComposerDraft({
       key: Date.now(),
@@ -1056,12 +1064,26 @@ export const App: React.FC = () => {
         direction,
         timeframe: snap?.timeframe || notif.timeframe || "15m",
         tier: "premium",
-        confidenceScore: snap?.confidenceScore ?? notif.confidenceScore ?? 82,
-        entryZone: snap?.entryZone || notif.entryZone || "Market / Zone",
+        confidenceScore: conf,
+        entryZone: snap?.entryZone || notif.entryZone || (isCrypto ? "Market Price" : "Market / Zone"),
         stopLoss: snap?.stopLoss || notif.stopLoss || "Defined Invalidation",
         takeProfit1: snap?.takeProfit1 || notif.takeProfit || "Target 1",
         takeProfit2: snap?.takeProfit2 || "",
         takeProfit3: snap?.takeProfit3 || "",
+        leverage: isCrypto
+          ? snap?.leverage ||
+            notif.leverage ||
+            inferRecommendedLeverage({
+              entry: snap?.entryZone || notif.entryZone,
+              stopLoss: snap?.stopLoss || notif.stopLoss,
+            })
+          : undefined,
+        capitalAllocationPct: isCrypto
+          ? snap?.capitalAllocationPct || notif.capitalAllocationPct || DEFAULT_CRYPTO_CAPITAL_PCT
+          : undefined,
+        executionNote: isCrypto
+          ? snap?.executionNote || notif.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE
+          : undefined,
         estimatedDuration: snap?.estimatedDuration || "1–4 hours",
         isLongTermSetup: Boolean(snap?.isLongTermSetup),
         riskRewardRatio: Number.isFinite(rrNum) && rrNum > 0 ? `1:${rrNum.toFixed(1)}` : "1:2.5",
@@ -1074,6 +1096,7 @@ export const App: React.FC = () => {
         ictSmcEvidence: snap
           ? [...snap.supportingConcepts.slice(0, 4), ...snap.reasonsFor.slice(0, 2)]
           : [],
+        chartImageUrl: snap?.chartImageUrl || notif.chartImageUrl || undefined,
         wasWaitOrNoTrade: rawAction === "WAIT",
         sourceLabel: "Admin Radar Scan",
       },

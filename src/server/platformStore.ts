@@ -25,6 +25,15 @@ import {
   sanitizeSignalForUser,
   type UserRole,
 } from "./rbac.js";
+import {
+  DEFAULT_CRYPTO_CAPITAL_PCT,
+  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  DEFAULT_CRYPTO_LEVERAGE,
+  formatCryptoNotificationContent,
+  isCryptoSignalCategory,
+  normalizeCapitalPctLabel,
+  normalizeLeverageLabel,
+} from "../shared/cryptoSignalFormat.js";
 
 export type { PublishedSignalRecord, PublicSignalView };
 
@@ -742,6 +751,9 @@ function syncSignalToConvex(sig: PublishedSignalRecord): void {
             takeProfit3: sig.takeProfit3,
             estimatedDuration: sig.estimatedDuration,
             isLongTermSetup: sig.isLongTermSetup,
+            leverage: sig.leverage,
+            capitalAllocationPct: sig.capitalAllocationPct,
+            executionNote: sig.executionNote,
           }),
         () =>
           c.mutation(anyApi.platformTables.upsertSignal, {
@@ -1315,6 +1327,13 @@ export async function initPlatformStore(): Promise<void> {
                 : sameOrNewerSnap
                   ? Boolean(snapSig?.isLongTermSetup)
                   : false,
+            leverage: r.leverage || (sameOrNewerSnap ? snapSig?.leverage : undefined) || undefined,
+            capitalAllocationPct:
+              r.capitalAllocationPct ||
+              (sameOrNewerSnap ? snapSig?.capitalAllocationPct : undefined) ||
+              undefined,
+            executionNote:
+              r.executionNote || (sameOrNewerSnap ? snapSig?.executionNote : undefined) || undefined,
             riskRewardRatio: r.riskRewardRatio,
             invalidationLevel: r.invalidationLevel,
             marketContext: r.marketContext,
@@ -1763,6 +1782,23 @@ function notifyPublishedSignal(
       const locked = sig.tier === "premium" && !hasPremium;
 
       if (eventKind === "new_signal") {
+        const isCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
+        const cryptoFormatted =
+          !locked && isCrypto
+            ? formatCryptoNotificationContent({
+                symbol: sig.symbol,
+                direction: sig.direction,
+                entryZone: sig.entryZone,
+                leverage: sig.leverage || DEFAULT_CRYPTO_LEVERAGE,
+                takeProfit1: sig.takeProfit1,
+                takeProfit2: sig.takeProfit2,
+                takeProfit3: sig.takeProfit3,
+                stopLoss: sig.stopLoss,
+                capitalAllocationPct: sig.capitalAllocationPct || DEFAULT_CRYPTO_CAPITAL_PCT,
+                executionNote: sig.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE,
+              })
+            : null;
+
         return {
           kind: "signal_drop",
           bias: signalBias,
@@ -1771,15 +1807,23 @@ function notifyPublishedSignal(
           timeframe: sig.timeframe,
           title: locked
             ? `New Premium Signal Dropped: ${sig.symbol} (${sig.timeframe.toUpperCase()})`
-            : `New ${sig.direction} Signal: ${sig.symbol} (${sig.timeframe.toUpperCase()})`,
+            : cryptoFormatted
+              ? cryptoFormatted.title
+              : `New ${sig.direction} Signal: ${sig.symbol} (${sig.timeframe.toUpperCase()})`,
           message: locked
             ? `${sig.previewSummary} · Upgrade to DPX Premium to unlock entry zone, SL, and TP targets.`
-            : `${sig.previewSummary} · Entry ${sig.entryZone} · SL ${sig.stopLoss} · TP1 ${sig.takeProfit1}`,
+            : cryptoFormatted
+              ? cryptoFormatted.message
+              : `${sig.previewSummary} · Entry ${sig.entryZone} · SL ${sig.stopLoss} · TP1 ${sig.takeProfit1}`,
           confidenceScore: sig.confidenceScore,
           entryZone: locked ? "DPX Premium Required" : sig.entryZone,
           stopLoss: locked ? "DPX Premium Required" : sig.stopLoss,
           takeProfit: locked ? "DPX Premium Required" : sig.takeProfit1,
           riskRewardRatio: locked ? undefined : cleanRr,
+          leverage: locked ? undefined : sig.leverage,
+          capitalAllocationPct: locked ? undefined : sig.capitalAllocationPct,
+          executionNote: locked ? undefined : sig.executionNote,
+          chartImageUrl: locked ? undefined : sig.chartImageUrl,
           source: `DPX Signals Desk · ${sig.createdByName}`,
           aiReasoning: locked ? undefined : (sig.educationalExplanation || sig.marketContext || undefined),
           sourceRefId: `sig_drop:${sig.id}`,
@@ -1829,6 +1873,9 @@ export function createOrDraftAdminSignal(
     takeProfit3?: string;
     estimatedDuration?: string;
     isLongTermSetup?: boolean;
+    leverage?: string;
+    capitalAllocationPct?: string;
+    executionNote?: string;
     riskRewardRatio: string;
     invalidationLevel: string;
     marketContext: string;
@@ -1845,10 +1892,28 @@ export function createOrDraftAdminSignal(
   if (!symbol) throw new Error("Instrument symbol is required.");
   const now = new Date().toISOString();
   const status = input.status ?? "draft";
+  const category = input.category || "Crypto";
+  const isCrypto = isCryptoSignalCategory(category, symbol);
+  const leverage = input.leverage?.trim()
+    ? normalizeLeverageLabel(input.leverage)
+    : isCrypto
+      ? DEFAULT_CRYPTO_LEVERAGE
+      : undefined;
+  const capitalAllocationPct = input.capitalAllocationPct?.trim()
+    ? normalizeCapitalPctLabel(input.capitalAllocationPct)
+    : isCrypto
+      ? DEFAULT_CRYPTO_CAPITAL_PCT
+      : undefined;
+  const executionNote = input.executionNote?.trim()
+    ? input.executionNote.trim()
+    : isCrypto
+      ? DEFAULT_CRYPTO_EXECUTION_NOTE
+      : undefined;
+
   const record: PublishedSignalRecord = {
     id: `sig_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     symbol,
-    category: input.category || "Crypto",
+    category,
     direction: input.direction === "SELL" ? "SELL" : "BUY",
     timeframe: input.timeframe.trim() || "1h",
     tier: input.tier === "free" ? "free" : "premium",
@@ -1856,13 +1921,16 @@ export function createOrDraftAdminSignal(
     outcomeStatus: "ACTIVE",
     confidenceScore: Math.max(1, Math.min(100, Math.round(Number(input.confidenceScore) || 75))),
     previewSummary: input.previewSummary.trim() || `${symbol} ${input.timeframe || "1h"} setup review`,
-    entryZone: input.entryZone.trim() || "Market / Zone",
+    entryZone: input.entryZone.trim() || (isCrypto ? "Market Price" : "Market / Zone"),
     stopLoss: input.stopLoss.trim() || "Defined Invalidation",
     takeProfit1: input.takeProfit1.trim() || "Target 1",
     takeProfit2: input.takeProfit2?.trim() || undefined,
     takeProfit3: input.takeProfit3?.trim() || undefined,
     estimatedDuration: input.estimatedDuration?.trim() || undefined,
     isLongTermSetup: Boolean(input.isLongTermSetup),
+    leverage,
+    capitalAllocationPct,
+    executionNote,
     riskRewardRatio: input.riskRewardRatio.trim() || "1:2.0",
     invalidationLevel: input.invalidationLevel.trim() || input.stopLoss.trim() || "Key structure break",
     marketContext: input.marketContext.trim() || "",
@@ -1870,7 +1938,7 @@ export function createOrDraftAdminSignal(
     ictSmcEvidence: Array.isArray(input.ictSmcEvidence)
       ? input.ictSmcEvidence.map((s) => String(s).trim()).filter(Boolean).slice(0, 8)
       : [],
-    chartImageUrl: input.chartImageUrl?.trim() || undefined,
+    chartImageUrl: isSafeMediaUrl(input.chartImageUrl) || input.chartImageUrl?.trim() || undefined,
     createdById: actingUser.id,
     createdByName: actingUser.displayName,
     approvedById: status === "approved" || status === "published" ? actingUser.id : undefined,
@@ -1912,6 +1980,9 @@ export function updateAdminSignal(
       | "takeProfit3"
       | "estimatedDuration"
       | "isLongTermSetup"
+      | "leverage"
+      | "capitalAllocationPct"
+      | "executionNote"
       | "riskRewardRatio"
       | "invalidationLevel"
       | "marketContext"
@@ -1949,6 +2020,17 @@ export function updateAdminSignal(
   if (typeof patch.takeProfit3 === "string") sig.takeProfit3 = patch.takeProfit3.trim() || undefined;
   if (typeof patch.estimatedDuration === "string") sig.estimatedDuration = patch.estimatedDuration.trim() || undefined;
   if (typeof patch.isLongTermSetup === "boolean") sig.isLongTermSetup = patch.isLongTermSetup;
+  if (typeof patch.leverage === "string") {
+    sig.leverage = patch.leverage.trim() ? normalizeLeverageLabel(patch.leverage) : undefined;
+  }
+  if (typeof patch.capitalAllocationPct === "string") {
+    sig.capitalAllocationPct = patch.capitalAllocationPct.trim()
+      ? normalizeCapitalPctLabel(patch.capitalAllocationPct)
+      : undefined;
+  }
+  if (typeof patch.executionNote === "string") {
+    sig.executionNote = patch.executionNote.trim() || undefined;
+  }
   if (typeof patch.riskRewardRatio === "string") sig.riskRewardRatio = patch.riskRewardRatio.trim();
   if (typeof patch.invalidationLevel === "string") sig.invalidationLevel = patch.invalidationLevel.trim();
   if (typeof patch.marketContext === "string") sig.marketContext = patch.marketContext.trim();

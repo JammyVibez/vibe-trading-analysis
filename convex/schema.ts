@@ -287,6 +287,10 @@ export default defineSchema({
     targetTab: v.optional(v.string()),
     targetContextJson: v.optional(v.string()),
     adminOnlyRadar: v.optional(v.boolean()),
+    leverage: v.optional(v.string()),
+    capitalAllocationPct: v.optional(v.string()),
+    executionNote: v.optional(v.string()),
+    chartImageUrl: v.optional(v.string()),
     isRead: v.boolean(),
   })
     .index("by_notification_id", ["notificationId"])
@@ -339,6 +343,9 @@ export default defineSchema({
     takeProfit3: v.optional(v.string()),
     estimatedDuration: v.optional(v.string()),
     isLongTermSetup: v.optional(v.boolean()),
+    leverage: v.optional(v.string()),
+    capitalAllocationPct: v.optional(v.string()),
+    executionNote: v.optional(v.string()),
     riskRewardRatio: v.string(),
     invalidationLevel: v.string(),
     marketContext: v.string(),

@@ -33,6 +33,13 @@ import {
   X,
 } from "lucide-react";
 import {
+  formatCapitalAllocationLine,
+  formatCryptoDirectionLabel,
+  formatCryptoPairSpacedSlash,
+  isCryptoSignalCategory,
+  normalizeLeverageLabel,
+} from "../../shared/cryptoSignalFormat";
+import {
   AutoAlertPreferences,
   NotificationKind,
   RadarScanSummary,
@@ -117,18 +124,24 @@ function isAdminRadarNotification(n: TradeNotification): boolean {
   );
 }
 
+function isCryptoNotification(n: TradeNotification): boolean {
+  return isCryptoSignalCategory(n.radarAnalysisSnapshot?.category, n.symbol);
+}
+
 function getKindMeta(n: TradeNotification): {
   label: string;
   ctaLabel: string;
   accentText: string;
 } {
+  const isCrypto = isCryptoNotification(n);
+  const dirLabel = isCrypto ? formatCryptoDirectionLabel(n.action) : n.action;
   switch (n.kind) {
     case "signal_drop":
       return {
         label:
           n.entryZone === "DPX Premium Required"
             ? "Premium Signal"
-            : `Signal · ${n.bias} ${n.action}`,
+            : `Signal · ${n.bias} ${dirLabel}`,
         ctaLabel: n.entryZone === "DPX Premium Required" ? "Upgrade" : "View Signal",
         accentText:
           n.entryZone === "DPX Premium Required"
@@ -148,7 +161,7 @@ function getKindMeta(n: TradeNotification): {
     case "trade_signal":
     case "market_opportunity":
       return {
-        label: `AI Radar · ${n.bias} ${n.action}`,
+        label: `AI Radar · ${n.bias} ${dirLabel}`,
         ctaLabel: "Inspect Chart",
         accentText:
           n.bias === "Bullish" || n.action === "BUY"
@@ -271,7 +284,9 @@ export const NotificationToast: React.FC<{
                 <>
                   <span className="text-neutral-300 dark:text-neutral-700">·</span>
                   <span className="font-mono font-semibold text-neutral-900 dark:text-white">
-                    {notification.symbol}
+                    {isCryptoNotification(notification)
+                      ? formatCryptoPairSpacedSlash(notification.symbol)
+                      : notification.symbol}
                     {notification.timeframe ? ` ${notification.timeframe.toUpperCase()}` : ""}
                   </span>
                 </>
@@ -292,8 +307,8 @@ export const NotificationToast: React.FC<{
         </button>
       </div>
 
-      <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed line-clamp-2">
-        {notification.message}
+      <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-snug line-clamp-5 whitespace-pre-line">
+        {notification.message.replace(/\n{2,}/g, "\n")}
       </p>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-dpx-border">
@@ -646,7 +661,12 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap text-xs">
                     <span className="font-mono font-bold text-base text-neutral-950 dark:text-white">
-                      {activeOverview?.symbol || inspectedNotif.symbol}
+                      {isCryptoSignalCategory(
+                        activeOverview?.category,
+                        activeOverview?.symbol || inspectedNotif.symbol
+                      )
+                        ? formatCryptoPairSpacedSlash(activeOverview?.symbol || inspectedNotif.symbol)
+                        : activeOverview?.symbol || inspectedNotif.symbol}
                     </span>
                     <span className="text-neutral-400">·</span>
                     <span className="font-mono font-semibold text-neutral-700 dark:text-neutral-300">
@@ -660,7 +680,14 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                           : "text-rose-600 dark:text-rose-400"
                       }`}
                     >
-                      {activeOverview?.bias || inspectedNotif.bias} ({resolvedOverviewDirection})
+                      {activeOverview?.bias || inspectedNotif.bias} (
+                      {isCryptoSignalCategory(
+                        activeOverview?.category,
+                        activeOverview?.symbol || inspectedNotif.symbol
+                      )
+                        ? formatCryptoDirectionLabel(resolvedOverviewDirection)
+                        : resolvedOverviewDirection}
+                      )
                     </span>
                     <span className="text-neutral-400">·</span>
                     <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
@@ -688,6 +715,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                   </span>
                 </div>
               </div>
+
+              {(activeOverview?.chartImageUrl || inspectedNotif.chartImageUrl) && (
+                <div className="rounded-md overflow-hidden border border-dpx-border bg-neutral-50 dark:bg-[#080A0E]">
+                  <img
+                    src={activeOverview?.chartImageUrl || inspectedNotif.chartImageUrl}
+                    alt={`${activeOverview?.symbol || inspectedNotif.symbol} annotated chart`}
+                    className="w-full max-h-60 object-contain"
+                  />
+                </div>
+              )}
 
               {overviewLoading && (
                 <div className="py-8 flex items-center justify-center gap-2 text-xs text-neutral-500">
@@ -833,6 +870,23 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                           </div>
                         </div>
                       </div>
+
+                      {isCryptoSignalCategory(activeOverview.category, activeOverview.symbol) && (
+                        <div className="grid grid-cols-3 divide-x divide-dpx-border bg-dpx-bg">
+                          <div className="p-2.5">
+                            <div className="text-[10px] font-sans text-neutral-500 uppercase">Leverage</div>
+                            <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
+                              {normalizeLeverageLabel(activeOverview.leverage)}
+                            </div>
+                          </div>
+                          <div className="p-2.5 col-span-2">
+                            <div className="text-[10px] font-sans text-neutral-500 uppercase">Capital &amp; Risk</div>
+                            <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
+                              {formatCapitalAllocationLine(activeOverview.capitalAllocationPct)}
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {activeOverview.isLongTermSetup && activeOverview.longTermExplanation && (
@@ -1379,7 +1433,9 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                             <>
                               <span className="text-neutral-300 dark:text-neutral-700">·</span>
                               <span className="font-mono font-bold text-neutral-950 dark:text-white">
-                                {n.symbol}
+                                {isCryptoNotification(n)
+                                  ? formatCryptoPairSpacedSlash(n.symbol)
+                                  : n.symbol}
                                 {n.timeframe ? ` ${n.timeframe.toUpperCase()}` : ""}
                               </span>
                             </>
@@ -1434,33 +1490,45 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         <div className="text-xs font-semibold text-neutral-950 dark:text-white">
                           {n.title}
                         </div>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5 leading-relaxed">
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5 leading-relaxed whitespace-pre-line">
                           {n.message}
                         </p>
                       </div>
 
                       {isTrade && !isLockedPremium && (n.entryZone || n.stopLoss || n.takeProfit) && (
-                        <div className="grid grid-cols-3 divide-x divide-dpx-border rounded-md border border-dpx-border bg-dpx-bg text-[11px] font-mono tabular-nums">
-                          <div className="px-2.5 py-1.5">
-                            <div className="text-[10px] font-sans text-neutral-500">Entry</div>
-                            <div className="text-neutral-900 dark:text-neutral-200 truncate">
-                              {n.entryZone || "—"}
+                        <div className="rounded-md border border-dpx-border bg-dpx-bg overflow-hidden text-[11px] font-mono tabular-nums divide-y divide-dpx-border">
+                          <div className="grid grid-cols-3 divide-x divide-dpx-border">
+                            <div className="px-2.5 py-1.5">
+                              <div className="text-[10px] font-sans text-neutral-500">Entry</div>
+                              <div className="text-neutral-900 dark:text-neutral-200 truncate">
+                                {n.entryZone || "—"}
+                              </div>
+                            </div>
+                            <div className="px-2.5 py-1.5">
+                              <div className="text-[10px] font-sans text-neutral-500">Stop Loss</div>
+                              <div className="text-rose-600 dark:text-rose-400 truncate">
+                                {n.stopLoss || "—"}
+                              </div>
+                            </div>
+                            <div className="px-2.5 py-1.5">
+                              <div className="text-[10px] font-sans text-neutral-500">
+                                TP{n.riskRewardRatio ? ` (${n.riskRewardRatio}R)` : ""}
+                              </div>
+                              <div className="text-emerald-600 dark:text-emerald-400 truncate">
+                                {n.takeProfit || "—"}
+                              </div>
                             </div>
                           </div>
-                          <div className="px-2.5 py-1.5">
-                            <div className="text-[10px] font-sans text-neutral-500">Stop Loss</div>
-                            <div className="text-rose-600 dark:text-rose-400 truncate">
-                              {n.stopLoss || "—"}
+                          {isCryptoNotification(n) && (
+                            <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
+                              <span>
+                                Leverage: <strong className="text-neutral-900 dark:text-neutral-200">{normalizeLeverageLabel(n.leverage)}</strong>
+                              </span>
+                              <span className="font-sans">
+                                {formatCapitalAllocationLine(n.capitalAllocationPct)}
+                              </span>
                             </div>
-                          </div>
-                          <div className="px-2.5 py-1.5">
-                            <div className="text-[10px] font-sans text-neutral-500">
-                              TP1{n.riskRewardRatio ? ` (${n.riskRewardRatio}R)` : ""}
-                            </div>
-                            <div className="text-emerald-600 dark:text-emerald-400 truncate">
-                              {n.takeProfit || "—"}
-                            </div>
-                          </div>
+                          )}
                         </div>
                       )}
 

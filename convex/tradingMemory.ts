@@ -1019,6 +1019,10 @@ export const listNotifications = query({
         targetTab: n.targetTab,
         targetContextJson: n.targetContextJson,
         adminOnlyRadar: n.adminOnlyRadar,
+        leverage: n.leverage,
+        capitalAllocationPct: n.capitalAllocationPct,
+        executionNote: n.executionNote,
+        chartImageUrl: n.chartImageUrl,
         isRead: n.isRead,
       }));
   },
@@ -1059,6 +1063,10 @@ export const createNotification = mutation({
     targetTab: v.optional(v.string()),
     targetContextJson: v.optional(v.string()),
     adminOnlyRadar: v.optional(v.boolean()),
+    leverage: v.optional(v.string()),
+    capitalAllocationPct: v.optional(v.string()),
+    executionNote: v.optional(v.string()),
+    chartImageUrl: v.optional(v.string()),
     isRead: v.boolean(),
   },
   handler: async (ctx, args) => {

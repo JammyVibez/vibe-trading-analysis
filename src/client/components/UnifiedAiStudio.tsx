@@ -18,7 +18,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { fetchJsonWithWarmup } from "../apiClient";
+import { fetchJsonWithWarmup, uploadMediaFromDevice } from "../apiClient";
 import { AdminSignalDraft, buildSignalDraftFromScreenshot } from "../signalExtractor";
 import {
   AgentSession,
@@ -224,6 +224,39 @@ const AnnotatedScreenshotReportCard: React.FC<{
 }> = ({ report, imageUrl, accountBalance, riskPct, onJournalChanged, onAddToSignal }) => {
   const [logging, setLogging] = useState(false);
   const [loggedNote, setLoggedNote] = useState<string | null>(null);
+  const [addingSignal, setAddingSignal] = useState(false);
+  const exportAnnotatedChartRef = useRef<(() => string | null) | null>(null);
+
+  const handleAddToSignalClick = async () => {
+    if (!onAddToSignal || addingSignal) return;
+    setAddingSignal(true);
+    try {
+      const draft = buildSignalDraftFromScreenshot(report);
+      const dataUrl = exportAnnotatedChartRef.current?.();
+      if (dataUrl) {
+        try {
+          const blob = await fetch(dataUrl).then((r) => r.blob());
+          const safeSym = (report.instrument || "chart").replace(/[^a-zA-Z0-9_-]/g, "");
+          const file = new File([blob], `${safeSym}-annotated-${Date.now()}.png`, {
+            type: blob.type || "image/png",
+          });
+          const uploaded = await uploadMediaFromDevice(file, "image");
+          if (uploaded?.url) {
+            draft.chartImageUrl = uploaded.url;
+          }
+        } catch {
+          if (report.verifiedAnnotatedChart?.svgDataUrl) {
+            draft.chartImageUrl = report.verifiedAnnotatedChart.svgDataUrl;
+          }
+        }
+      } else if (report.verifiedAnnotatedChart?.svgDataUrl) {
+        draft.chartImageUrl = report.verifiedAnnotatedChart.svgDataUrl;
+      }
+      onAddToSignal(draft);
+    } finally {
+      setAddingSignal(false);
+    }
+  };
 
   const handleLogSetup = async () => {
     setLogging(true);
@@ -309,6 +342,7 @@ const AnnotatedScreenshotReportCard: React.FC<{
           overallDirection={report.overallDirection}
           setupAction={report.setup.action}
           visibleScaleDetected={report.visibleScaleDetected}
+          exportAnnotatedRef={exportAnnotatedChartRef}
         />
       )}
 
@@ -460,11 +494,16 @@ const AnnotatedScreenshotReportCard: React.FC<{
             {onAddToSignal && (
               <button
                 type="button"
-                onClick={() => onAddToSignal(buildSignalDraftFromScreenshot(report))}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dpx-teal text-black text-xs font-bold hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
+                disabled={addingSignal}
+                onClick={() => void handleAddToSignalClick()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dpx-teal text-black text-xs font-bold hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Radio className="w-3.5 h-3.5" />
-                Add to Signal
+                {addingSignal ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Radio className="w-3.5 h-3.5" />
+                )}
+                {addingSignal ? "Preparing..." : "Add to Signal"}
               </button>
             )}
             <button

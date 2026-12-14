@@ -147,6 +147,9 @@ export interface PublishedSignalRecord {
   takeProfit3?: string;
   estimatedDuration?: string;
   isLongTermSetup?: boolean;
+  leverage?: string;
+  capitalAllocationPct?: string;
+  executionNote?: string;
   riskRewardRatio: string;
   invalidationLevel: string;
   marketContext: string;
@@ -189,6 +192,9 @@ export interface PublicSignalView {
   takeProfit3: string | null;
   estimatedDuration: string | null;
   isLongTermSetup: boolean;
+  leverage: string | null;
+  capitalAllocationPct: string | null;
+  executionNote: string | null;
   riskRewardRatio: string | null;
   invalidationLevel: string | null;
   marketContext: string | null;
@@ -231,6 +237,9 @@ export function sanitizeSignalForUser(
       takeProfit3: null,
       estimatedDuration: signal.estimatedDuration ?? null,
       isLongTermSetup: Boolean(signal.isLongTermSetup),
+      leverage: null,
+      capitalAllocationPct: null,
+      executionNote: null,
       riskRewardRatio: null,
       invalidationLevel: null,
       marketContext: null,
@@ -264,6 +273,9 @@ export function sanitizeSignalForUser(
     takeProfit3: signal.takeProfit3 ?? null,
     estimatedDuration: signal.estimatedDuration ?? null,
     isLongTermSetup: Boolean(signal.isLongTermSetup),
+    leverage: signal.leverage ?? null,
+    capitalAllocationPct: signal.capitalAllocationPct ?? null,
+    executionNote: signal.executionNote ?? null,
     riskRewardRatio: signal.riskRewardRatio,
     invalidationLevel: signal.invalidationLevel,
     marketContext: signal.marketContext,

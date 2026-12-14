@@ -145,6 +145,12 @@ import {
   ChartPlatform,
   ScreenshotAnalysisMode,
 } from "./server/screenshotAnalyzer.js";
+import {
+  DEFAULT_CRYPTO_CAPITAL_PCT,
+  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  inferRecommendedLeverage,
+  isCryptoSignalCategory,
+} from "./shared/cryptoSignalFormat.js";
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_SERVERLESS = Boolean(
@@ -2564,6 +2570,29 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
               ...snap.reasonsFor.slice(0, 3),
             ].filter(Boolean)
           : [];
+      const isCrypto = isCryptoSignalCategory(category, symbol);
+      const leverage =
+        typeof body.leverage === "string" && body.leverage.trim()
+          ? body.leverage.trim()
+          : snap?.leverage ||
+            existing.leverage ||
+            (isCrypto ? inferRecommendedLeverage({ entry: entryZone, stopLoss }) : undefined);
+      const capitalAllocationPct =
+        typeof body.capitalAllocationPct === "string" && body.capitalAllocationPct.trim()
+          ? body.capitalAllocationPct.trim()
+          : snap?.capitalAllocationPct ||
+            existing.capitalAllocationPct ||
+            (isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined);
+      const executionNote =
+        typeof body.executionNote === "string" && body.executionNote.trim()
+          ? body.executionNote.trim()
+          : snap?.executionNote ||
+            existing.executionNote ||
+            (isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined);
+      const chartImageUrl =
+        typeof body.chartImageUrl === "string" && body.chartImageUrl.trim()
+          ? body.chartImageUrl.trim()
+          : snap?.chartImageUrl || existing.chartImageUrl || undefined;
 
       const createdSignal = createOrDraftAdminSignal(current, {
         symbol,
@@ -2579,6 +2608,10 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         takeProfit1,
         takeProfit2,
         takeProfit3,
+        leverage,
+        capitalAllocationPct,
+        executionNote,
+        chartImageUrl,
         estimatedDuration,
         isLongTermSetup,
         riskRewardRatio,
@@ -2600,6 +2633,10 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         radarAnalysisSnapshot: n.radarAnalysisSnapshot
           ? {
               ...n.radarAnalysisSnapshot,
+              leverage: createdSignal.leverage,
+              capitalAllocationPct: createdSignal.capitalAllocationPct,
+              executionNote: createdSignal.executionNote,
+              chartImageUrl: createdSignal.chartImageUrl || n.radarAnalysisSnapshot.chartImageUrl,
               publishedSignalId: createdSignal.id,
               publishedTier: createdSignal.tier,
               publishedAt,
@@ -2633,6 +2670,10 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
               takeProfit1,
               takeProfit2,
               takeProfit3,
+              leverage: createdSignal.leverage,
+              capitalAllocationPct: createdSignal.capitalAllocationPct,
+              executionNote: createdSignal.executionNote,
+              chartImageUrl: createdSignal.chartImageUrl,
               riskRewardRatio: Number.isFinite(rrNum) ? rrNum : undefined,
               invalidationLevel,
               estimatedDuration,

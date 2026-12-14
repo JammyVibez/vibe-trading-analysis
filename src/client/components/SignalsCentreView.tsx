@@ -13,6 +13,15 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
+import {
+  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  formatCapitalAllocationLine,
+  formatCryptoCallText,
+  formatCryptoDirectionLabel,
+  formatCryptoPairSpacedSlash,
+  isCryptoSignalCategory,
+  normalizeLeverageLabel,
+} from "../../shared/cryptoSignalFormat";
 import { apiRequest } from "../apiClient";
 import { PlatformViewTab, PublicSignalView, UserProfile } from "../types";
 import { RoleBadge } from "./RoleBadge";
@@ -25,6 +34,20 @@ interface SignalsCentreViewProps {
 const CATEGORIES = ["All", "Crypto", "Forex", "Gold", "Stocks", "Indices"] as const;
 
 function buildTradeTicketText(sig: PublicSignalView): string {
+  if (!sig.locked && isCryptoSignalCategory(sig.category, sig.symbol)) {
+    return formatCryptoCallText({
+      direction: sig.direction === "SELL" ? "SELL" : "BUY",
+      symbol: sig.symbol,
+      entryZone: sig.entryZone,
+      leverage: sig.leverage,
+      takeProfit1: sig.takeProfit1,
+      takeProfit2: sig.takeProfit2,
+      takeProfit3: sig.takeProfit3,
+      stopLoss: sig.stopLoss,
+      capitalAllocationPct: sig.capitalAllocationPct,
+      executionNote: sig.executionNote,
+    });
+  }
   const lines = [
     `${sig.symbol} · ${sig.direction} (${sig.timeframe.toUpperCase()})${sig.isLongTermSetup ? " [Long-Term Setup]" : ""}`,
     `Entry: ${sig.entryZone || "-"}`,
@@ -276,6 +299,11 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
             {filtered.map((sig) => {
               const isSelected = activeSignal?.id === sig.id;
               const isBuy = sig.direction === "BUY";
+              const isCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
+              const displaySymbol = isCrypto ? formatCryptoPairSpacedSlash(sig.symbol) : sig.symbol;
+              const displayDirection = isCrypto
+                ? formatCryptoDirectionLabel(sig.direction)
+                : sig.direction;
               const teachingCopy =
                 sig.educationalExplanation ||
                 sig.marketContext ||
@@ -327,12 +355,12 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
 
                       <div className="flex items-center gap-2 mt-1.5">
                         <h2 className="text-xl font-display font-bold text-[#111318] dark:text-[#F0F2F5] tracking-tight">
-                          {sig.symbol}
+                          {displaySymbol}
                         </h2>
                         {!sig.locked && (
                           <button
                             type="button"
-                            onClick={() => void handleCopy(`sym-${sig.id}`, sig.symbol)}
+                            onClick={() => void handleCopy(`sym-${sig.id}`, displaySymbol)}
                             className="p-1 rounded text-[#5A6270] hover:text-[#17C6B8] cursor-pointer"
                             title="Copy symbol"
                           >
@@ -374,7 +402,7 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                         ) : (
                           <TrendingDown className="w-3.5 h-3.5" />
                         )}
-                        {sig.direction}
+                        {displayDirection}
                       </div>
                     )}
                   </div>
@@ -401,117 +429,251 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                       </div>
                     </div>
                   ) : (
-                    /* Unlocked Signal Ticket: Flat Hairline Matrix + Inline Breakdown */
+                    /* Unlocked Signal Ticket: Crypto Structured Call or Execution Matrix */
                     <div className="space-y-3.5">
-                      <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden">
-                        <div className="px-3 py-2 bg-[#F7F8FA] dark:bg-[#11151B] border-b border-[#E4E7EC] dark:border-[#1E242E] flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-mono font-semibold text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
-                            Execution Levels · {sig.riskRewardRatio || "1:2"} R:R
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleCopy(`ticket-${sig.id}`, buildTradeTicketText(sig))
-                            }
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
-                              ticketCopied
-                                ? "bg-[#16A34A] text-white"
-                                : "bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E]"
-                            }`}
-                          >
-                            {ticketCopied ? (
-                              <>
-                                <Check className="w-3 h-3" />
-                                Copied Ticket
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                Copy Full Trade
-                              </>
+                      {isCrypto ? (
+                        <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden">
+                          <div className="px-3 py-2 bg-[#F7F8FA] dark:bg-[#11151B] border-b border-[#E4E7EC] dark:border-[#1E242E] flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono font-semibold text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
+                              {displayDirection} · Leverage: {normalizeLeverageLabel(sig.leverage)}
+                              {sig.riskRewardRatio ? ` · ${sig.riskRewardRatio} R:R` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopy(`ticket-${sig.id}`, buildTradeTicketText(sig))
+                              }
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                                ticketCopied
+                                  ? "bg-[#16A34A] text-white"
+                                  : "bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E]"
+                              }`}
+                            >
+                              {ticketCopied ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  Copied Call
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  Copy Full Trade
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="divide-y divide-[#E4E7EC] dark:divide-[#1E242E] bg-white dark:bg-[#0D1015] text-xs font-mono tabular-nums">
+                            <div className="px-3 py-2 flex items-center justify-between gap-2">
+                              <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                Entry
+                              </span>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-bold text-[#111318] dark:text-white truncate">
+                                  {sig.entryZone || "Market Price"}
+                                </span>
+                                {renderCopyButton(`entry-${sig.id}`, sig.entryZone || "Market Price", "Entry")}
+                              </div>
+                            </div>
+
+                            <div className="px-3 py-2 flex items-center justify-between gap-2">
+                              <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                Leverage
+                              </span>
+                              <span className="font-bold text-[#111318] dark:text-white">
+                                {normalizeLeverageLabel(sig.leverage)}
+                              </span>
+                            </div>
+
+                            <div className="px-3 py-2 flex items-center justify-between gap-2">
+                              <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                {sig.takeProfit2 || sig.takeProfit3 ? "TP1" : "TP"}
+                              </span>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
+                                  {sig.takeProfit1}
+                                </span>
+                                {renderCopyButton(`tp1-${sig.id}`, sig.takeProfit1, "TP")}
+                              </div>
+                            </div>
+
+                            {sig.takeProfit2 && (
+                              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                                <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                  TP2
+                                </span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
+                                    {sig.takeProfit2}
+                                  </span>
+                                  {renderCopyButton(`tp2-${sig.id}`, sig.takeProfit2, "TP2")}
+                                </div>
+                              </div>
                             )}
-                          </button>
+
+                            {sig.takeProfit3 && (
+                              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                                <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                  TP3
+                                </span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
+                                    {sig.takeProfit3}
+                                  </span>
+                                  {renderCopyButton(`tp3-${sig.id}`, sig.takeProfit3, "TP3")}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="px-3 py-2 flex items-center justify-between gap-2">
+                              <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                SL
+                              </span>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-bold text-[#DC2626] dark:text-[#EF4444] truncate">
+                                  {sig.stopLoss}
+                                </span>
+                                {renderCopyButton(`sl-${sig.id}`, sig.stopLoss, "SL")}
+                              </div>
+                            </div>
+
+                            <div className="px-3 py-2 bg-[#F7F8FA]/70 dark:bg-[#11151B]/70 font-sans text-[11px] flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-[#111318] dark:text-white">
+                                {formatCapitalAllocationLine(sig.capitalAllocationPct)}
+                              </span>
+                              <span className="text-[#5A6270] dark:text-[#8E96A4]">
+                                {sig.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE}
+                              </span>
+                            </div>
+                          </div>
                         </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[#E4E7EC] dark:bg-[#1E242E] text-xs font-mono tabular-nums">
-                          <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
-                                Entry Zone
-                              </div>
-                              <div className="font-bold text-[#111318] dark:text-white truncate">
-                                {sig.entryZone}
-                              </div>
-                            </div>
-                            {renderCopyButton(`entry-${sig.id}`, sig.entryZone, "Entry")}
+                      ) : (
+                        <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden">
+                          <div className="px-3 py-2 bg-[#F7F8FA] dark:bg-[#11151B] border-b border-[#E4E7EC] dark:border-[#1E242E] flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono font-semibold text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
+                              Execution Levels · {sig.riskRewardRatio || "1:2"} R:R
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopy(`ticket-${sig.id}`, buildTradeTicketText(sig))
+                              }
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                                ticketCopied
+                                  ? "bg-[#16A34A] text-white"
+                                  : "bg-[#17C6B8] hover:bg-[#1FD4C5] text-[#090B0E]"
+                              }`}
+                            >
+                              {ticketCopied ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  Copied Ticket
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  Copy Full Trade
+                                </>
+                              )}
+                            </button>
                           </div>
 
-                          <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
-                                Stop Loss
-                              </div>
-                              <div className="font-bold text-[#DC2626] dark:text-[#EF4444] truncate">
-                                {sig.stopLoss}
-                              </div>
-                            </div>
-                            {renderCopyButton(`sl-${sig.id}`, sig.stopLoss, "Stop Loss")}
-                          </div>
-
-                          <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
-                                Take Profit 1
-                              </div>
-                              <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
-                                {sig.takeProfit1}
-                              </div>
-                            </div>
-                            {renderCopyButton(`tp1-${sig.id}`, sig.takeProfit1, "TP1")}
-                          </div>
-
-                          {sig.takeProfit2 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[#E4E7EC] dark:bg-[#1E242E] text-xs font-mono tabular-nums">
                             <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
-                                  Take Profit 2
+                                  Entry Zone
+                                </div>
+                                <div className="font-bold text-[#111318] dark:text-white truncate">
+                                  {sig.entryZone}
+                                </div>
+                              </div>
+                              {renderCopyButton(`entry-${sig.id}`, sig.entryZone, "Entry")}
+                            </div>
+
+                            <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
+                                  Stop Loss
+                                </div>
+                                <div className="font-bold text-[#DC2626] dark:text-[#EF4444] truncate">
+                                  {sig.stopLoss}
+                                </div>
+                              </div>
+                              {renderCopyButton(`sl-${sig.id}`, sig.stopLoss, "Stop Loss")}
+                            </div>
+
+                            <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
+                                  Take Profit 1
                                 </div>
                                 <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
-                                  {sig.takeProfit2}
+                                  {sig.takeProfit1}
                                 </div>
                               </div>
-                              {renderCopyButton(`tp2-${sig.id}`, sig.takeProfit2, "TP2")}
+                              {renderCopyButton(`tp1-${sig.id}`, sig.takeProfit1, "TP1")}
                             </div>
-                          )}
 
-                          {sig.takeProfit3 && (
-                            <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
-                                  Take Profit 3
+                            {sig.takeProfit2 && (
+                              <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
+                                    Take Profit 2
+                                  </div>
+                                  <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
+                                    {sig.takeProfit2}
+                                  </div>
                                 </div>
-                                <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
-                                  {sig.takeProfit3}
-                                </div>
+                                {renderCopyButton(`tp2-${sig.id}`, sig.takeProfit2, "TP2")}
                               </div>
-                              {renderCopyButton(`tp3-${sig.id}`, sig.takeProfit3, "TP3")}
-                            </div>
-                          )}
+                            )}
 
-                          {sig.estimatedDuration && (
-                            <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
-                                  Est. Duration
+                            {sig.takeProfit3 && (
+                              <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
+                                    Take Profit 3
+                                  </div>
+                                  <div className="font-bold text-[#16A34A] dark:text-[#22C55E] truncate">
+                                    {sig.takeProfit3}
+                                  </div>
                                 </div>
-                                <div className="font-sans font-semibold text-[#111318] dark:text-white truncate">
-                                  {sig.estimatedDuration}
+                                {renderCopyButton(`tp3-${sig.id}`, sig.takeProfit3, "TP3")}
+                              </div>
+                            )}
+
+                            {sig.estimatedDuration && (
+                              <div className="bg-white dark:bg-[#0D1015] px-3 py-2 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] font-sans text-[#5A6270] dark:text-[#8E96A4]">
+                                    Est. Duration
+                                  </div>
+                                  <div className="font-sans font-semibold text-[#111318] dark:text-white truncate">
+                                    {sig.estimatedDuration}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
+
+                      {sig.chartImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSignalId(sig.id)}
+                          className="w-full rounded-md overflow-hidden border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#080A0E] block cursor-pointer hover:border-[#17C6B8] transition"
+                          title="Inspect annotated chart"
+                        >
+                          <img
+                            src={sig.chartImageUrl}
+                            alt={`${displaySymbol} annotated chart`}
+                            referrerPolicy="no-referrer"
+                            className="w-full max-h-56 object-contain"
+                          />
+                        </button>
+                      )}
 
                       {/* Teaching & Invalidation Inline Section */}
                       <div className="pt-1 space-y-2">
@@ -576,8 +738,9 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                     />
                   </div>
                   <h3 className="text-xl font-display font-bold text-[#111318] dark:text-white mt-1">
-                    {activeSignal.symbol} ({activeSignal.direction} ·{" "}
-                    {activeSignal.timeframe.toUpperCase()})
+                    {isCryptoSignalCategory(activeSignal.category, activeSignal.symbol)
+                      ? `${formatCryptoPairSpacedSlash(activeSignal.symbol)} (${formatCryptoDirectionLabel(activeSignal.direction)} · ${activeSignal.timeframe.toUpperCase()})`
+                      : `${activeSignal.symbol} (${activeSignal.direction} · ${activeSignal.timeframe.toUpperCase()})`}
                   </h3>
                 </div>
                 <button
@@ -597,6 +760,14 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                     <strong className="text-[#111318] dark:text-white">
                       {activeSignal.entryZone}
                     </strong>
+                    {isCryptoSignalCategory(activeSignal.category, activeSignal.symbol) && (
+                      <>
+                        {" "}· <span className="text-[#5A6270] dark:text-[#8E96A4]">Leverage:</span>{" "}
+                        <strong className="text-[#111318] dark:text-white">
+                          {normalizeLeverageLabel(activeSignal.leverage)}
+                        </strong>
+                      </>
+                    )}
                   </div>
                   <div className="truncate">
                     <span className="text-[#5A6270] dark:text-[#8E96A4]">SL:</span>{" "}
@@ -610,6 +781,12 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                       {activeSignal.takeProfit3 ? ` / ${activeSignal.takeProfit3}` : ""}
                     </strong>
                   </div>
+                  {isCryptoSignalCategory(activeSignal.category, activeSignal.symbol) && (
+                    <div className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4] leading-snug">
+                      {formatCapitalAllocationLine(activeSignal.capitalAllocationPct)} ·{" "}
+                      {activeSignal.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -633,12 +810,12 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               </div>
 
               {activeSignal.chartImageUrl && (
-                <div className="rounded-md overflow-hidden border border-[#E4E7EC] dark:border-[#1E242E]">
+                <div className="rounded-md overflow-hidden border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#080A0E]">
                   <img
                     src={activeSignal.chartImageUrl}
                     alt={`${activeSignal.symbol} chart setup`}
                     referrerPolicy="no-referrer"
-                    className="w-full max-h-64 object-cover"
+                    className="w-full max-h-80 object-contain"
                   />
                 </div>
               )}

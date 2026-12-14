@@ -293,6 +293,8 @@ test("annotatedChartBuilder renders verified candlesticks, Entry/SL/TP1-3, and o
   assert.match(decodedSvg, /TP3/);
   assert.match(decodedSvg, /Bullish OB/);
   assert.match(decodedSvg, /Bull FVG/);
+  assert.match(decodedSvg, /id="tv-rr-profit"/);
+  assert.match(decodedSvg, /id="tv-rr-risk"/);
 
   const noTrade = buildVerifiedAnnotatedChartSvg({
     symbol: "BTCUSDT",
@@ -310,6 +312,7 @@ test("annotatedChartBuilder renders verified candlesticks, Entry/SL/TP1-3, and o
   const noTradeSvg = Buffer.from(noTrade.svgDataUrl!.split(",")[1], "base64").toString("utf8");
   assert.match(noTradeSvg, /NO TRADE \/ STAND ASIDE/);
   assert.doesNotMatch(noTradeSvg, />ENTRY /);
+  assert.doesNotMatch(noTradeSvg, /id="tv-rr-profit"/);
 });
 
 test("refineScreenshotAnnotations discards low-confidence items and anchors SL/TP to detected price axis", () => {

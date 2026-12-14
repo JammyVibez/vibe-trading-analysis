@@ -32,22 +32,93 @@ const CATEGORY_FILTER_ITEMS: Array<{
   { id: "structure_events", label: "BOS / CHOCH" },
 ];
 
-function colorForVisualAnnotation(a: VisualAnnotation): string {
+function detectIsLightCanvas(
+  ctx: CanvasRenderingContext2D,
+  targetW: number,
+  targetH: number
+): boolean {
+  try {
+    const sampleX = Math.max(0, Math.round(targetW * 0.62));
+    const sampleY = Math.max(0, Math.round(targetH * 0.14));
+    const sampleW = Math.min(48, Math.max(8, targetW - sampleX));
+    const sampleH = Math.min(48, Math.max(8, targetH - sampleY));
+    const data = ctx.getImageData(sampleX, sampleY, sampleW, sampleH).data;
+    let totalLum = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 16) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      totalLum += (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      count++;
+    }
+    if (count === 0) return false;
+    return totalLum / count >= 0.56;
+  } catch {
+    return false;
+  }
+}
+
+function colorForVisualAnnotation(a: VisualAnnotation, isLightBg = false): string {
   const lbl = a.label.toLowerCase();
   if (a.category === "sl_tp") {
-    if (lbl.includes("sl") || lbl.includes("stop") || lbl.includes("inval")) return "#ef4444";
-    return "#10b981";
+    if (lbl.includes("sl") || lbl.includes("stop") || lbl.includes("inval")) {
+      return isLightBg ? "#dc2626" : "#ef4444";
+    }
+    return isLightBg ? "#059669" : "#10b981";
   }
-  if (a.category === "entry_zone") return "#34d399";
-  if (a.category === "supply_demand") return a.direction === "bearish" ? "#fb7185" : "#22c55e";
-  if (a.category === "fvg") return a.direction === "bearish" ? "#f43f5e" : "#14b8a6";
-  if (a.category === "order_block") return a.direction === "bearish" ? "#ef4444" : "#10b981";
-  if (a.category === "liquidity_pool") return "#f59e0b";
+  if (a.category === "entry_zone") return isLightBg ? "#334155" : "#34d399";
+  if (a.category === "supply_demand") {
+    return a.direction === "bearish"
+      ? isLightBg
+        ? "#e11d48"
+        : "#fb7185"
+      : isLightBg
+        ? "#059669"
+        : "#22c55e";
+  }
+  if (a.category === "fvg") {
+    return a.direction === "bearish"
+      ? isLightBg
+        ? "#e11d48"
+        : "#f43f5e"
+      : isLightBg
+        ? "#0d9488"
+        : "#14b8a6";
+  }
+  if (a.category === "order_block") {
+    return a.direction === "bearish"
+      ? isLightBg
+        ? "#dc2626"
+        : "#ef4444"
+      : isLightBg
+        ? "#0f172a"
+        : "#10b981";
+  }
+  if (a.category === "liquidity_pool") return isLightBg ? "#b45309" : "#f59e0b";
   if (a.category === "structure_events") {
-    return a.direction === "bearish" ? "#fb7185" : a.direction === "bullish" ? "#34d399" : "#eab308";
+    return a.direction === "bearish"
+      ? isLightBg
+        ? "#dc2626"
+        : "#fb7185"
+      : a.direction === "bullish"
+        ? isLightBg
+          ? "#0f172a"
+          : "#34d399"
+        : isLightBg
+          ? "#475569"
+          : "#eab308";
   }
-  if (a.category === "support_resistance") return a.direction === "bearish" ? "#fb7185" : "#38bdf8";
-  return "#94a3b8";
+  if (a.category === "support_resistance") {
+    return a.direction === "bearish"
+      ? isLightBg
+        ? "#e11d48"
+        : "#fb7185"
+      : isLightBg
+        ? "#0284c7"
+        : "#38bdf8";
+  }
+  return isLightBg ? "#475569" : "#94a3b8";
 }
 
 function drawRoundedRectPath(
@@ -72,6 +143,33 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+function drawArrowHead(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dir: "right" | "up" | "down",
+  size: number
+) {
+  ctx.beginPath();
+  if (dir === "right") {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - size, y - size * 0.6);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - size, y + size * 0.6);
+  } else if (dir === "up") {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - size * 0.6, y + size);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + size * 0.6, y + size);
+  } else {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - size * 0.6, y - size);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + size * 0.6, y - size);
+  }
+  ctx.stroke();
+}
+
 function renderOriginalChartOverlay(params: {
   ctx: CanvasRenderingContext2D;
   img: HTMLImageElement;
@@ -79,196 +177,346 @@ function renderOriginalChartOverlay(params: {
   targetH: number;
   annotations: VisualAnnotation[];
   showAnnotations: boolean;
+  markupStyle: "tv_pro" | "detailed";
   instrument: string;
   timeframe: string;
   platform: string;
   overallDirection: Bias;
   setupAction: "BUY" | "SELL" | "NO TRADE";
 }) {
-  const { ctx, img, targetW, targetH, annotations, showAnnotations } = params;
+  const { ctx, img, targetW, targetH, annotations, showAnnotations, markupStyle } = params;
   ctx.clearRect(0, 0, targetW, targetH);
   ctx.drawImage(img, 0, 0, targetW, targetH);
 
   if (!showAnnotations) return;
 
+  const isLightBg = detectIsLightCanvas(ctx, targetW, targetH);
   const fontScale = Math.max(0.85, Math.min(1.25, targetW / 1000));
-  const labelFontSize = Math.round(11.5 * fontScale);
-  const tagH = Math.round(19 * fontScale);
+  const labelFontSize = Math.round(11 * fontScale);
+  const tagH = Math.round(18 * fontScale);
 
-  const boxes = annotations.filter((a) => a.shape === "box");
-  const lines = annotations.filter((a) => a.shape === "line");
-  const markers = annotations.filter((a) => a.shape === "marker");
+  const entryLine = annotations.find((a) => a.category === "entry_zone");
+  const slLine = annotations.find(
+    (a) =>
+      a.category === "sl_tp" &&
+      /sl|stop|inval/i.test(a.label)
+  );
+  const tpLines = annotations.filter(
+    (a) =>
+      a.category === "sl_tp" &&
+      !/sl|stop|inval/i.test(a.label)
+  );
+  const primaryTpLine =
+    tpLines.find((a) => /tp1|take profit 1|\btp\b/i.test(a.label)) || tpLines[0];
 
-  // 1. Draw translucent OB / FVG / Supply-Demand / Entry zones with staggered labels
+  // 0. TradingView Long / Short Risk-Reward Position Tool projection shading
+  if (
+    params.setupAction !== "NO TRADE" &&
+    entryLine &&
+    slLine &&
+    primaryTpLine
+  ) {
+    const yEntry = (entryLine.y1Pct / 100) * targetH;
+    const ySl = (slLine.y1Pct / 100) * targetH;
+    const yTp = (primaryTpLine.y1Pct / 100) * targetH;
+    const rrLeft = Math.max(
+      targetW * 0.56,
+      Math.min(targetW * 0.84, (Math.min(entryLine.x1Pct, 68) / 100) * targetW)
+    );
+    const rrRight = Math.min(
+      targetW * 0.932,
+      Math.max(rrLeft + 44, (Math.max(entryLine.x2Pct, 90) / 100) * targetW)
+    );
+    const rrWidth = Math.max(28, rrRight - rrLeft);
+
+    const profitTop = Math.min(yEntry, yTp);
+    const profitHeight = Math.max(6, Math.abs(yTp - yEntry));
+    const riskTop = Math.min(yEntry, ySl);
+    const riskHeight = Math.max(6, Math.abs(ySl - yEntry));
+
+    ctx.save();
+    ctx.fillStyle = isLightBg ? "rgba(16, 185, 129, 0.16)" : "rgba(16, 185, 129, 0.18)";
+    ctx.fillRect(rrLeft, profitTop, rrWidth, profitHeight);
+
+    ctx.fillStyle = isLightBg ? "rgba(239, 68, 68, 0.16)" : "rgba(239, 68, 68, 0.18)";
+    ctx.fillRect(rrLeft, riskTop, rrWidth, riskHeight);
+
+    // Subtle crisp dividing line at Entry
+    ctx.strokeStyle = isLightBg ? "rgba(51, 65, 85, 0.72)" : "rgba(148, 163, 184, 0.78)";
+    ctx.lineWidth = Math.max(1, 1.2 * fontScale);
+    ctx.beginPath();
+    ctx.moveTo(rrLeft, yEntry);
+    ctx.lineTo(rrRight, yEntry);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const isTradeLevelCat = (a: VisualAnnotation) =>
+    a.category === "entry_zone" || a.category === "sl_tp";
+  const boxes = annotations.filter(
+    (a) => a.shape === "box" && (!isTradeLevelCat(a) || Math.abs(a.y2Pct - a.y1Pct) >= 2.5)
+  );
+  const lines = annotations.filter((a) => a.shape === "line" || isTradeLevelCat(a));
+  const markers = annotations.filter((a) => a.shape === "marker" && !isTradeLevelCat(a));
+
+  // 1. Clean Order Block / Supply-Demand / FVG / S&R boxes
   const usedBoxTagRects: Array<{ x: number; y: number; w: number; h: number }> = [];
   for (const a of boxes) {
     const x1 = (a.x1Pct / 100) * targetW;
     const y1 = (a.y1Pct / 100) * targetH;
     const x2 = (a.x2Pct / 100) * targetW;
     const y2 = (a.y2Pct / 100) * targetH;
-    const color = colorForVisualAnnotation(a);
+    const color = colorForVisualAnnotation(a, isLightBg);
 
     const left = Math.min(x1, x2);
     const top = Math.min(y1, y2);
-    const w = Math.max(28, Math.abs(x2 - x1));
-    const h = Math.max(16, Math.abs(y2 - y1));
+    const w = Math.max(32, Math.abs(x2 - x1));
+    const h = Math.max(14, Math.abs(y2 - y1));
 
     ctx.save();
-    ctx.fillStyle = `${color}24`;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1.5, 1.8 * fontScale);
+    ctx.fillStyle = isLightBg ? `${color}16` : `${color}22`;
+    ctx.strokeStyle = isLightBg ? `${color}b8` : `${color}d8`;
+    ctx.lineWidth = Math.max(1.1, 1.35 * fontScale);
     ctx.fillRect(left, top, w, h);
     ctx.strokeRect(left, top, w, h);
 
-    const tag = `${a.label}${a.priceText ? ` (${a.priceText})` : ""}`;
-    ctx.font = `700 ${labelFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    const textW = ctx.measureText(tag).width + 12;
+    if (markupStyle === "detailed" || a.category === "fvg" || a.category === "order_block" || a.category === "supply_demand") {
+      const tag =
+        markupStyle === "tv_pro"
+          ? a.label
+          : `${a.label}${a.priceText ? ` (${a.priceText})` : ""}`;
+      ctx.font = `600 ${Math.max(10, labelFontSize - 1)}px ui-sans-serif, system-ui, sans-serif`;
+      const textW = ctx.measureText(tag).width + 10;
 
-    const tagX = Math.min(targetW - textW - 8, Math.max(6, left));
-    let tagY = Math.max(6, top - tagH - 2);
-    for (let guard = 0; guard < 5; guard++) {
-      const collides = usedBoxTagRects.some(
-        (r) =>
-          tagX < r.x + r.w + 4 &&
-          tagX + textW + 4 > r.x &&
-          tagY < r.y + r.h + 2 &&
-          tagY + tagH + 2 > r.y
-      );
-      if (!collides) break;
-      tagY = Math.min(targetH - tagH - 30, tagY + tagH + 3);
+      if (markupStyle === "tv_pro") {
+        // Subtle inline label inside/above left corner of zone — no black capsule over candles
+        const insideY = h >= 18 ? top + 12 : Math.max(14, top - 4);
+        ctx.fillStyle = isLightBg ? "rgba(15, 23, 42, 0.78)" : color;
+        ctx.fillText(tag, left + 6, insideY);
+      } else {
+        const tagX = Math.min(targetW - textW - 8, Math.max(6, left));
+        let tagY = Math.max(6, top - tagH - 2);
+        for (let guard = 0; guard < 5; guard++) {
+          const collides = usedBoxTagRects.some(
+            (r) =>
+              tagX < r.x + r.w + 4 &&
+              tagX + textW + 4 > r.x &&
+              tagY < r.y + r.h + 2 &&
+              tagY + tagH + 2 > r.y
+          );
+          if (!collides) break;
+          tagY = Math.min(targetH - tagH - 30, tagY + tagH + 3);
+        }
+        usedBoxTagRects.push({ x: tagX, y: tagY, w: textW, h: tagH });
+        ctx.fillStyle = isLightBg ? "rgba(255, 255, 255, 0.92)" : "rgba(9, 11, 15, 0.90)";
+        drawRoundedRectPath(ctx, tagX, tagY, textW, tagH, 4);
+        ctx.fill();
+        ctx.strokeStyle = `${color}99`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(tag, tagX + 5, tagY + tagH - 5);
+      }
     }
-    usedBoxTagRects.push({ x: tagX, y: tagY, w: textW, h: tagH });
-
-    ctx.fillStyle = "rgba(9, 11, 15, 0.90)";
-    drawRoundedRectPath(ctx, tagX, tagY, textW, tagH, 4);
-    ctx.fill();
-    ctx.strokeStyle = `${color}88`;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = color;
-    ctx.fillText(tag, tagX + 6, tagY + tagH - 5.5);
     ctx.restore();
   }
 
-  // 2. Draw horizontal price lines (Entry, SL, TP1/2/3, S/R, Liquidity) with non-overlapping right-edge badges
+  // 2. Horizontal rays (Entry, SL, TP1/2/3, BOS/CHOCH lines, Liquidity lines) + crisp right-axis tags
   const sortedLines = [...lines].sort((a, b) => a.y1Pct - b.y1Pct);
-  let lastBadgeBottomY = 0;
+  let lastRightTagBottom = 0;
   for (const a of sortedLines) {
-    const x1 = Math.max(8, (a.x1Pct / 100) * targetW);
-    const x2 = Math.min(targetW - 10, Math.max(x1 + 56, (a.x2Pct / 100) * targetW));
+    const isTradeLevel = a.category === "entry_zone" || a.category === "sl_tp";
+    const isStructureRay = a.category === "structure_events" || a.category === "liquidity_pool";
+    const x1 = Math.max(10, (a.x1Pct / 100) * targetW);
+    const x2 = isTradeLevel
+      ? targetW * 0.935
+      : Math.min(targetW - 12, Math.max(x1 + 56, (a.x2Pct / 100) * targetW));
     const y = Math.min(targetH - 24, Math.max(18, (a.y1Pct / 100) * targetH));
-    const color = colorForVisualAnnotation(a);
+    const color = colorForVisualAnnotation(a, isLightBg);
     const isEntry = a.category === "entry_zone";
+    const isSl = /sl|stop|inval/i.test(a.label);
 
     ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = isEntry ? Math.max(2, 2.2 * fontScale) : Math.max(1.5, 1.7 * fontScale);
-    if (!isEntry) {
-      ctx.setLineDash([7, 5]);
-    }
-    ctx.beginPath();
-    ctx.moveTo(x1, y);
-    ctx.lineTo(x2, y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const tag = `${a.label}${a.priceText ? ` ${a.priceText}` : ""}`;
-    ctx.font = `700 ${labelFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    const badgeW = ctx.measureText(tag).width + 14;
-    const badgeX = Math.min(targetW - badgeW - 6, Math.max(x1, x2 - badgeW));
-    const desiredTop = y - tagH / 2;
-    const badgeY = Math.min(targetH - tagH - 28, Math.max(lastBadgeBottomY + 3, desiredTop));
-    lastBadgeBottomY = badgeY + tagH;
-
-    // Leader tick if label shifted away from line
-    if (Math.abs(badgeY + tagH / 2 - y) > 4) {
-      ctx.strokeStyle = `${color}aa`;
-      ctx.lineWidth = 1;
+    if (markupStyle === "tv_pro" && isTradeLevel) {
+      // Minimal dashed/thin line across right side + solid TradingView axis price tag on the right scale
+      ctx.strokeStyle = isEntry
+        ? isLightBg
+          ? "rgba(51, 65, 85, 0.72)"
+          : "rgba(148, 163, 184, 0.75)"
+        : `${color}b8`;
+      ctx.lineWidth = Math.max(1, 1.2 * fontScale);
+      if (!isEntry) ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.moveTo(x2, y);
-      ctx.lineTo(badgeX, badgeY + tagH / 2);
+      ctx.moveTo(Math.max(x1, targetW * 0.56), y);
+      ctx.lineTo(targetW - 4, y);
       ctx.stroke();
+      ctx.setLineDash([]);
+
+      const tagText = a.priceText
+        ? `${a.label === "Entry" ? "Entry" : a.label} ${a.priceText}`
+        : a.label;
+      ctx.font = `700 ${Math.max(10, labelFontSize - 1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const pillW = Math.min(126, Math.max(58, ctx.measureText(tagText).width + 12));
+      const pillH = Math.round(17 * fontScale);
+      const pillX = targetW - pillW - 2;
+      const desiredY = y - pillH / 2;
+      const pillY = Math.min(
+        targetH - pillH - 22,
+        Math.max(lastRightTagBottom + 2, desiredY)
+      );
+      lastRightTagBottom = pillY + pillH;
+
+      ctx.fillStyle = isEntry
+        ? isLightBg
+          ? "#475569"
+          : "#334155"
+        : isSl
+          ? "#ef4444"
+          : "#10b981";
+      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 3);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(tagText, pillX + 6, pillY + pillH - 4.5);
+    } else if (markupStyle === "tv_pro" && isStructureRay) {
+      // Crisp horizontal ray with centered BOS / CHOCH or arrow for liquidity sweep
+      ctx.strokeStyle = isLightBg ? "rgba(30, 41, 59, 0.85)" : color;
+      ctx.lineWidth = Math.max(1.1, 1.25 * fontScale);
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+      if (a.category === "liquidity_pool") {
+        drawArrowHead(ctx, x2, y, "right", 6 * fontScale);
+      }
+      ctx.font = `600 ${Math.max(9.5, labelFontSize - 1.5)}px ui-sans-serif, system-ui, sans-serif`;
+      const midX = (x1 + x2) / 2;
+      const tw = ctx.measureText(a.label).width;
+      ctx.fillStyle = isLightBg ? "#0f172a" : "#e2e8f0";
+      ctx.fillText(a.label, midX - tw / 2, y - 4);
+    } else {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = isEntry ? Math.max(2, 2.2 * fontScale) : Math.max(1.5, 1.7 * fontScale);
+      if (!isEntry) ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const tag = `${a.label}${a.priceText ? ` ${a.priceText}` : ""}`;
+      ctx.font = `700 ${labelFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const badgeW = ctx.measureText(tag).width + 14;
+      const badgeX = Math.min(targetW - badgeW - 6, Math.max(x1, x2 - badgeW));
+      const desiredTop = y - tagH / 2;
+      const badgeY = Math.min(
+        targetH - tagH - 28,
+        Math.max(lastRightTagBottom + 3, desiredTop)
+      );
+      lastRightTagBottom = badgeY + tagH;
+
+      ctx.fillStyle = isLightBg ? "rgba(255, 255, 255, 0.94)" : "rgba(9, 11, 15, 0.92)";
+      drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, tagH, 4);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillText(tag, badgeX + 7, badgeY + tagH - 5);
     }
-
-    ctx.fillStyle = "rgba(9, 11, 15, 0.92)";
-    drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, tagH, 4);
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.fillStyle = color;
-    ctx.fillText(tag, badgeX + 7, badgeY + tagH - 5.5);
     ctx.restore();
   }
 
-  // 3. Draw directional BOS / CHOCH / Liquidity Sweep markers
+  // 3. Directional BOS / CHOCH / Liquidity Sweep markers
   for (const a of markers) {
     const cx = Math.min(targetW - 36, Math.max(20, (a.x1Pct / 100) * targetW));
     const cy = Math.min(targetH - 36, Math.max(24, (a.y1Pct / 100) * targetH));
-    const color = colorForVisualAnnotation(a);
+    const color = colorForVisualAnnotation(a, isLightBg);
     const isBull = a.direction === "bullish";
 
     ctx.save();
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    if (isBull) {
-      ctx.moveTo(cx, cy - 7);
-      ctx.lineTo(cx - 5.5, cy + 4);
-      ctx.lineTo(cx + 5.5, cy + 4);
+    if (markupStyle === "tv_pro") {
+      // Crisp horizontal ray with subtle label (TradingView style)
+      const rayHalf = Math.min(72, targetW * 0.065);
+      const xStart = Math.max(12, cx - rayHalf);
+      const xEnd = Math.min(targetW - 70, cx + rayHalf);
+      ctx.strokeStyle = isLightBg ? "rgba(30, 41, 59, 0.85)" : color;
+      ctx.lineWidth = Math.max(1.1, 1.2 * fontScale);
+      ctx.beginPath();
+      ctx.moveTo(xStart, cy);
+      ctx.lineTo(xEnd, cy);
+      ctx.stroke();
+
+      if (a.category === "liquidity_pool") {
+        drawArrowHead(ctx, xEnd, cy, "right", 5.5 * fontScale);
+      }
+
+      const shortLbl = a.label;
+      ctx.font = `600 ${Math.max(9.5, labelFontSize - 1.5)}px ui-sans-serif, system-ui, sans-serif`;
+      const tw = ctx.measureText(shortLbl).width;
+      ctx.fillStyle = isLightBg ? "#0f172a" : color;
+      ctx.fillText(shortLbl, (xStart + xEnd - tw) / 2, isBull ? cy - 4 : cy + 12);
     } else {
-      ctx.moveTo(cx, cy + 7);
-      ctx.lineTo(cx - 5.5, cy - 4);
-      ctx.lineTo(cx + 5.5, cy - 4);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      if (isBull) {
+        ctx.moveTo(cx, cy - 7);
+        ctx.lineTo(cx - 5.5, cy + 4);
+        ctx.lineTo(cx + 5.5, cy + 4);
+      } else {
+        ctx.moveTo(cx, cy + 7);
+        ctx.lineTo(cx - 5.5, cy - 4);
+        ctx.lineTo(cx + 5.5, cy - 4);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      const tag = `${a.label}${a.priceText ? ` ${a.priceText}` : ""}`;
+      ctx.font = `700 ${labelFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const tagW = ctx.measureText(tag).width + 10;
+      const tagX = Math.min(targetW - tagW - 8, Math.max(6, cx + 8));
+      const tagY = isBull ? cy - tagH / 2 - 2 : cy - tagH / 2 + 2;
+
+      ctx.fillStyle = isLightBg ? "rgba(255, 255, 255, 0.94)" : "rgba(9, 11, 15, 0.92)";
+      drawRoundedRectPath(ctx, tagX, tagY, tagW, tagH, 4);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = isLightBg ? "#0f172a" : "#f8fafc";
+      ctx.fillText(tag, tagX + 5, tagY + tagH - 5);
     }
-    ctx.closePath();
-    ctx.fill();
-
-    const tag = `${a.label}${a.priceText ? ` ${a.priceText}` : ""}`;
-    ctx.font = `700 ${labelFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    const tagW = ctx.measureText(tag).width + 10;
-    const tagX = Math.min(targetW - tagW - 8, Math.max(6, cx + 8));
-    const tagY = isBull ? cy - tagH / 2 - 2 : cy - tagH / 2 + 2;
-
-    ctx.fillStyle = "rgba(9, 11, 15, 0.92)";
-    drawRoundedRectPath(ctx, tagX, tagY, tagW, tagH, 4);
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillText(tag, tagX + 5, tagY + tagH - 5.5);
     ctx.restore();
   }
 
-  // 4. Clean bottom-left trend & verdict stamp preserving chart data
-  const dirLabel =
-    params.overallDirection === "Bullish"
-      ? "▲ BULLISH"
-      : params.overallDirection === "Bearish"
-        ? "▼ BEARISH"
-        : "◆ NEUTRAL";
-  const stamp = `DPX SIGNALS · ${params.instrument} ${params.timeframe.toUpperCase()} (${params.platform}) · ${dirLabel} · ${params.setupAction}`;
-  ctx.save();
-  ctx.font = `700 ${Math.max(10.5, labelFontSize - 0.5)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  const sw = ctx.measureText(stamp).width + 16;
-  const sh = Math.round(21 * fontScale);
-  ctx.fillStyle = "rgba(9, 11, 15, 0.88)";
-  drawRoundedRectPath(ctx, 10, targetH - sh - 8, sw, sh, 4);
-  ctx.fill();
-  ctx.strokeStyle =
-    params.setupAction === "BUY"
-      ? "#10b981"
-      : params.setupAction === "SELL"
-        ? "#ef4444"
-        : "#f59e0b";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = "#e2e8f0";
-  ctx.fillText(stamp, 18, targetH - 14);
-  ctx.restore();
+  // 4. In Detailed mode, include bottom-left stamp; in TV Pro mode keep chart clean like TradingView
+  if (markupStyle === "detailed") {
+    const dirLabel =
+      params.overallDirection === "Bullish"
+        ? "BULLISH"
+        : params.overallDirection === "Bearish"
+          ? "BEARISH"
+          : "NEUTRAL";
+    const stamp = `DPX SIGNALS · ${params.instrument} ${params.timeframe.toUpperCase()} (${params.platform}) · ${dirLabel} · ${params.setupAction}`;
+    ctx.save();
+    ctx.font = `700 ${Math.max(10.5, labelFontSize - 0.5)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    const sw = ctx.measureText(stamp).width + 16;
+    const sh = Math.round(21 * fontScale);
+    ctx.fillStyle = isLightBg ? "rgba(255, 255, 255, 0.94)" : "rgba(9, 11, 15, 0.88)";
+    drawRoundedRectPath(ctx, 10, targetH - sh - 8, sw, sh, 4);
+    ctx.fill();
+    ctx.strokeStyle =
+      params.setupAction === "BUY"
+        ? "#10b981"
+        : params.setupAction === "SELL"
+          ? "#ef4444"
+          : "#f59e0b";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = isLightBg ? "#0f172a" : "#e2e8f0";
+    ctx.fillText(stamp, 18, targetH - 14);
+    ctx.restore();
+  }
 }
 
 export const AnnotatedOriginalScreenshot: React.FC<{
@@ -280,6 +528,7 @@ export const AnnotatedOriginalScreenshot: React.FC<{
   overallDirection: Bias;
   setupAction: "BUY" | "SELL" | "NO TRADE";
   visibleScaleDetected?: string;
+  exportAnnotatedRef?: React.MutableRefObject<(() => string | null) | null>;
 }> = ({
   imageUrl,
   annotations,
@@ -289,8 +538,10 @@ export const AnnotatedOriginalScreenshot: React.FC<{
   overallDirection,
   setupAction,
   visibleScaleDetected,
+  exportAnnotatedRef,
 }) => {
   const [viewMode, setViewMode] = useState<"annotated" | "original">("annotated");
+  const [markupStyle, setMarkupStyle] = useState<"tv_pro" | "detailed">("tv_pro");
   const [enabledCategories, setEnabledCategories] = useState<Record<string, boolean>>({
     entry_zone: true,
     sl_tp: true,
@@ -310,6 +561,54 @@ export const AnnotatedOriginalScreenshot: React.FC<{
     () => (annotations ?? []).filter((a) => enabledCategories[a.category] !== false),
     [annotations, enabledCategories]
   );
+
+  const buildExportDataUrl = (mime: "image/png" | "image/jpeg" = "image/png"): string | null => {
+    const img = loadedImageRef.current;
+    if (!img && !canvasRef.current) return null;
+
+    const exportCanvas = document.createElement("canvas");
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const targetW = Math.min(1440, img.naturalWidth);
+      const scale = targetW / img.naturalWidth;
+      const targetH = Math.max(240, Math.round(img.naturalHeight * scale));
+      exportCanvas.width = targetW;
+      exportCanvas.height = targetH;
+      const ctx = exportCanvas.getContext("2d");
+      if (ctx) {
+        renderOriginalChartOverlay({
+          ctx,
+          img,
+          targetW,
+          targetH,
+          annotations: visibleAnnotations,
+          showAnnotations: viewMode === "annotated",
+          markupStyle,
+          instrument,
+          timeframe,
+          platform,
+          overallDirection,
+          setupAction,
+        });
+      }
+    } else if (canvasRef.current) {
+      exportCanvas.width = canvasRef.current.width;
+      exportCanvas.height = canvasRef.current.height;
+      const ctx = exportCanvas.getContext("2d");
+      if (ctx) ctx.drawImage(canvasRef.current, 0, 0);
+    }
+
+    return mime === "image/jpeg"
+      ? exportCanvas.toDataURL("image/jpeg", 0.9)
+      : exportCanvas.toDataURL("image/png");
+  };
+
+  useEffect(() => {
+    if (!exportAnnotatedRef) return;
+    exportAnnotatedRef.current = () => buildExportDataUrl("image/png");
+    return () => {
+      exportAnnotatedRef.current = null;
+    };
+  });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -335,6 +634,7 @@ export const AnnotatedOriginalScreenshot: React.FC<{
         targetH,
         annotations: visibleAnnotations,
         showAnnotations: viewMode === "annotated",
+        markupStyle,
         instrument,
         timeframe,
         platform,
@@ -351,6 +651,7 @@ export const AnnotatedOriginalScreenshot: React.FC<{
     imageUrl,
     visibleAnnotations,
     viewMode,
+    markupStyle,
     instrument,
     timeframe,
     platform,
@@ -359,37 +660,8 @@ export const AnnotatedOriginalScreenshot: React.FC<{
   ]);
 
   const handleDownloadAnnotatedPng = () => {
-    const img = loadedImageRef.current;
-    if (!img && !canvasRef.current) return;
-
-    const exportCanvas = document.createElement("canvas");
-    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-      exportCanvas.width = img.naturalWidth;
-      exportCanvas.height = img.naturalHeight;
-      const ctx = exportCanvas.getContext("2d");
-      if (ctx) {
-        renderOriginalChartOverlay({
-          ctx,
-          img,
-          targetW: img.naturalWidth,
-          targetH: img.naturalHeight,
-          annotations: visibleAnnotations,
-          showAnnotations: viewMode === "annotated",
-          instrument,
-          timeframe,
-          platform,
-          overallDirection,
-          setupAction,
-        });
-      }
-    } else if (canvasRef.current) {
-      exportCanvas.width = canvasRef.current.width;
-      exportCanvas.height = canvasRef.current.height;
-      const ctx = exportCanvas.getContext("2d");
-      if (ctx) ctx.drawImage(canvasRef.current, 0, 0);
-    }
-
-    const url = exportCanvas.toDataURL("image/png");
+    const url = buildExportDataUrl("image/png");
+    if (!url) return;
     const link = document.createElement("a");
     link.href = url;
     link.download = `dpx_annotated_${(instrument || "chart").replace(/[^a-zA-Z0-9]/g, "_")}_${Date.now()}.png`;
@@ -413,6 +685,33 @@ export const AnnotatedOriginalScreenshot: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {viewMode === "annotated" && (
+            <div className="inline-flex rounded-lg border border-neutral-800 bg-black p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setMarkupStyle("tv_pro")}
+                className={`px-2 py-1 rounded-md font-semibold cursor-pointer transition ${
+                  markupStyle === "tv_pro"
+                    ? "bg-neutral-800 text-emerald-400"
+                    : "text-neutral-400 hover:text-neutral-200"
+                }`}
+              >
+                TV Clean
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarkupStyle("detailed")}
+                className={`px-2 py-1 rounded-md font-semibold cursor-pointer transition ${
+                  markupStyle === "detailed"
+                    ? "bg-neutral-800 text-white"
+                    : "text-neutral-400 hover:text-neutral-200"
+                }`}
+              >
+                Detailed
+              </button>
+            </div>
+          )}
+
           <div className="inline-flex rounded-lg border border-neutral-800 bg-black p-0.5 text-[11px]">
             <button
               type="button"

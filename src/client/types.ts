@@ -1319,6 +1319,10 @@ export interface RadarScannedAnalysisSnapshot {
   takeProfit1: string;
   takeProfit2?: string;
   takeProfit3?: string;
+  leverage?: string;
+  capitalAllocationPct?: string;
+  executionNote?: string;
+  chartImageUrl?: string;
   riskRewardRatio?: number;
   invalidationLevel?: string;
   estimatedDuration?: string;
@@ -1356,6 +1360,10 @@ export interface TradeNotification {
   entryZone?: string;
   stopLoss?: string;
   takeProfit?: string;
+  leverage?: string;
+  capitalAllocationPct?: string;
+  executionNote?: string;
+  chartImageUrl?: string;
   riskRewardRatio?: number;
   source?: string;
   aiReasoning?: string;
@@ -1479,6 +1487,9 @@ export interface PublicSignalView {
   takeProfit1: string | null;
   takeProfit2: string | null;
   takeProfit3?: string | null;
+  leverage?: string | null;
+  capitalAllocationPct?: string | null;
+  executionNote?: string | null;
   estimatedDuration?: string | null;
   isLongTermSetup?: boolean;
   riskRewardRatio: string | null;
@@ -1518,6 +1529,9 @@ export interface AdminSignalRecord {
   takeProfit1: string;
   takeProfit2?: string;
   takeProfit3?: string;
+  leverage?: string;
+  capitalAllocationPct?: string;
+  executionNote?: string;
   estimatedDuration?: string;
   isLongTermSetup?: boolean;
   riskRewardRatio: string;

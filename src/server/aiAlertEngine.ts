@@ -19,6 +19,13 @@ import {
 } from "./journalStore.js";
 import { isExecutiveAdminRole } from "./rbac.js";
 import { formatMistakeGuardrailsForPrompt } from "./mistakeLearning.js";
+import { buildVerifiedAnnotatedChartSvg } from "./annotatedChartBuilder.js";
+import {
+  DEFAULT_CRYPTO_CAPITAL_PCT,
+  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  inferRecommendedLeverage,
+  isCryptoSignalCategory,
+} from "../shared/cryptoSignalFormat.js";
 
 const MARKET_UNIVERSE: Record<"crypto" | "forex" | "stocks", string[]> = {
   crypto: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT"],
@@ -93,11 +100,39 @@ export function buildRadarSnapshotFromReport(
   const resolvedBias =
     opts?.biasOverride ??
     (s.marketDirection !== "Neutral" ? s.marketDirection : report.quant.quantBias);
+  const category = inferSignalCategoryFromSymbol(report.symbol);
+  const isCrypto = isCryptoSignalCategory(category, report.symbol);
+  const leverage = isCrypto
+    ? inferRecommendedLeverage({
+        entry: s.entryZone.triggerPrice ?? report.lastPrice,
+        stopLoss: s.stopLoss,
+      })
+    : undefined;
+  const capitalAllocationPct = isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined;
+  const executionNote = isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined;
+  const chartBuild = buildVerifiedAnnotatedChartSvg({
+    symbol: report.symbol,
+    timeframe: report.timeframe,
+    bars: report.bars,
+    ictReport: report,
+    quant: report.quant,
+    tradeLevels: {
+      action: resolvedAction === "WAIT" ? "NO TRADE" : resolvedAction,
+      entry: s.entryZone.triggerPrice ?? report.lastPrice,
+      stopLoss: s.stopLoss,
+      tp1: s.takeProfit1,
+      tp2: s.takeProfit2,
+      tp3: s.takeProfit3,
+      trendLabel: `${report.marketStructure.trend} · HTF ${report.htfBias}`,
+    },
+    sourceLabel: report.source,
+    dataFreshness: report.feedStatus?.dataFreshness || "live_rest",
+  });
 
   return {
     symbol: report.symbol.toUpperCase(),
     timeframe: report.timeframe,
-    category: inferSignalCategoryFromSymbol(report.symbol),
+    category,
     source: report.source,
     lastPrice: report.lastPrice,
     scannedAt: opts?.scannedAt || new Date().toISOString(),
@@ -123,6 +158,10 @@ export function buildRadarSnapshotFromReport(
     takeProfit1: formatPriceClean(s.takeProfit1),
     takeProfit2: s.takeProfit2 != null ? formatPriceClean(s.takeProfit2) : undefined,
     takeProfit3: s.takeProfit3 != null ? formatPriceClean(s.takeProfit3) : undefined,
+    leverage,
+    capitalAllocationPct,
+    executionNote,
+    chartImageUrl: chartBuild.available && chartBuild.svgDataUrl ? chartBuild.svgDataUrl : undefined,
     riskRewardRatio: s.riskRewardRatio ?? undefined,
     invalidationLevel: s.keyInvalidationLevel != null ? formatPriceClean(s.keyInvalidationLevel) : undefined,
     estimatedDuration: s.estimatedDuration,
@@ -535,6 +574,10 @@ export async function runAutonomousAiMarketScanForUser(
           entryZone: entryText,
           stopLoss: slText,
           takeProfit: tpText,
+          leverage: radarSnapshot.leverage,
+          capitalAllocationPct: radarSnapshot.capitalAllocationPct,
+          executionNote: radarSnapshot.executionNote,
+          chartImageUrl: radarSnapshot.chartImageUrl,
           riskRewardRatio: s.riskRewardRatio ?? undefined,
           source: aiReviewed && aiProviderLabel ? `${r.source} · AI (${aiProviderLabel})` : r.source,
           aiReasoning: reasoning,
