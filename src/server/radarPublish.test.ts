@@ -357,3 +357,93 @@ test("Convex schema mismatch / Server Error detection triggers legacy fallback c
   assert.ok(Buffer.byteLength(compact, "utf8") <= 850_000);
 });
 
+test("Non-Crypto signals (Forex/Indices) omit leverage, populate breakevenRule & 1% risk, and paywall breakevenRule for Free users", async () => {
+  const { createOrDraftAdminSignal } = await import("./platformStore.js");
+  const { sanitizeSignalForUser } = await import("./rbac.js");
+
+  const adminUser = {
+    id: "usr_fx_test_admin",
+    email: "fxadmin@dpx.local",
+    displayName: "FX Admin",
+    handle: "fxadmin",
+    bio: "",
+    avatarColor: "#10b981",
+    role: "super_admin" as const,
+    emailVerified: true,
+    onboardingStep: 11,
+    learningInterests: ["Forex", "Indices"],
+    learningGoals: ["Execution"],
+    membershipTier: "premium" as const,
+    xpPoints: 100,
+    streakDays: 1,
+    followedUserIds: [],
+    remindedClassIds: [],
+    notificationSettings: {
+      signals: true,
+      community: true,
+      academy: true,
+      directMessages: true,
+      announcements: true,
+      economicAlerts: true,
+      breakingNews: true,
+      emailAlerts: false,
+    },
+    privacySettings: {
+      showProfilePublicly: true,
+      allowDirectMessages: true,
+      showProgressOnLeaderboard: true,
+    },
+    experienceLevel: "Systematic" as const,
+    tradingStyle: "Intraday" as const,
+    preferredMarkets: ["Forex"],
+    preferredPlatform: "TradingView" as const,
+    preferredAnalysisMode: "ict_smc" as const,
+    defaultRiskPct: 1,
+    startingCapitalUsd: 1000,
+    accountCurrency: "USD",
+    onboardingCompleted: true,
+    authProvider: "password" as const,
+    hasPassword: true,
+    isBanned: false,
+    isMuted: false,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const fxSignal = createOrDraftAdminSignal(adminUser, {
+    symbol: "EURUSD",
+    category: "Forex",
+    direction: "BUY",
+    timeframe: "15m",
+    tier: "premium",
+    status: "draft",
+    confidenceScore: 84,
+    previewSummary: "EURUSD 15m London sweep",
+    entryZone: "1.0850",
+    stopLoss: "1.0815",
+    takeProfit1: "1.0920",
+    takeProfit2: "1.0965",
+    leverage: "20X", // Should be stripped because Forex does not use leverage
+    riskRewardRatio: "1:2.0",
+    invalidationLevel: "1.0815",
+    marketContext: "London sweep",
+    educationalExplanation: "15m FVG displacement.",
+  });
+
+  assert.equal(fxSignal.leverage, undefined);
+  assert.equal(fxSignal.breakevenRule, "Move SL to BE @ 1.0850 once TP1 hits");
+  assert.equal(fxSignal.capitalAllocationPct, "1%");
+
+  const lockedView = sanitizeSignalForUser(fxSignal, false);
+  assert.equal(lockedView.locked, true);
+  assert.equal(lockedView.leverage, null);
+  assert.equal(lockedView.breakevenRule, null);
+  assert.equal(lockedView.entryZone, null);
+
+  const unlockedView = sanitizeSignalForUser(fxSignal, true);
+  assert.equal(unlockedView.locked, false);
+  assert.equal(unlockedView.leverage, null);
+  assert.equal(unlockedView.breakevenRule, "Move SL to BE @ 1.0850 once TP1 hits");
+});
+
+

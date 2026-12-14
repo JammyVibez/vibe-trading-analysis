@@ -198,6 +198,7 @@ export const upsertSignal = mutation({
     estimatedDuration: v.optional(v.string()),
     isLongTermSetup: v.optional(v.boolean()),
     leverage: v.optional(v.string()),
+    breakevenRule: v.optional(v.string()),
     capitalAllocationPct: v.optional(v.string()),
     executionNote: v.optional(v.string()),
     riskRewardRatio: v.string(),

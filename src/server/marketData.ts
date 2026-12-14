@@ -30,7 +30,7 @@ export type MarketDataFreshness =
 export interface NormalizedInstrument {
   raw: string;
   display: string;
-  assetClass: "crypto" | "forex" | "commodity" | "equity";
+  assetClass: "crypto" | "forex" | "commodity" | "index" | "bond" | "equity";
   binanceSymbol?: string;
   okxInstId?: string;
   bybitSymbol?: string;
@@ -193,7 +193,7 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
     };
   }
 
-  // Precious metals / commodities (MT5 / Exness standard symbols)
+  // Precious metals & Commodities (MT5 / Exness / Futures standard symbols)
   if (compact === "XAUUSD" || compact === "GOLD" || compact === "GC=F") {
     return {
       raw: rawInput,
@@ -227,37 +227,233 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
       yahooSymbol: "CL=F",
     };
   }
-  if (compact === "US30" || compact === "DJI" || compact === "DJ30") {
+  if (compact === "UKOIL" || compact === "BRENT" || compact === "BZ=F") {
+    return {
+      raw: rawInput,
+      display: "UKOIL",
+      assetClass: "commodity",
+      oandaInstrument: "BCO_USD",
+      finnhubSymbol: "OANDA:BCO_USD",
+      twelveDataSymbol: "BRENT/USD",
+      yahooSymbol: "BZ=F",
+    };
+  }
+  if (compact === "NGAS" || compact === "NATGAS" || compact === "NG=F") {
+    return {
+      raw: rawInput,
+      display: "NGAS",
+      assetClass: "commodity",
+      oandaInstrument: "NATGAS_USD",
+      finnhubSymbol: "OANDA:NATGAS_USD",
+      yahooSymbol: "NG=F",
+    };
+  }
+  if (compact === "COPPER" || compact === "XCUUSD" || compact === "HG=F") {
+    return {
+      raw: rawInput,
+      display: "COPPER",
+      assetClass: "commodity",
+      oandaInstrument: "XCU_USD",
+      finnhubSymbol: "OANDA:XCU_USD",
+      yahooSymbol: "HG=F",
+    };
+  }
+  if (compact === "PLATINUM" || compact === "XPTUSD" || compact === "PL=F") {
+    return {
+      raw: rawInput,
+      display: "XPTUSD",
+      assetClass: "commodity",
+      oandaInstrument: "XPT_USD",
+      yahooSymbol: "PL=F",
+    };
+  }
+  if (compact === "CORN" || compact === "ZC=F") {
+    return {
+      raw: rawInput,
+      display: "CORN",
+      assetClass: "commodity",
+      oandaInstrument: "CORN_USD",
+      yahooSymbol: "ZC=F",
+    };
+  }
+  if (compact === "WHEAT" || compact === "ZW=F") {
+    return {
+      raw: rawInput,
+      display: "WHEAT",
+      assetClass: "commodity",
+      oandaInstrument: "WHEAT_USD",
+      yahooSymbol: "ZW=F",
+    };
+  }
+
+  // Global Stock Indices & Benchmarks
+  if (compact === "US30" || compact === "DJI" || compact === "DJ30" || compact === "^DJI") {
     return {
       raw: rawInput,
       display: "US30",
-      assetClass: "equity",
+      assetClass: "index",
       oandaInstrument: "US30_USD",
       finnhubSymbol: "OANDA:US30_USD",
       twelveDataSymbol: "DJI",
       yahooSymbol: "^DJI",
     };
   }
-  if (compact === "NAS100" || compact === "USTEC" || compact === "NDX") {
+  if (compact === "NAS100" || compact === "USTEC" || compact === "NDX" || compact === "^NDX") {
     return {
       raw: rawInput,
       display: "NAS100",
-      assetClass: "equity",
+      assetClass: "index",
       oandaInstrument: "NAS100_USD",
       finnhubSymbol: "OANDA:NAS100_USD",
       twelveDataSymbol: "NDX",
       yahooSymbol: "^NDX",
     };
   }
-  if (compact === "SPX500" || compact === "US500" || compact === "SPX") {
+  if (compact === "SPX500" || compact === "US500" || compact === "SPX" || compact === "^GSPC") {
     return {
       raw: rawInput,
-      display: "US500",
-      assetClass: "equity",
+      display: "SPX500",
+      assetClass: "index",
       oandaInstrument: "SPX500_USD",
       finnhubSymbol: "OANDA:SPX500_USD",
       twelveDataSymbol: "SPX",
       yahooSymbol: "^GSPC",
+    };
+  }
+  if (compact === "GER40" || compact === "DE40" || compact === "DAX" || compact === "^GDAXI") {
+    return {
+      raw: rawInput,
+      display: "GER40",
+      assetClass: "index",
+      oandaInstrument: "DE30_EUR",
+      finnhubSymbol: "OANDA:DE30_EUR",
+      yahooSymbol: "^GDAXI",
+    };
+  }
+  if (compact === "UK100" || compact === "FTSE" || compact === "^FTSE") {
+    return {
+      raw: rawInput,
+      display: "UK100",
+      assetClass: "index",
+      oandaInstrument: "UK100_GBP",
+      finnhubSymbol: "OANDA:UK100_GBP",
+      yahooSymbol: "^FTSE",
+    };
+  }
+  if (compact === "JP225" || compact === "NIKKEI" || compact === "^N225") {
+    return {
+      raw: rawInput,
+      display: "JP225",
+      assetClass: "index",
+      oandaInstrument: "JP225_USD",
+      finnhubSymbol: "OANDA:JP225_USD",
+      yahooSymbol: "^N225",
+    };
+  }
+  if (compact === "FRA40" || compact === "CAC40" || compact === "^FCHI") {
+    return {
+      raw: rawInput,
+      display: "FRA40",
+      assetClass: "index",
+      oandaInstrument: "FR40_EUR",
+      yahooSymbol: "^FCHI",
+    };
+  }
+  if (compact === "HK50" || compact === "HSI" || compact === "^HSI") {
+    return {
+      raw: rawInput,
+      display: "HK50",
+      assetClass: "index",
+      oandaInstrument: "HK33_HKD",
+      yahooSymbol: "^HSI",
+    };
+  }
+  if (compact === "DXY" || compact === "DX-Y.NYB") {
+    return {
+      raw: rawInput,
+      display: "DXY",
+      assetClass: "index",
+      yahooSymbol: "DX-Y.NYB",
+    };
+  }
+  if (compact === "VIX" || compact === "^VIX") {
+    return {
+      raw: rawInput,
+      display: "VIX",
+      assetClass: "index",
+      yahooSymbol: "^VIX",
+    };
+  }
+
+  // Bonds, Treasury Yields & Fixed Income ETFs
+  if (compact === "US10Y" || compact === "TNX" || compact === "^TNX") {
+    return {
+      raw: rawInput,
+      display: "US10Y",
+      assetClass: "bond",
+      oandaInstrument: "USB10Y_USD",
+      yahooSymbol: "^TNX",
+    };
+  }
+  if (compact === "US30Y" || compact === "TYX" || compact === "^TYX") {
+    return {
+      raw: rawInput,
+      display: "US30Y",
+      assetClass: "bond",
+      oandaInstrument: "USB30Y_USD",
+      yahooSymbol: "^TYX",
+    };
+  }
+  if (compact === "US05Y" || compact === "US5Y" || compact === "FVX" || compact === "^FVX") {
+    return {
+      raw: rawInput,
+      display: "US05Y",
+      assetClass: "bond",
+      oandaInstrument: "USB05Y_USD",
+      yahooSymbol: "^FVX",
+    };
+  }
+  if (compact === "US02Y" || compact === "US2Y" || compact === "IRX" || compact === "^IRX") {
+    return {
+      raw: rawInput,
+      display: "US02Y",
+      assetClass: "bond",
+      oandaInstrument: "USB02Y_USD",
+      yahooSymbol: "^IRX",
+    };
+  }
+  if (compact === "ZB" || compact === "ZB=F" || compact === "USBOND") {
+    return {
+      raw: rawInput,
+      display: "ZB",
+      assetClass: "bond",
+      yahooSymbol: "ZB=F",
+    };
+  }
+  if (compact === "ZN" || compact === "ZN=F" || compact === "US10YF") {
+    return {
+      raw: rawInput,
+      display: "ZN",
+      assetClass: "bond",
+      yahooSymbol: "ZN=F",
+    };
+  }
+  if (compact === "ZF" || compact === "ZF=F") {
+    return {
+      raw: rawInput,
+      display: "ZF",
+      assetClass: "bond",
+      yahooSymbol: "ZF=F",
+    };
+  }
+  if (["TLT", "IEF", "SHY", "BND", "AGG", "HYG", "LQD", "TIP"].includes(compact)) {
+    return {
+      raw: rawInput,
+      display: compact,
+      assetClass: "bond",
+      finnhubSymbol: compact,
+      twelveDataSymbol: compact,
+      yahooSymbol: compact,
     };
   }
 
@@ -838,7 +1034,11 @@ export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSu
       ? "Forex pair"
       : inst.assetClass === "commodity"
         ? "Commodity / metal"
-        : "Index / Equity";
+        : inst.assetClass === "index"
+          ? "Global index"
+          : inst.assetClass === "bond"
+            ? "Bond / Treasury yield"
+            : "Equity";
   return {
     symbol: inst.display,
     assetClass: inst.assetClass,
@@ -1312,7 +1512,7 @@ export async function fetchLiveMarketMicrostructure(
   }
 
   const finnhubKey = (process.env.FINNHUB_API_KEY || "").trim();
-  if (finnhubKey && inst.finnhubSymbol && inst.assetClass === "equity") {
+  if (finnhubKey && inst.finnhubSymbol && (inst.assetClass === "equity" || inst.assetClass === "bond") && !inst.finnhubSymbol.includes(":")) {
     try {
       const fResp = await fetch(
         `https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(inst.finnhubSymbol)}&token=${encodeURIComponent(finnhubKey)}`,

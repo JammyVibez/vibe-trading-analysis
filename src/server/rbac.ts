@@ -1,3 +1,5 @@
+import { SignalCategory } from "../shared/cryptoSignalFormat.js";
+
 export type UserRole =
   | "super_admin"
   | "admin"
@@ -132,7 +134,7 @@ export function roleDisplayLabel(role: UserRole | string | undefined): string {
 export interface PublishedSignalRecord {
   id: string;
   symbol: string;
-  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  category: SignalCategory;
   direction: "BUY" | "SELL";
   timeframe: string;
   tier: "free" | "premium";
@@ -148,6 +150,7 @@ export interface PublishedSignalRecord {
   estimatedDuration?: string;
   isLongTermSetup?: boolean;
   leverage?: string;
+  breakevenRule?: string;
   capitalAllocationPct?: string;
   executionNote?: string;
   riskRewardRatio: string;
@@ -193,6 +196,7 @@ export interface PublicSignalView {
   estimatedDuration: string | null;
   isLongTermSetup: boolean;
   leverage: string | null;
+  breakevenRule: string | null;
   capitalAllocationPct: string | null;
   executionNote: string | null;
   riskRewardRatio: string | null;
@@ -238,6 +242,7 @@ export function sanitizeSignalForUser(
       estimatedDuration: signal.estimatedDuration ?? null,
       isLongTermSetup: Boolean(signal.isLongTermSetup),
       leverage: null,
+      breakevenRule: null,
       capitalAllocationPct: null,
       executionNote: null,
       riskRewardRatio: null,
@@ -274,6 +279,7 @@ export function sanitizeSignalForUser(
     estimatedDuration: signal.estimatedDuration ?? null,
     isLongTermSetup: Boolean(signal.isLongTermSetup),
     leverage: signal.leverage ?? null,
+    breakevenRule: signal.breakevenRule ?? null,
     capitalAllocationPct: signal.capitalAllocationPct ?? null,
     executionNote: signal.executionNote ?? null,
     riskRewardRatio: signal.riskRewardRatio,

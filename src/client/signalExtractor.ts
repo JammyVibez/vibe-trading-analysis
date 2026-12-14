@@ -1,8 +1,10 @@
 import {
-  DEFAULT_CRYPTO_CAPITAL_PCT,
-  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  DEFAULT_SIGNAL_EXECUTION_NOTE,
+  buildDefaultBreakevenRule,
+  getDefaultCapitalPctForCategory,
   inferRecommendedLeverage,
   isCryptoSignalCategory,
+  resolveSignalCategory,
 } from "../shared/cryptoSignalFormat";
 import {
   AdminSignalRecord,
@@ -26,6 +28,7 @@ export interface AdminSignalDraft {
   takeProfit2: string;
   takeProfit3?: string;
   leverage?: string;
+  breakevenRule?: string;
   capitalAllocationPct?: string;
   executionNote?: string;
   estimatedDuration?: string;
@@ -42,15 +45,7 @@ export interface AdminSignalDraft {
 }
 
 export function inferSignalCategory(rawSymbol: string): AdminSignalRecord["category"] {
-  const s = rawSymbol.trim().toUpperCase();
-  if (/^(XAU|XAG|GOLD|SILVER)/.test(s)) return "Gold";
-  if (/^(NAS100|US30|SPX|NDX|US500|GER40|UK100|JP225|DXY)/.test(s)) return "Indices";
-  if (/^(EUR|GBP|AUD|NZD|USD|CAD|CHF)[/_]?(USD|JPY|EUR|GBP|AUD|NZD|CAD|CHF)$/.test(s)) {
-    return "Forex";
-  }
-  if (/^(AAPL|NVDA|TSLA|MSFT|AMZN|META|GOOGL|SPY|QQQ|NFLX)$/.test(s)) return "Stocks";
-  if (/(USDT|USDC|BUSD|BTC|ETH|SOL|BNB|XRP|ADA|DOGE|AVAX|LINK|LTC)$/.test(s)) return "Crypto";
-  return "Crypto";
+  return resolveSignalCategory(undefined, rawSymbol);
 }
 
 function cleanSymbol(raw: string): string {
@@ -86,6 +81,13 @@ export function buildSignalDraftFromBrief(
     brief.confidence === "High" ? 86 : brief.confidence === "Medium" ? 74 : 58;
   const category = inferSignalCategory(symbol);
   const isCrypto = isCryptoSignalCategory(category, symbol);
+  const entryZone =
+    brief.howToPlaceTrade.entryZone ||
+    (isCrypto ? "Market Price" : "Market Execution");
+  const takeProfit1 =
+    brief.howToPlaceTrade.takeProfit1 ||
+    brief.howToPlaceTrade.takeProfitOrder ||
+    "Liquidity Draw TP1";
 
   return {
     symbol,
@@ -94,9 +96,9 @@ export function buildSignalDraftFromBrief(
     timeframe,
     tier: "premium",
     confidenceScore,
-    entryZone: brief.howToPlaceTrade.entryZone || (isCrypto ? "Market Price" : "Confirm entry on LTF BOS"),
+    entryZone,
     stopLoss: brief.howToPlaceTrade.stopLossOrder || brief.keyLevels.invalidation || "Invalidation level",
-    takeProfit1: brief.howToPlaceTrade.takeProfit1 || brief.howToPlaceTrade.takeProfitOrder || "Liquidity Draw TP1",
+    takeProfit1,
     takeProfit2:
       brief.howToPlaceTrade.takeProfit2 ||
       (direction === "BUY" ? brief.keyLevels.resistance : brief.keyLevels.support)
@@ -107,12 +109,17 @@ export function buildSignalDraftFromBrief(
     takeProfit3: brief.howToPlaceTrade.takeProfit3 || "",
     leverage: isCrypto
       ? inferRecommendedLeverage({
-          entry: brief.howToPlaceTrade.entryZone,
+          category,
+          symbol,
+          entry: entryZone,
           stopLoss: brief.howToPlaceTrade.stopLossOrder || brief.keyLevels.invalidation,
         })
       : undefined,
-    capitalAllocationPct: isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined,
-    executionNote: isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined,
+    breakevenRule: !isCrypto
+      ? buildDefaultBreakevenRule(entryZone, takeProfit1)
+      : undefined,
+    capitalAllocationPct: getDefaultCapitalPctForCategory(category, symbol),
+    executionNote: DEFAULT_SIGNAL_EXECUTION_NOTE,
     estimatedDuration: brief.holdingPeriod?.approximateDuration || "",
     isLongTermSetup: Boolean(brief.holdingPeriod?.isLongTermSetup || brief.holdingPeriod?.type === "Long-Term Setup"),
     riskRewardRatio: brief.riskRewardCheck.ratio || "1:2.0",
@@ -171,6 +178,7 @@ export function buildSignalDraftFromIctSetup(
   const confidenceScore = Math.max(40, Math.min(99, Math.round(setup.confidenceScore || 78)));
   const category = inferSignalCategory(symbol);
   const isCrypto = isCryptoSignalCategory(category, symbol);
+  const entryZone = formatRange(entryLow, entryHigh);
 
   return {
     symbol,
@@ -179,19 +187,24 @@ export function buildSignalDraftFromIctSetup(
     timeframe,
     tier: "premium",
     confidenceScore,
-    entryZone: formatRange(entryLow, entryHigh),
+    entryZone,
     stopLoss: sl || String(setup.keyInvalidationLevel ?? ""),
     takeProfit1: tp1 || "Liquidity Target 1",
     takeProfit2: tp2,
     takeProfit3: tp3,
     leverage: isCrypto
       ? inferRecommendedLeverage({
-          entry: formatRange(entryLow, entryHigh),
+          category,
+          symbol,
+          entry: entryZone,
           stopLoss: sl || setup.keyInvalidationLevel,
         })
       : undefined,
-    capitalAllocationPct: isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined,
-    executionNote: isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined,
+    breakevenRule: !isCrypto
+      ? buildDefaultBreakevenRule(entryZone, tp1 || "Liquidity Target 1")
+      : undefined,
+    capitalAllocationPct: getDefaultCapitalPctForCategory(category, symbol),
+    executionNote: DEFAULT_SIGNAL_EXECUTION_NOTE,
     estimatedDuration: setup.estimatedDuration || "",
     isLongTermSetup: Boolean(setup.isLongTermSetup),
     riskRewardRatio: rrString,

@@ -1024,7 +1024,7 @@ const scanMarketWatchlistDeclaration: FunctionDeclaration = {
     properties: {
       category: {
         type: Type.STRING,
-        enum: ["crypto", "stocks", "forex", "all"],
+        enum: ["crypto", "stocks", "forex", "indices", "commodities", "bonds", "all"],
         description: "Asset category to scan.",
       },
       timeframe: {
@@ -1555,10 +1555,18 @@ Rules:
         };
       }
       if (name === "scan_market_watchlist") {
-        const cat = (["crypto", "stocks", "forex", "all"].includes(String(args.category))
+        const cat = ([
+          "crypto",
+          "stocks",
+          "forex",
+          "indices",
+          "commodities",
+          "bonds",
+          "all",
+        ].includes(String(args.category))
           ? String(args.category)
           : "crypto") as AssetWatchlistCategory;
-        const tf = String(args.timeframe || (cat === "stocks" ? "1d" : "4h"));
+        const tf = String(args.timeframe || (cat === "stocks" || cat === "bonds" ? "1d" : "4h"));
         const scan = await scanMarketWatchlist(cat, tf);
         latestScanResults = scan.items;
         toolsUsed.add(`Live Watchlist Scanner (${cat.toUpperCase()} ${scan.timeframe.toUpperCase()})`);

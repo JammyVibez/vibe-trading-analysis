@@ -36,7 +36,7 @@ interface ProfilePortfolioViewProps {
 }
 
 const CAPITAL_PRESETS = [15, 50, 100, 500, 1000, 10000];
-const MARKET_CHOICES = ["Crypto", "Forex", "Gold & Commodities", "US Stocks", "Indices"];
+const MARKET_CHOICES = ["Crypto", "Forex", "Indices", "Commodities", "Bonds", "Gold", "US Stocks"];
 
 export const ProfilePortfolioView: React.FC<ProfilePortfolioViewProps> = ({
   user,

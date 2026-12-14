@@ -21,16 +21,24 @@ import { isExecutiveAdminRole } from "./rbac.js";
 import { formatMistakeGuardrailsForPrompt } from "./mistakeLearning.js";
 import { buildVerifiedAnnotatedChartSvg } from "./annotatedChartBuilder.js";
 import {
-  DEFAULT_CRYPTO_CAPITAL_PCT,
-  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  DEFAULT_SIGNAL_EXECUTION_NOTE,
+  buildDefaultBreakevenRule,
+  getDefaultCapitalPctForCategory,
   inferRecommendedLeverage,
   isCryptoSignalCategory,
+  resolveSignalCategory,
 } from "../shared/cryptoSignalFormat.js";
 
-const MARKET_UNIVERSE: Record<"crypto" | "forex" | "stocks", string[]> = {
+const MARKET_UNIVERSE: Record<
+  "crypto" | "forex" | "indices" | "commodities" | "bonds" | "stocks",
+  string[]
+> = {
   crypto: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT"],
-  forex: ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"],
-  stocks: ["NVDA", "AAPL", "TSLA", "SPY", "QQQ"],
+  forex: ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD"],
+  indices: ["NAS100", "US30", "SPX500", "GER40", "UK100"],
+  commodities: ["XAUUSD", "XAGUSD", "USOIL", "UKOIL", "NGAS"],
+  bonds: ["US10Y", "TLT", "ZB", "ZN", "IEF"],
+  stocks: ["NVDA", "AAPL", "TSLA", "MSFT", "SPY", "QQQ"],
 };
 
 export interface RadarScanSummary {
@@ -68,14 +76,7 @@ function formatPriceClean(n: number | null | undefined): string {
 export function inferSignalCategoryFromSymbol(
   symbol: string
 ): RadarScannedAnalysisSnapshot["category"] {
-  const clean = symbol.trim().toUpperCase();
-  if (/^(XAU|XAG|GOLD|SILVER)/.test(clean)) return "Gold";
-  if (/(USDT|USDC|BTC|ETH|SOL|BNB|XRP|AVAX|DOGE|ADA|SUI|LINK)$/.test(clean) || clean.endsWith("USD") && /^(BTC|ETH|SOL|BNB|XRP|AVAX)/.test(clean)) {
-    return "Crypto";
-  }
-  if (/^(SPX|SPY|QQQ|NAS100|US30|NDX|DXY|GER40|UK100)/.test(clean)) return "Indices";
-  if (/^[A-Z]{6}$/.test(clean) && /(EUR|GBP|JPY|CHF|AUD|NZD|CAD|USD)/.test(clean)) return "Forex";
-  return "Stocks";
+  return resolveSignalCategory(undefined, symbol);
 }
 
 export function buildRadarSnapshotFromReport(
@@ -104,12 +105,17 @@ export function buildRadarSnapshotFromReport(
   const isCrypto = isCryptoSignalCategory(category, report.symbol);
   const leverage = isCrypto
     ? inferRecommendedLeverage({
+        category,
+        symbol: report.symbol,
         entry: s.entryZone.triggerPrice ?? report.lastPrice,
         stopLoss: s.stopLoss,
       })
     : undefined;
-  const capitalAllocationPct = isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined;
-  const executionNote = isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined;
+  const breakevenRule = !isCrypto
+    ? buildDefaultBreakevenRule(entryText, formatPriceClean(s.takeProfit1))
+    : undefined;
+  const capitalAllocationPct = getDefaultCapitalPctForCategory(category, report.symbol);
+  const executionNote = DEFAULT_SIGNAL_EXECUTION_NOTE;
   const chartBuild = buildVerifiedAnnotatedChartSvg({
     symbol: report.symbol,
     timeframe: report.timeframe,
@@ -159,6 +165,7 @@ export function buildRadarSnapshotFromReport(
     takeProfit2: s.takeProfit2 != null ? formatPriceClean(s.takeProfit2) : undefined,
     takeProfit3: s.takeProfit3 != null ? formatPriceClean(s.takeProfit3) : undefined,
     leverage,
+    breakevenRule,
     capitalAllocationPct,
     executionNote,
     chartImageUrl: chartBuild.available && chartBuild.svgDataUrl ? chartBuild.svgDataUrl : undefined,
@@ -184,32 +191,55 @@ export function buildRadarSnapshotFromReport(
 
 function resolveCandidatePairs(markets: string[], timeframes: string[]): Array<{ symbol: string; timeframe: string }> {
   const lower = markets.map((m) => m.toLowerCase());
-  const includeCrypto =
-    lower.length === 0 || lower.some((m) => m.includes("crypto") || m.includes("all"));
+  const hasExplicit = lower.length > 0;
+  const includeAll = !hasExplicit || lower.some((m) => m.includes("all"));
+  const includeCrypto = includeAll || lower.some((m) => m.includes("crypto"));
   const includeForex =
-    lower.length === 0 ||
-    lower.some((m) => m.includes("forex") || m.includes("fx") || m.includes("gold") || m.includes("metal") || m.includes("all"));
+    includeAll || lower.some((m) => m.includes("forex") || m.includes("fx"));
+  const includeIndices =
+    includeAll || lower.some((m) => m.includes("ind") || m.includes("spx") || m.includes("nas"));
+  const includeCommodities =
+    includeAll ||
+    lower.some((m) => m.includes("commod") || m.includes("gold") || m.includes("metal") || m.includes("oil"));
+  const includeBonds =
+    includeAll || lower.some((m) => m.includes("bond") || m.includes("yield") || m.includes("treasur"));
   const includeStocks =
-    lower.length === 0 || lower.some((m) => m.includes("stock") || m.includes("equit") || m.includes("ind") || m.includes("all"));
+    includeAll || lower.some((m) => m.includes("stock") || m.includes("equit"));
 
   const validTfs = timeframes.filter((t) => ["5m", "15m", "30m", "1h", "4h"].includes(t));
   const primaryTf = validTfs[0] || "15m";
   const secondaryTf = validTfs[1] || (primaryTf === "15m" ? "1h" : "4h");
+  const nonCryptoTf = primaryTf === "5m" ? "15m" : primaryTf;
 
   const pairs: Array<{ symbol: string; timeframe: string }> = [];
   if (includeCrypto) {
-    for (const sym of MARKET_UNIVERSE.crypto.slice(0, 4)) {
+    for (const sym of MARKET_UNIVERSE.crypto.slice(0, 3)) {
       pairs.push({ symbol: sym, timeframe: primaryTf });
     }
     pairs.push({ symbol: "BTCUSDT", timeframe: secondaryTf });
   }
+  if (includeIndices) {
+    for (const sym of MARKET_UNIVERSE.indices.slice(0, 3)) {
+      pairs.push({ symbol: sym, timeframe: nonCryptoTf });
+    }
+  }
+  if (includeCommodities) {
+    for (const sym of MARKET_UNIVERSE.commodities.slice(0, 3)) {
+      pairs.push({ symbol: sym, timeframe: nonCryptoTf });
+    }
+  }
+  if (includeBonds) {
+    for (const sym of MARKET_UNIVERSE.bonds.slice(0, 2)) {
+      pairs.push({ symbol: sym, timeframe: "1h" });
+    }
+  }
   if (includeForex) {
-    for (const sym of MARKET_UNIVERSE.forex) {
-      pairs.push({ symbol: sym, timeframe: primaryTf === "5m" ? "15m" : primaryTf });
+    for (const sym of MARKET_UNIVERSE.forex.slice(0, 3)) {
+      pairs.push({ symbol: sym, timeframe: nonCryptoTf });
     }
   }
   if (includeStocks) {
-    for (const sym of MARKET_UNIVERSE.stocks.slice(0, 3)) {
+    for (const sym of MARKET_UNIVERSE.stocks.slice(0, 2)) {
       pairs.push({ symbol: sym, timeframe: "1h" });
     }
   }
@@ -224,7 +254,7 @@ function resolveCandidatePairs(markets: string[], timeframes: string[]): Array<{
       unique.push(p);
     }
   }
-  return unique.slice(0, 10);
+  return unique.slice(0, 12);
 }
 
 interface CandidateSetup {
@@ -575,6 +605,7 @@ export async function runAutonomousAiMarketScanForUser(
           stopLoss: slText,
           takeProfit: tpText,
           leverage: radarSnapshot.leverage,
+          breakevenRule: radarSnapshot.breakevenRule,
           capitalAllocationPct: radarSnapshot.capitalAllocationPct,
           executionNote: radarSnapshot.executionNote,
           chartImageUrl: radarSnapshot.chartImageUrl,

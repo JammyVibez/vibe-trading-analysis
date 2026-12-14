@@ -1,3 +1,5 @@
+import type { SignalCategory } from "../shared/cryptoSignalFormat";
+
 export type Bias = "Bullish" | "Bearish" | "Neutral";
 export type Confidence = "Low" | "Medium" | "High";
 export type SuggestedAction = "Buy" | "Sell" | "Wait";
@@ -229,7 +231,7 @@ export interface FundamentalCalendarHighlight {
 
 export interface FundamentalContextSnapshot {
   symbol: string;
-  assetCategory: "Crypto" | "Forex" | "Gold" | "Indices" | "Stocks";
+  assetCategory: SignalCategory;
   relatedCurrencies: string[];
   dataFreshness: "live" | "delayed" | "unavailable";
   lastSyncedAt?: string;
@@ -743,7 +745,7 @@ export interface MarketFeedStatus {
 
 export interface LiveMicrostructureSnapshot {
   symbol: string;
-  assetClass: "crypto" | "forex" | "commodity" | "equity";
+  assetClass: "crypto" | "forex" | "commodity" | "index" | "bond" | "equity";
   provider: string;
   dataFreshness: MarketDataFreshness;
   fetchedAt: string;
@@ -1293,7 +1295,7 @@ export type NotificationKind =
 export interface RadarScannedAnalysisSnapshot {
   symbol: string;
   timeframe: string;
-  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  category: SignalCategory;
   source: string;
   lastPrice: number;
   scannedAt: string;
@@ -1320,6 +1322,7 @@ export interface RadarScannedAnalysisSnapshot {
   takeProfit2?: string;
   takeProfit3?: string;
   leverage?: string;
+  breakevenRule?: string;
   capitalAllocationPct?: string;
   executionNote?: string;
   chartImageUrl?: string;
@@ -1361,6 +1364,7 @@ export interface TradeNotification {
   stopLoss?: string;
   takeProfit?: string;
   leverage?: string;
+  breakevenRule?: string;
   capitalAllocationPct?: string;
   executionNote?: string;
   chartImageUrl?: string;
@@ -1473,7 +1477,7 @@ export type PlatformViewTab =
 export interface PublicSignalView {
   id: string;
   symbol: string;
-  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  category: SignalCategory;
   direction: "BUY" | "SELL" | "LOCKED";
   timeframe: string;
   tier: "free" | "premium";
@@ -1488,6 +1492,7 @@ export interface PublicSignalView {
   takeProfit2: string | null;
   takeProfit3?: string | null;
   leverage?: string | null;
+  breakevenRule?: string | null;
   capitalAllocationPct?: string | null;
   executionNote?: string | null;
   estimatedDuration?: string | null;
@@ -1516,7 +1521,7 @@ export interface PublicSignalView {
 export interface AdminSignalRecord {
   id: string;
   symbol: string;
-  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  category: SignalCategory;
   direction: "BUY" | "SELL";
   timeframe: string;
   tier: "free" | "premium";
@@ -1530,6 +1535,7 @@ export interface AdminSignalRecord {
   takeProfit2?: string;
   takeProfit3?: string;
   leverage?: string;
+  breakevenRule?: string;
   capitalAllocationPct?: string;
   executionNote?: string;
   estimatedDuration?: string;

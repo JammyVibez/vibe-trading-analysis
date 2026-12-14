@@ -33,9 +33,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  buildDefaultBreakevenRule,
   formatCapitalAllocationLine,
-  formatCryptoDirectionLabel,
-  formatCryptoPairSpacedSlash,
+  formatEntryPointLabel,
+  formatRiskAllocationLine,
+  formatSignalDirectionLabel,
+  formatSignalSymbolDisplay,
+  getDefaultCapitalPctForCategory,
+  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
   normalizeLeverageLabel,
 } from "../../shared/cryptoSignalFormat";
@@ -124,7 +129,7 @@ function isAdminRadarNotification(n: TradeNotification): boolean {
   );
 }
 
-function isCryptoNotification(n: TradeNotification): boolean {
+function isCryptoTradeNotification(n: TradeNotification): boolean {
   return isCryptoSignalCategory(n.radarAnalysisSnapshot?.category, n.symbol);
 }
 
@@ -133,8 +138,10 @@ function getKindMeta(n: TradeNotification): {
   ctaLabel: string;
   accentText: string;
 } {
-  const isCrypto = isCryptoNotification(n);
-  const dirLabel = isCrypto ? formatCryptoDirectionLabel(n.action) : n.action;
+  const dirLabel =
+    n.action === "BUY" || n.action === "SELL"
+      ? formatSignalDirectionLabel(n.action, n.radarAnalysisSnapshot?.category, n.symbol)
+      : n.action;
   switch (n.kind) {
     case "signal_drop":
       return {
@@ -284,9 +291,10 @@ export const NotificationToast: React.FC<{
                 <>
                   <span className="text-neutral-300 dark:text-neutral-700">·</span>
                   <span className="font-mono font-semibold text-neutral-900 dark:text-white">
-                    {isCryptoNotification(notification)
-                      ? formatCryptoPairSpacedSlash(notification.symbol)
-                      : notification.symbol}
+                    {formatSignalSymbolDisplay(
+                      notification.symbol,
+                      notification.radarAnalysisSnapshot?.category
+                    )}
                     {notification.timeframe ? ` ${notification.timeframe.toUpperCase()}` : ""}
                   </span>
                 </>
@@ -661,12 +669,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap text-xs">
                     <span className="font-mono font-bold text-base text-neutral-950 dark:text-white">
-                      {isCryptoSignalCategory(
-                        activeOverview?.category,
-                        activeOverview?.symbol || inspectedNotif.symbol
-                      )
-                        ? formatCryptoPairSpacedSlash(activeOverview?.symbol || inspectedNotif.symbol)
-                        : activeOverview?.symbol || inspectedNotif.symbol}
+                      {formatSignalSymbolDisplay(
+                        activeOverview?.symbol || inspectedNotif.symbol,
+                        activeOverview?.category
+                      )}
                     </span>
                     <span className="text-neutral-400">·</span>
                     <span className="font-mono font-semibold text-neutral-700 dark:text-neutral-300">
@@ -681,12 +687,11 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                       }`}
                     >
                       {activeOverview?.bias || inspectedNotif.bias} (
-                      {isCryptoSignalCategory(
+                      {formatSignalDirectionLabel(
+                        resolvedOverviewDirection,
                         activeOverview?.category,
                         activeOverview?.symbol || inspectedNotif.symbol
-                      )
-                        ? formatCryptoDirectionLabel(resolvedOverviewDirection)
-                        : resolvedOverviewDirection}
+                      )}
                       )
                     </span>
                     <span className="text-neutral-400">·</span>
@@ -813,81 +818,148 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                       )}
                     </div>
 
-                    <div className="rounded-md border border-dpx-border divide-y divide-dpx-border bg-dpx-card text-xs font-mono tabular-nums">
-                      <div className="grid grid-cols-2 divide-x divide-dpx-border">
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Entry Zone</div>
-                          <div className="font-semibold text-neutral-950 dark:text-white mt-0.5">
-                            {activeOverview.entryZone}
-                          </div>
-                        </div>
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Stop Loss</div>
-                          <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
-                            {activeOverview.stopLoss}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-3 divide-x divide-dpx-border">
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">TP1</div>
-                          <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                            {activeOverview.takeProfit1 || "—"}
-                          </div>
-                        </div>
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">TP2</div>
-                          <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                            {activeOverview.takeProfit2 || "—"}
-                          </div>
-                        </div>
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">TP3</div>
-                          <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                            {activeOverview.takeProfit3 || "—"}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-3 divide-x divide-dpx-border">
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Risk : Reward</div>
-                          <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
-                            {activeOverview.riskRewardRatio ? `1:${activeOverview.riskRewardRatio}` : "—"}
-                          </div>
-                        </div>
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Est. Duration</div>
-                          <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
-                            {activeOverview.estimatedDuration || "1–4 hours"}
-                          </div>
-                        </div>
-                        <div className="p-2.5">
-                          <div className="text-[10px] font-sans text-neutral-500 uppercase">Invalidation</div>
-                          <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
-                            {activeOverview.invalidationLevel || activeOverview.stopLoss}
-                          </div>
-                        </div>
-                      </div>
-
-                      {isCryptoSignalCategory(activeOverview.category, activeOverview.symbol) && (
-                        <div className="grid grid-cols-3 divide-x divide-dpx-border bg-dpx-bg">
-                          <div className="p-2.5">
-                            <div className="text-[10px] font-sans text-neutral-500 uppercase">Leverage</div>
-                            <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
-                              {normalizeLeverageLabel(activeOverview.leverage)}
+                    {(() => {
+                      const overviewIsCrypto = isCryptoSignalCategory(
+                        activeOverview.category,
+                        activeOverview.symbol
+                      );
+                      const overviewEntry = formatEntryPointLabel(
+                        activeOverview.entryZone,
+                        overviewIsCrypto
+                      );
+                      const overviewDefaultCap = getDefaultCapitalPctForCategory(
+                        activeOverview.category,
+                        activeOverview.symbol
+                      );
+                      return (
+                        <div className="rounded-md border border-dpx-border divide-y divide-dpx-border bg-dpx-card text-xs font-mono tabular-nums">
+                          <div className="grid grid-cols-2 divide-x divide-dpx-border">
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                {overviewIsCrypto ? "Entry Zone" : "Entry Point"}
+                              </div>
+                              <div className="font-semibold text-neutral-950 dark:text-white mt-0.5">
+                                {overviewEntry}
+                              </div>
+                            </div>
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                Stop Loss
+                              </div>
+                              <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
+                                {activeOverview.stopLoss}
+                              </div>
                             </div>
                           </div>
-                          <div className="p-2.5 col-span-2">
-                            <div className="text-[10px] font-sans text-neutral-500 uppercase">Capital &amp; Risk</div>
-                            <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
-                              {formatCapitalAllocationLine(activeOverview.capitalAllocationPct)}
+
+                          <div className="grid grid-cols-3 divide-x divide-dpx-border">
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">TP1</div>
+                              <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                {activeOverview.takeProfit1 || "—"}
+                              </div>
+                            </div>
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">TP2</div>
+                              <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                {activeOverview.takeProfit2 || "—"}
+                              </div>
+                            </div>
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">TP3</div>
+                              <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                {activeOverview.takeProfit3 || "—"}
+                              </div>
                             </div>
                           </div>
+
+                          <div className="grid grid-cols-3 divide-x divide-dpx-border">
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                Risk : Reward
+                              </div>
+                              <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
+                                {activeOverview.riskRewardRatio
+                                  ? `1:${activeOverview.riskRewardRatio}`
+                                  : "—"}
+                              </div>
+                            </div>
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                Est. Duration
+                              </div>
+                              <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
+                                {activeOverview.estimatedDuration || "1–4 hours"}
+                              </div>
+                            </div>
+                            <div className="p-2.5">
+                              <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                Invalidation
+                              </div>
+                              <div className="font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
+                                {activeOverview.invalidationLevel || activeOverview.stopLoss}
+                              </div>
+                            </div>
+                          </div>
+
+                          {overviewIsCrypto ? (
+                            <div className="grid grid-cols-3 divide-x divide-dpx-border bg-dpx-bg">
+                              <div className="p-2.5">
+                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                  Leverage
+                                </div>
+                                <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
+                                  {normalizeLeverageLabel(
+                                    activeOverview.leverage,
+                                    getDefaultLeverageForCategory(
+                                      activeOverview.category,
+                                      activeOverview.symbol
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                              <div className="p-2.5 col-span-2">
+                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                  Capital &amp; Risk
+                                </div>
+                                <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
+                                  {formatCapitalAllocationLine(
+                                    activeOverview.capitalAllocationPct,
+                                    overviewDefaultCap
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-3 divide-x divide-dpx-border bg-dpx-bg">
+                              <div className="p-2.5 col-span-2">
+                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                  Break-Even (BE) Logic
+                                </div>
+                                <div className="font-semibold text-[#0A7E74] dark:text-[#17C6B8] mt-0.5 font-sans">
+                                  {activeOverview.breakevenRule ||
+                                    buildDefaultBreakevenRule(
+                                      overviewEntry,
+                                      activeOverview.takeProfit1
+                                    )}
+                                </div>
+                              </div>
+                              <div className="p-2.5">
+                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                  Risk Per Trade
+                                </div>
+                                <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
+                                  {formatRiskAllocationLine(
+                                    activeOverview.capitalAllocationPct,
+                                    overviewDefaultCap
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      );
+                    })()}
 
                     {activeOverview.isLongTermSetup && activeOverview.longTermExplanation && (
                       <div className="text-[11px] text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2.5 py-0.5">
@@ -1094,7 +1166,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                     <Activity className="w-3.5 h-3.5 text-dpx-teal shrink-0" />
                     <span className="truncate">
                       {scanning
-                        ? "Scanning live Crypto, Forex & Stock charts..."
+                        ? "Scanning live Crypto, Forex, Indices, Commodities, Bonds & Stock charts..."
                         : lastScanSummary?.headline ||
                           radarStatus?.lastHeadline ||
                           "Admin AI Radar: checks live bars every 12m"}
@@ -1219,7 +1291,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         Monitored Markets
                       </label>
                       <div className="flex flex-wrap gap-1.5">
-                        {["Crypto", "Forex", "Stocks"].map((m) => {
+                        {["Crypto", "Forex", "Indices", "Commodities", "Bonds", "Stocks"].map((m) => {
                           const active = preferences.markets.includes(m);
                           return (
                             <button
@@ -1433,9 +1505,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                             <>
                               <span className="text-neutral-300 dark:text-neutral-700">·</span>
                               <span className="font-mono font-bold text-neutral-950 dark:text-white">
-                                {isCryptoNotification(n)
-                                  ? formatCryptoPairSpacedSlash(n.symbol)
-                                  : n.symbol}
+                                {formatSignalSymbolDisplay(
+                                  n.symbol,
+                                  n.radarAnalysisSnapshot?.category
+                                )}
                                 {n.timeframe ? ` ${n.timeframe.toUpperCase()}` : ""}
                               </span>
                             </>
@@ -1495,42 +1568,82 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         </p>
                       </div>
 
-                      {isTrade && !isLockedPremium && (n.entryZone || n.stopLoss || n.takeProfit) && (
-                        <div className="rounded-md border border-dpx-border bg-dpx-bg overflow-hidden text-[11px] font-mono tabular-nums divide-y divide-dpx-border">
-                          <div className="grid grid-cols-3 divide-x divide-dpx-border">
-                            <div className="px-2.5 py-1.5">
-                              <div className="text-[10px] font-sans text-neutral-500">Entry</div>
-                              <div className="text-neutral-900 dark:text-neutral-200 truncate">
-                                {n.entryZone || "—"}
+                      {isTrade && !isLockedPremium && (n.entryZone || n.stopLoss || n.takeProfit) && (() => {
+                        const notifIsCrypto = isCryptoTradeNotification(n);
+                        const notifDefaultCap = getDefaultCapitalPctForCategory(
+                          n.radarAnalysisSnapshot?.category,
+                          n.symbol
+                        );
+                        return (
+                          <div className="rounded-md border border-dpx-border bg-dpx-bg overflow-hidden text-[11px] font-mono tabular-nums divide-y divide-dpx-border">
+                            <div className="grid grid-cols-3 divide-x divide-dpx-border">
+                              <div className="px-2.5 py-1.5">
+                                <div className="text-[10px] font-sans text-neutral-500">
+                                  {notifIsCrypto ? "Entry" : "Entry Point"}
+                                </div>
+                                <div className="text-neutral-900 dark:text-neutral-200 truncate">
+                                  {n.entryZone
+                                    ? formatEntryPointLabel(n.entryZone, notifIsCrypto)
+                                    : "—"}
+                                </div>
+                              </div>
+                              <div className="px-2.5 py-1.5">
+                                <div className="text-[10px] font-sans text-neutral-500">Stop Loss</div>
+                                <div className="text-rose-600 dark:text-rose-400 truncate">
+                                  {n.stopLoss || "—"}
+                                </div>
+                              </div>
+                              <div className="px-2.5 py-1.5">
+                                <div className="text-[10px] font-sans text-neutral-500">
+                                  TP{n.riskRewardRatio ? ` (${n.riskRewardRatio}R)` : ""}
+                                </div>
+                                <div className="text-emerald-600 dark:text-emerald-400 truncate">
+                                  {n.takeProfit || "—"}
+                                </div>
                               </div>
                             </div>
-                            <div className="px-2.5 py-1.5">
-                              <div className="text-[10px] font-sans text-neutral-500">Stop Loss</div>
-                              <div className="text-rose-600 dark:text-rose-400 truncate">
-                                {n.stopLoss || "—"}
+                            {notifIsCrypto ? (
+                              <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
+                                <span>
+                                  Leverage:{" "}
+                                  <strong className="text-neutral-900 dark:text-neutral-200">
+                                    {normalizeLeverageLabel(
+                                      n.leverage,
+                                      getDefaultLeverageForCategory(
+                                        n.radarAnalysisSnapshot?.category,
+                                        n.symbol
+                                      )
+                                    )}
+                                  </strong>
+                                </span>
+                                <span className="font-sans">
+                                  {formatCapitalAllocationLine(
+                                    n.capitalAllocationPct,
+                                    notifDefaultCap
+                                  )}
+                                </span>
                               </div>
-                            </div>
-                            <div className="px-2.5 py-1.5">
-                              <div className="text-[10px] font-sans text-neutral-500">
-                                TP{n.riskRewardRatio ? ` (${n.riskRewardRatio}R)` : ""}
+                            ) : (
+                              <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
+                                <span className="truncate font-sans">
+                                  BE:{" "}
+                                  <strong className="text-[#0A7E74] dark:text-[#17C6B8]">
+                                    {n.breakevenRule ||
+                                      n.radarAnalysisSnapshot?.breakevenRule ||
+                                      buildDefaultBreakevenRule(n.entryZone, n.takeProfit)}
+                                  </strong>
+                                </span>
+                                <span className="font-sans shrink-0">
+                                  {formatRiskAllocationLine(
+                                    n.capitalAllocationPct,
+                                    notifDefaultCap
+                                  )}
+                                </span>
                               </div>
-                              <div className="text-emerald-600 dark:text-emerald-400 truncate">
-                                {n.takeProfit || "—"}
-                              </div>
-                            </div>
+                            )}
                           </div>
-                          {isCryptoNotification(n) && (
-                            <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
-                              <span>
-                                Leverage: <strong className="text-neutral-900 dark:text-neutral-200">{normalizeLeverageLabel(n.leverage)}</strong>
-                              </span>
-                              <span className="font-sans">
-                                {formatCapitalAllocationLine(n.capitalAllocationPct)}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       {n.aiReasoning && (
                         <p className="text-[11px] text-neutral-600 dark:text-neutral-400 leading-relaxed line-clamp-2">

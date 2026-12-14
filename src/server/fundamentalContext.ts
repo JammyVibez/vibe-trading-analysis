@@ -34,7 +34,7 @@ export interface FundamentalCalendarHighlight {
 
 export interface FundamentalContextSnapshot {
   symbol: string;
-  assetCategory: "Crypto" | "Forex" | "Gold" | "Indices" | "Stocks";
+  assetCategory: "Crypto" | "Forex" | "Indices" | "Commodities" | "Bonds" | "Gold" | "Stocks";
   relatedCurrencies: string[];
   dataFreshness: "live" | "delayed" | "unavailable";
   lastSyncedAt?: string;
@@ -54,7 +54,7 @@ export function inferInstrumentAssetMeta(symbolRaw: string): {
 } {
   const sym = symbolRaw.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-  if (/\b(XAU|GOLD|XAG|SILVER)\b/.test(sym) || sym.startsWith("XAU") || sym.startsWith("XAG")) {
+  if (/^(XAU|XAG|GOLD|SILVER)/.test(sym) || sym === "GCF" || sym === "SIF") {
     return {
       assetCategory: "Gold",
       currencies: ["USD", "EUR"],
@@ -62,11 +62,35 @@ export function inferInstrumentAssetMeta(symbolRaw: string): {
     };
   }
 
-  if (/(US30|NAS100|NDX|SPX|SP500|US500|GER40|UK100|DOW|QQQ|SPY)/.test(sym)) {
+  if (
+    /^(US\d{2}Y|DE\d{2}Y|UK\d{2}Y|JP\d{2}Y|TNX|TYX|IRX|FVX|TLT|IEF|SHY|BND|AGG|HYG|LQD|TIP|ZB|ZN|ZF|ZT|BUND|GILT)/.test(
+      sym
+    )
+  ) {
+    return {
+      assetCategory: "Bonds",
+      currencies: sym.startsWith("DE") ? ["EUR", "USD"] : sym.startsWith("UK") ? ["GBP", "USD"] : ["USD"],
+      keywords: ["treasury", "yield", "bond", "auction", "fed", "fomc", "cpi", "ppi", "pce", "rate", "ecb", "boe"],
+    };
+  }
+
+  if (
+    /^(USOIL|UKOIL|WTI|BRENT|NGAS|NATGAS|COPPER|PLATINUM|CORN|WHEAT|SOYBEAN|CLF|BZF|NGF|HGF|XCUUSD|XPTUSD)/.test(
+      sym
+    )
+  ) {
+    return {
+      assetCategory: "Commodities",
+      currencies: ["USD"],
+      keywords: ["oil", "wti", "brent", "opec", "energy", "gas", "copper", "commodit", "inventory", "eia", "china", "dollar"],
+    };
+  }
+
+  if (/(US30|NAS100|NDX|SPX|SP500|US500|GER40|DE40|DAX|UK100|FTSE|JP225|NIKKEI|FRA40|HK50|DOW|QQQ|SPY|DXY|VIX)/.test(sym)) {
     return {
       assetCategory: "Indices",
-      currencies: sym.includes("GER") ? ["EUR", "USD"] : sym.includes("UK") ? ["GBP", "USD"] : ["USD"],
-      keywords: ["s&p", "nasdaq", "dow", "equities", "wall street", "fed", "fomc", "cpi", "nfp", "gdp", "treasury", "rate"],
+      currencies: sym.includes("GER") || sym.includes("DE40") || sym.includes("FRA") ? ["EUR", "USD"] : sym.includes("UK") ? ["GBP", "USD"] : sym.includes("JP") ? ["JPY", "USD"] : ["USD"],
+      keywords: ["s&p", "nasdaq", "dow", "dax", "ftse", "equities", "wall street", "fed", "fomc", "cpi", "nfp", "gdp", "treasury", "rate"],
     };
   }
 
@@ -168,7 +192,8 @@ export function buildFundamentalContextSnapshotFromData(params: {
       if (art.category === "Central Banks" || art.category === "Macro") score += 2;
       if (meta.assetCategory === "Crypto" && art.category === "Crypto") score += 4;
       if (meta.assetCategory === "Forex" && art.category === "Forex") score += 4;
-      if (meta.assetCategory === "Gold" && art.category === "Commodities") score += 4;
+      if ((meta.assetCategory === "Gold" || meta.assetCategory === "Commodities") && art.category === "Commodities") score += 4;
+      if (meta.assetCategory === "Bonds" && (art.category === "Central Banks" || art.category === "Macro")) score += 4;
       if ((meta.assetCategory === "Stocks" || meta.assetCategory === "Indices") && art.category === "Stocks") score += 4;
       if (art.isBreaking) score += 3;
       const ageHours = Math.max(0, (nowMs - Date.parse(art.publishedAt)) / 3600_000);

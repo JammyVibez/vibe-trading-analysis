@@ -15,6 +15,7 @@ import {
   normalizeUserRole,
   type UserRole,
 } from "./rbac.js";
+import type { SignalCategory } from "../shared/cryptoSignalFormat.js";
 
 export type { UserRole };
 
@@ -314,7 +315,7 @@ export type NotificationKind =
 export interface RadarScannedAnalysisSnapshot {
   symbol: string;
   timeframe: string;
-  category: "Crypto" | "Forex" | "Gold" | "Stocks" | "Indices";
+  category: SignalCategory;
   source: string;
   lastPrice: number;
   scannedAt: string;
@@ -361,6 +362,7 @@ export interface RadarScannedAnalysisSnapshot {
   publishedTier?: "free" | "premium";
   publishedAt?: string;
   leverage?: string;
+  breakevenRule?: string;
   capitalAllocationPct?: string;
   executionNote?: string;
   chartImageUrl?: string;
@@ -383,6 +385,7 @@ export interface TradeNotification {
   takeProfit?: string;
   riskRewardRatio?: number;
   leverage?: string;
+  breakevenRule?: string;
   capitalAllocationPct?: string;
   executionNote?: string;
   chartImageUrl?: string;
@@ -3963,11 +3966,18 @@ async function maybeSendEmailAlert(userId: string, notif: TradeNotification): Pr
       ${
         notif.entryZone || notif.stopLoss || notif.takeProfit
           ? `<div style="margin:16px 0;padding:12px;background:#000;border:1px solid #262626;border-radius:8px;font-size:12px;color:#e5e5e5">
-              <div><strong>Entry Zone:</strong> ${notif.entryZone || "—"}</div>
+              <div><strong>${notif.leverage ? "Entry Zone:" : "Entry Point:"}</strong> ${notif.entryZone || "—"}</div>
               ${notif.leverage ? `<div><strong>Leverage:</strong> ${notif.leverage}</div>` : ""}
               <div><strong>Stop Loss:</strong> ${notif.stopLoss || "—"}</div>
               <div><strong>Take Profit:</strong> ${notif.takeProfit || "—"}</div>
-              ${notif.capitalAllocationPct ? `<div><strong>Capital:</strong> Use ${notif.capitalAllocationPct} of capital</div>` : ""}
+              ${notif.breakevenRule ? `<div><strong>BE Logic:</strong> ${notif.breakevenRule}</div>` : ""}
+              ${
+                notif.capitalAllocationPct
+                  ? `<div><strong>${notif.leverage ? "Capital:" : "Risk:"}</strong> ${
+                      notif.leverage ? `Use ${notif.capitalAllocationPct} of capital` : `Risk ${notif.capitalAllocationPct} per trade`
+                    }</div>`
+                  : ""
+              }
               <div><strong>Confidence:</strong> ${notif.confidenceScore}%${notif.riskRewardRatio ? ` · R:R ${notif.riskRewardRatio}:1` : ""}</div>
             </div>`
           : ""
@@ -4061,6 +4071,7 @@ export function addNotification(
     takeProfit: input.takeProfit,
     riskRewardRatio: input.riskRewardRatio,
     leverage: input.leverage,
+    breakevenRule: input.breakevenRule,
     capitalAllocationPct: input.capitalAllocationPct,
     executionNote: input.executionNote,
     chartImageUrl: input.chartImageUrl,
@@ -4123,6 +4134,7 @@ export function addNotification(
           kind: convexKind,
           adminOnlyRadar: notif.adminOnlyRadar,
           leverage: notif.leverage,
+          breakevenRule: notif.breakevenRule,
           capitalAllocationPct: notif.capitalAllocationPct,
           executionNote: notif.executionNote,
           chartImageUrl: safeConvexChart,

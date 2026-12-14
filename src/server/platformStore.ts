@@ -26,13 +26,15 @@ import {
   type UserRole,
 } from "./rbac.js";
 import {
-  DEFAULT_CRYPTO_CAPITAL_PCT,
-  DEFAULT_CRYPTO_EXECUTION_NOTE,
-  DEFAULT_CRYPTO_LEVERAGE,
-  formatCryptoNotificationContent,
+  DEFAULT_SIGNAL_EXECUTION_NOTE,
+  buildDefaultBreakevenRule,
+  formatSignalNotificationContent,
+  getDefaultCapitalPctForCategory,
+  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
   normalizeCapitalPctLabel,
   normalizeLeverageLabel,
+  resolveSignalCategory,
 } from "../shared/cryptoSignalFormat.js";
 
 export type { PublishedSignalRecord, PublicSignalView };
@@ -752,6 +754,7 @@ function syncSignalToConvex(sig: PublishedSignalRecord): void {
             estimatedDuration: sig.estimatedDuration,
             isLongTermSetup: sig.isLongTermSetup,
             leverage: sig.leverage,
+            breakevenRule: sig.breakevenRule,
             capitalAllocationPct: sig.capitalAllocationPct,
             executionNote: sig.executionNote,
           }),
@@ -1327,7 +1330,12 @@ export async function initPlatformStore(): Promise<void> {
                 : sameOrNewerSnap
                   ? Boolean(snapSig?.isLongTermSetup)
                   : false,
-            leverage: r.leverage || (sameOrNewerSnap ? snapSig?.leverage : undefined) || undefined,
+            leverage: isCryptoSignalCategory(r.category, r.symbol)
+              ? r.leverage || (sameOrNewerSnap ? snapSig?.leverage : undefined) || undefined
+              : undefined,
+            breakevenRule: !isCryptoSignalCategory(r.category, r.symbol)
+              ? r.breakevenRule || (sameOrNewerSnap ? snapSig?.breakevenRule : undefined) || undefined
+              : undefined,
             capitalAllocationPct:
               r.capitalAllocationPct ||
               (sameOrNewerSnap ? snapSig?.capitalAllocationPct : undefined) ||
@@ -1783,21 +1791,28 @@ function notifyPublishedSignal(
 
       if (eventKind === "new_signal") {
         const isCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
-        const cryptoFormatted =
-          !locked && isCrypto
-            ? formatCryptoNotificationContent({
-                symbol: sig.symbol,
-                direction: sig.direction,
-                entryZone: sig.entryZone,
-                leverage: sig.leverage || DEFAULT_CRYPTO_LEVERAGE,
-                takeProfit1: sig.takeProfit1,
-                takeProfit2: sig.takeProfit2,
-                takeProfit3: sig.takeProfit3,
-                stopLoss: sig.stopLoss,
-                capitalAllocationPct: sig.capitalAllocationPct || DEFAULT_CRYPTO_CAPITAL_PCT,
-                executionNote: sig.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE,
-              })
-            : null;
+        const defaultLev = getDefaultLeverageForCategory(sig.category, sig.symbol);
+        const defaultCap = getDefaultCapitalPctForCategory(sig.category, sig.symbol);
+        const resolvedLev = isCrypto ? sig.leverage || defaultLev : undefined;
+        const resolvedBe = !isCrypto
+          ? sig.breakevenRule || buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1)
+          : undefined;
+        const formattedCall = !locked
+          ? formatSignalNotificationContent({
+              symbol: sig.symbol,
+              category: sig.category,
+              direction: sig.direction,
+              entryZone: sig.entryZone,
+              leverage: resolvedLev,
+              breakevenRule: resolvedBe,
+              takeProfit1: sig.takeProfit1,
+              takeProfit2: sig.takeProfit2,
+              takeProfit3: sig.takeProfit3,
+              stopLoss: sig.stopLoss,
+              capitalAllocationPct: sig.capitalAllocationPct || defaultCap,
+              executionNote: sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
+            })
+          : null;
 
         return {
           kind: "signal_drop",
@@ -1807,22 +1822,23 @@ function notifyPublishedSignal(
           timeframe: sig.timeframe,
           title: locked
             ? `New Premium Signal Dropped: ${sig.symbol} (${sig.timeframe.toUpperCase()})`
-            : cryptoFormatted
-              ? cryptoFormatted.title
+            : formattedCall
+              ? formattedCall.title
               : `New ${sig.direction} Signal: ${sig.symbol} (${sig.timeframe.toUpperCase()})`,
           message: locked
             ? `${sig.previewSummary} · Upgrade to DPX Premium to unlock entry zone, SL, and TP targets.`
-            : cryptoFormatted
-              ? cryptoFormatted.message
+            : formattedCall
+              ? formattedCall.message
               : `${sig.previewSummary} · Entry ${sig.entryZone} · SL ${sig.stopLoss} · TP1 ${sig.takeProfit1}`,
           confidenceScore: sig.confidenceScore,
           entryZone: locked ? "DPX Premium Required" : sig.entryZone,
           stopLoss: locked ? "DPX Premium Required" : sig.stopLoss,
           takeProfit: locked ? "DPX Premium Required" : sig.takeProfit1,
           riskRewardRatio: locked ? undefined : cleanRr,
-          leverage: locked ? undefined : sig.leverage,
-          capitalAllocationPct: locked ? undefined : sig.capitalAllocationPct,
-          executionNote: locked ? undefined : sig.executionNote,
+          leverage: locked ? undefined : resolvedLev,
+          breakevenRule: locked ? undefined : resolvedBe,
+          capitalAllocationPct: locked ? undefined : sig.capitalAllocationPct || defaultCap,
+          executionNote: locked ? undefined : sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
           chartImageUrl: locked ? undefined : sig.chartImageUrl,
           source: `DPX Signals Desk · ${sig.createdByName}`,
           aiReasoning: locked ? undefined : (sig.educationalExplanation || sig.marketContext || undefined),
@@ -1874,6 +1890,7 @@ export function createOrDraftAdminSignal(
     estimatedDuration?: string;
     isLongTermSetup?: boolean;
     leverage?: string;
+    breakevenRule?: string;
     capitalAllocationPct?: string;
     executionNote?: string;
     riskRewardRatio: string;
@@ -1888,53 +1905,59 @@ export function createOrDraftAdminSignal(
     throw new Error("Only Admins or Instructors can author signals.");
   }
   loadPlatformFromDisk();
-  const symbol = input.symbol.trim().toUpperCase();
+  const symbol = String(input.symbol || "").trim().toUpperCase();
   if (!symbol) throw new Error("Instrument symbol is required.");
   const now = new Date().toISOString();
   const status = input.status ?? "draft";
-  const category = input.category || "Crypto";
+  const category = resolveSignalCategory(input.category, symbol);
   const isCrypto = isCryptoSignalCategory(category, symbol);
-  const leverage = input.leverage?.trim()
-    ? normalizeLeverageLabel(input.leverage)
-    : isCrypto
-      ? DEFAULT_CRYPTO_LEVERAGE
-      : undefined;
+  const defaultLev = getDefaultLeverageForCategory(category, symbol);
+  const defaultCap = getDefaultCapitalPctForCategory(category, symbol);
+  const entryZone =
+    String(input.entryZone || "").trim() ||
+    (isCrypto ? "Market Price" : "Market Execution");
+  const takeProfit1 = String(input.takeProfit1 || "").trim() || "Target 1";
+  const leverage = isCrypto
+    ? input.leverage?.trim()
+      ? normalizeLeverageLabel(input.leverage, defaultLev)
+      : defaultLev
+    : undefined;
+  const breakevenRule = !isCrypto
+    ? input.breakevenRule?.trim() || buildDefaultBreakevenRule(entryZone, takeProfit1)
+    : undefined;
   const capitalAllocationPct = input.capitalAllocationPct?.trim()
-    ? normalizeCapitalPctLabel(input.capitalAllocationPct)
-    : isCrypto
-      ? DEFAULT_CRYPTO_CAPITAL_PCT
-      : undefined;
-  const executionNote = input.executionNote?.trim()
-    ? input.executionNote.trim()
-    : isCrypto
-      ? DEFAULT_CRYPTO_EXECUTION_NOTE
-      : undefined;
+    ? normalizeCapitalPctLabel(input.capitalAllocationPct, defaultCap)
+    : defaultCap;
+  const executionNote = input.executionNote?.trim() || DEFAULT_SIGNAL_EXECUTION_NOTE;
+  const stopLoss = String(input.stopLoss || "").trim() || "Defined Invalidation";
 
   const record: PublishedSignalRecord = {
     id: `sig_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     symbol,
     category,
     direction: input.direction === "SELL" ? "SELL" : "BUY",
-    timeframe: input.timeframe.trim() || "1h",
+    timeframe: String(input.timeframe || "").trim() || "1h",
     tier: input.tier === "free" ? "free" : "premium",
     status,
     outcomeStatus: "ACTIVE",
     confidenceScore: Math.max(1, Math.min(100, Math.round(Number(input.confidenceScore) || 75))),
-    previewSummary: input.previewSummary.trim() || `${symbol} ${input.timeframe || "1h"} setup review`,
-    entryZone: input.entryZone.trim() || (isCrypto ? "Market Price" : "Market / Zone"),
-    stopLoss: input.stopLoss.trim() || "Defined Invalidation",
-    takeProfit1: input.takeProfit1.trim() || "Target 1",
+    previewSummary:
+      String(input.previewSummary || "").trim() || `${symbol} ${input.timeframe || "1h"} setup review`,
+    entryZone,
+    stopLoss,
+    takeProfit1,
     takeProfit2: input.takeProfit2?.trim() || undefined,
     takeProfit3: input.takeProfit3?.trim() || undefined,
     estimatedDuration: input.estimatedDuration?.trim() || undefined,
     isLongTermSetup: Boolean(input.isLongTermSetup),
     leverage,
+    breakevenRule,
     capitalAllocationPct,
     executionNote,
-    riskRewardRatio: input.riskRewardRatio.trim() || "1:2.0",
-    invalidationLevel: input.invalidationLevel.trim() || input.stopLoss.trim() || "Key structure break",
-    marketContext: input.marketContext.trim() || "",
-    educationalExplanation: input.educationalExplanation.trim() || "",
+    riskRewardRatio: String(input.riskRewardRatio || "").trim() || "1:2.0",
+    invalidationLevel: String(input.invalidationLevel || "").trim() || stopLoss || "Key structure break",
+    marketContext: String(input.marketContext || "").trim(),
+    educationalExplanation: String(input.educationalExplanation || "").trim(),
     ictSmcEvidence: Array.isArray(input.ictSmcEvidence)
       ? input.ictSmcEvidence.map((s) => String(s).trim()).filter(Boolean).slice(0, 8)
       : [],
@@ -1981,6 +2004,7 @@ export function updateAdminSignal(
       | "estimatedDuration"
       | "isLongTermSetup"
       | "leverage"
+      | "breakevenRule"
       | "capitalAllocationPct"
       | "executionNote"
       | "riskRewardRatio"
@@ -2004,7 +2028,7 @@ export function updateAdminSignal(
 
   const now = new Date().toISOString();
   if (typeof patch.symbol === "string" && patch.symbol.trim()) sig.symbol = patch.symbol.trim().toUpperCase();
-  if (patch.category) sig.category = patch.category;
+  if (patch.category) sig.category = resolveSignalCategory(patch.category, sig.symbol);
   if (patch.direction === "BUY" || patch.direction === "SELL") sig.direction = patch.direction;
   if (typeof patch.timeframe === "string" && patch.timeframe.trim()) sig.timeframe = patch.timeframe.trim();
   if (patch.tier === "free" || patch.tier === "premium") sig.tier = patch.tier;
@@ -2020,13 +2044,27 @@ export function updateAdminSignal(
   if (typeof patch.takeProfit3 === "string") sig.takeProfit3 = patch.takeProfit3.trim() || undefined;
   if (typeof patch.estimatedDuration === "string") sig.estimatedDuration = patch.estimatedDuration.trim() || undefined;
   if (typeof patch.isLongTermSetup === "boolean") sig.isLongTermSetup = patch.isLongTermSetup;
-  if (typeof patch.leverage === "string") {
-    sig.leverage = patch.leverage.trim() ? normalizeLeverageLabel(patch.leverage) : undefined;
+
+  const isCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
+  if (isCrypto) {
+    sig.breakevenRule = undefined;
+    if (typeof patch.leverage === "string") {
+      sig.leverage = patch.leverage.trim() ? normalizeLeverageLabel(patch.leverage) : getDefaultLeverageForCategory(sig.category, sig.symbol);
+    } else if (!sig.leverage) {
+      sig.leverage = getDefaultLeverageForCategory(sig.category, sig.symbol);
+    }
+  } else {
+    sig.leverage = undefined;
+    if (typeof patch.breakevenRule === "string") {
+      sig.breakevenRule = patch.breakevenRule.trim() || buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1);
+    } else if (!sig.breakevenRule) {
+      sig.breakevenRule = buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1);
+    }
   }
   if (typeof patch.capitalAllocationPct === "string") {
     sig.capitalAllocationPct = patch.capitalAllocationPct.trim()
-      ? normalizeCapitalPctLabel(patch.capitalAllocationPct)
-      : undefined;
+      ? normalizeCapitalPctLabel(patch.capitalAllocationPct, getDefaultCapitalPctForCategory(sig.category, sig.symbol))
+      : getDefaultCapitalPctForCategory(sig.category, sig.symbol);
   }
   if (typeof patch.executionNote === "string") {
     sig.executionNote = patch.executionNote.trim() || undefined;

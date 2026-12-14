@@ -146,10 +146,12 @@ import {
   ScreenshotAnalysisMode,
 } from "./server/screenshotAnalyzer.js";
 import {
-  DEFAULT_CRYPTO_CAPITAL_PCT,
-  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  DEFAULT_SIGNAL_EXECUTION_NOTE,
+  buildDefaultBreakevenRule,
+  getDefaultCapitalPctForCategory,
   inferRecommendedLeverage,
   isCryptoSignalCategory,
+  resolveSignalCategory,
 } from "./shared/cryptoSignalFormat.js";
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -2517,16 +2519,11 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       const tier: "free" | "premium" = body.tier === "free" ? "free" : "premium";
       const symbol = String(body.symbol || snap?.symbol || existing.symbol).trim().toUpperCase();
       const timeframe = String(body.timeframe || snap?.timeframe || existing.timeframe || "15m").trim();
-      const category =
-        body.category === "Crypto" ||
-        body.category === "Forex" ||
-        body.category === "Gold" ||
-        body.category === "Stocks" ||
-        body.category === "Indices"
-          ? body.category
-          : snap?.category || inferSignalCategoryFromSymbol(symbol);
+      const category = body.category
+        ? resolveSignalCategory(body.category, symbol)
+        : snap?.category || inferSignalCategoryFromSymbol(symbol);
 
-      const entryZone = String(body.entryZone || snap?.entryZone || existing.entryZone || "Market / Zone").trim();
+      const entryZone = String(body.entryZone || snap?.entryZone || existing.entryZone || "Market Price").trim();
       const stopLoss = String(body.stopLoss || snap?.stopLoss || existing.stopLoss || "Defined Invalidation").trim();
       const takeProfit1 = String(body.takeProfit1 || snap?.takeProfit1 || existing.takeProfit || "Target 1").trim();
       const takeProfit2 = String(body.takeProfit2 || snap?.takeProfit2 || "").trim() || undefined;
@@ -2571,24 +2568,32 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
             ].filter(Boolean)
           : [];
       const isCrypto = isCryptoSignalCategory(category, symbol);
-      const leverage =
-        typeof body.leverage === "string" && body.leverage.trim()
+      const leverage = isCrypto
+        ? typeof body.leverage === "string" && body.leverage.trim()
           ? body.leverage.trim()
           : snap?.leverage ||
             existing.leverage ||
-            (isCrypto ? inferRecommendedLeverage({ entry: entryZone, stopLoss }) : undefined);
+            inferRecommendedLeverage({ category, symbol, entry: entryZone, stopLoss })
+        : undefined;
+      const breakevenRule = !isCrypto
+        ? typeof body.breakevenRule === "string" && body.breakevenRule.trim()
+          ? body.breakevenRule.trim()
+          : snap?.breakevenRule ||
+            existing.breakevenRule ||
+            buildDefaultBreakevenRule(entryZone, takeProfit1)
+        : undefined;
       const capitalAllocationPct =
         typeof body.capitalAllocationPct === "string" && body.capitalAllocationPct.trim()
           ? body.capitalAllocationPct.trim()
           : snap?.capitalAllocationPct ||
             existing.capitalAllocationPct ||
-            (isCrypto ? DEFAULT_CRYPTO_CAPITAL_PCT : undefined);
+            getDefaultCapitalPctForCategory(category, symbol);
       const executionNote =
         typeof body.executionNote === "string" && body.executionNote.trim()
           ? body.executionNote.trim()
           : snap?.executionNote ||
             existing.executionNote ||
-            (isCrypto ? DEFAULT_CRYPTO_EXECUTION_NOTE : undefined);
+            DEFAULT_SIGNAL_EXECUTION_NOTE;
       const chartImageUrl =
         typeof body.chartImageUrl === "string" && body.chartImageUrl.trim()
           ? body.chartImageUrl.trim()
@@ -2609,6 +2614,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         takeProfit2,
         takeProfit3,
         leverage,
+        breakevenRule,
         capitalAllocationPct,
         executionNote,
         chartImageUrl,
@@ -2634,6 +2640,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
           ? {
               ...n.radarAnalysisSnapshot,
               leverage: createdSignal.leverage,
+              breakevenRule: createdSignal.breakevenRule,
               capitalAllocationPct: createdSignal.capitalAllocationPct,
               executionNote: createdSignal.executionNote,
               chartImageUrl: createdSignal.chartImageUrl || n.radarAnalysisSnapshot.chartImageUrl,

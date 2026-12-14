@@ -49,12 +49,22 @@ import {
   uploadMediaFromDevice,
 } from "../apiClient";
 import {
+  DEFAULT_BREAKEVEN_RULE,
+  DEFAULT_CAPITAL_PCT_BY_CATEGORY,
   DEFAULT_CRYPTO_CAPITAL_PCT,
   DEFAULT_CRYPTO_EXECUTION_NOTE,
   DEFAULT_CRYPTO_LEVERAGE,
-  formatCryptoCallText,
-  formatCryptoDirectionLabel,
+  DEFAULT_SIGNAL_EXECUTION_NOTE,
+  SIGNAL_CATEGORIES,
+  buildDefaultBreakevenRule,
+  formatEntryPointLabel,
+  formatSignalCallText,
+  formatSignalDirectionLabel,
+  formatSignalSymbolDisplay,
+  getDefaultCapitalPctForCategory,
+  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
+  isStructuredSignalCategory,
 } from "../../shared/cryptoSignalFormat";
 import {
   AdminSignalDraft,
@@ -237,6 +247,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [sigTp2, setSigTp2] = useState("");
   const [sigTp3, setSigTp3] = useState("");
   const [sigLeverage, setSigLeverage] = useState(DEFAULT_CRYPTO_LEVERAGE);
+  const [sigBreakevenRule, setSigBreakevenRule] = useState("");
   const [sigCapitalPct, setSigCapitalPct] = useState(DEFAULT_CRYPTO_CAPITAL_PCT);
   const [sigExecutionNote, setSigExecutionNote] = useState(DEFAULT_CRYPTO_EXECUTION_NOTE);
   const [sigDuration, setSigDuration] = useState("1–4 hours");
@@ -620,6 +631,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigTp2("");
     setSigTp3("");
     setSigLeverage(DEFAULT_CRYPTO_LEVERAGE);
+    setSigBreakevenRule("");
     setSigCapitalPct(DEFAULT_CRYPTO_CAPITAL_PCT);
     setSigExecutionNote(DEFAULT_CRYPTO_EXECUTION_NOTE);
     setSigDuration("1–4 hours");
@@ -642,6 +654,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         .map((s) => s.trim())
         .filter(Boolean);
       const isCryptoForm = isCryptoSignalCategory(sigCategory, sigSymbol);
+      const defaultLev = getDefaultLeverageForCategory(sigCategory, sigSymbol);
+      const defaultCap = getDefaultCapitalPctForCategory(sigCategory, sigSymbol);
+      const entryDisplay = formatEntryPointLabel(sigEntry, isCryptoForm);
       const body = {
         symbol: sigSymbol,
         category: sigCategory,
@@ -650,14 +665,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
         tier: sigTier,
         status,
         confidenceScore: sigConfidence,
-        entryZone: sigEntry || (isCryptoForm ? "Market Price" : ""),
+        entryZone: entryDisplay,
         stopLoss: sigSl,
         takeProfit1: sigTp1,
         takeProfit2: sigTp2,
         takeProfit3: sigTp3 || undefined,
-        leverage: isCryptoForm ? sigLeverage || DEFAULT_CRYPTO_LEVERAGE : undefined,
-        capitalAllocationPct: isCryptoForm ? sigCapitalPct || DEFAULT_CRYPTO_CAPITAL_PCT : undefined,
-        executionNote: isCryptoForm ? sigExecutionNote || DEFAULT_CRYPTO_EXECUTION_NOTE : undefined,
+        leverage: isCryptoForm ? sigLeverage.trim() || defaultLev : undefined,
+        breakevenRule: !isCryptoForm
+          ? sigBreakevenRule.trim() || buildDefaultBreakevenRule(entryDisplay, sigTp1)
+          : undefined,
+        capitalAllocationPct: sigCapitalPct.trim() || defaultCap,
+        executionNote: sigExecutionNote.trim() || DEFAULT_SIGNAL_EXECUTION_NOTE,
         estimatedDuration: sigDuration || undefined,
         isLongTermSetup: sigIsLongTerm,
         riskRewardRatio: sigRr,
@@ -782,9 +800,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigTp1(draft.takeProfit1);
     setSigTp2(draft.takeProfit2);
     setSigTp3(draft.takeProfit3 || "");
-    setSigLeverage(draft.leverage || DEFAULT_CRYPTO_LEVERAGE);
-    setSigCapitalPct(draft.capitalAllocationPct || DEFAULT_CRYPTO_CAPITAL_PCT);
-    setSigExecutionNote(draft.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE);
+    const draftIsCrypto = isCryptoSignalCategory(draft.category, draft.symbol);
+    setSigLeverage(
+      draftIsCrypto ? draft.leverage || getDefaultLeverageForCategory(draft.category, draft.symbol) : ""
+    );
+    setSigBreakevenRule(
+      !draftIsCrypto
+        ? draft.breakevenRule || buildDefaultBreakevenRule(draft.entryZone, draft.takeProfit1)
+        : ""
+    );
+    setSigCapitalPct(draft.capitalAllocationPct || getDefaultCapitalPctForCategory(draft.category, draft.symbol));
+    setSigExecutionNote(draft.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE);
     setSigDuration(draft.estimatedDuration || "1–4 hours");
     setSigIsLongTerm(Boolean(draft.isLongTermSetup));
     setSigRr(draft.riskRewardRatio || "1:2.0");
@@ -817,7 +843,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setError(null);
     try {
       const targetTier = tierOverride ?? quickSignalDraft.tier;
-      const isCryptoDraft = isCryptoSignalCategory(quickSignalDraft.category, quickSignalDraft.symbol);
+      const isCryptoDraft = isCryptoSignalCategory(
+        quickSignalDraft.category,
+        quickSignalDraft.symbol
+      );
+      const defaultLev = getDefaultLeverageForCategory(
+        quickSignalDraft.category,
+        quickSignalDraft.symbol
+      );
+      const defaultCap = getDefaultCapitalPctForCategory(
+        quickSignalDraft.category,
+        quickSignalDraft.symbol
+      );
+      const entryDisplay = formatEntryPointLabel(quickSignalDraft.entryZone, isCryptoDraft);
       await apiRequest("/api/admin/signals", "POST", {
         symbol: quickSignalDraft.symbol.toUpperCase(),
         category: quickSignalDraft.category,
@@ -826,20 +864,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
         tier: targetTier,
         status,
         confidenceScore: quickSignalDraft.confidenceScore,
-        entryZone: quickSignalDraft.entryZone || (isCryptoDraft ? "Market Price" : ""),
+        entryZone: entryDisplay,
         stopLoss: quickSignalDraft.stopLoss,
         takeProfit1: quickSignalDraft.takeProfit1,
         takeProfit2: quickSignalDraft.takeProfit2,
         takeProfit3: quickSignalDraft.takeProfit3 || undefined,
-        leverage: isCryptoDraft
-          ? quickSignalDraft.leverage || DEFAULT_CRYPTO_LEVERAGE
+        leverage: isCryptoDraft ? quickSignalDraft.leverage?.trim() || defaultLev : undefined,
+        breakevenRule: !isCryptoDraft
+          ? quickSignalDraft.breakevenRule?.trim() ||
+            buildDefaultBreakevenRule(entryDisplay, quickSignalDraft.takeProfit1)
           : undefined,
-        capitalAllocationPct: isCryptoDraft
-          ? quickSignalDraft.capitalAllocationPct || DEFAULT_CRYPTO_CAPITAL_PCT
-          : undefined,
-        executionNote: isCryptoDraft
-          ? quickSignalDraft.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE
-          : undefined,
+        capitalAllocationPct: quickSignalDraft.capitalAllocationPct?.trim() || defaultCap,
+        executionNote: quickSignalDraft.executionNote?.trim() || DEFAULT_SIGNAL_EXECUTION_NOTE,
         estimatedDuration: quickSignalDraft.estimatedDuration || undefined,
         isLongTermSetup: Boolean(quickSignalDraft.isLongTermSetup),
         riskRewardRatio: quickSignalDraft.riskRewardRatio,
@@ -2292,7 +2328,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="text"
                   value={sigSymbol}
                   onChange={(e) => setSigSymbol(e.target.value)}
-                  placeholder="BTCUSDT"
+                  placeholder={
+                    sigCategory === "Indices"
+                      ? "NAS100"
+                      : sigCategory === "Bonds"
+                        ? "US10Y"
+                        : sigCategory === "Commodities"
+                          ? "USOIL"
+                          : sigCategory === "Forex"
+                            ? "EURUSD"
+                            : sigCategory === "Gold"
+                              ? "XAUUSD"
+                              : sigCategory === "Stocks"
+                                ? "NVDA"
+                                : "BTCUSDT"
+                  }
                   className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono uppercase"
                 />
               </div>
@@ -2300,10 +2350,59 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <label className="text-[11px] text-neutral-500 block mb-1">Category</label>
                 <select
                   value={sigCategory}
-                  onChange={(e) => setSigCategory(e.target.value as AdminSignalRecord["category"])}
+                  onChange={(e) => {
+                    const nextCat = e.target.value as AdminSignalRecord["category"];
+                    const nextIsCrypto = isCryptoSignalCategory(nextCat, sigSymbol);
+                    const defaultSymbols: Record<AdminSignalRecord["category"], string> = {
+                      Crypto: "BTCUSDT",
+                      Forex: "EURUSD",
+                      Indices: "NAS100",
+                      Commodities: "USOIL",
+                      Bonds: "US10Y",
+                      Gold: "XAUUSD",
+                      Stocks: "NVDA",
+                    };
+                    const curSymUpper = sigSymbol.trim().toUpperCase();
+                    const isDefaultSym =
+                      !curSymUpper || Object.values(defaultSymbols).includes(curSymUpper);
+                    const nextSym =
+                      !editingSignalId && isDefaultSym
+                        ? defaultSymbols[nextCat] || sigSymbol
+                        : sigSymbol;
+                    setSigCategory(nextCat);
+                    if (!editingSignalId && isDefaultSym) {
+                      setSigSymbol(nextSym);
+                    }
+                    if (!editingSignalId) {
+                      setSigLeverage(
+                        nextIsCrypto ? getDefaultLeverageForCategory(nextCat, nextSym) : ""
+                      );
+                      if (
+                        !sigCapitalPct.trim() ||
+                        Object.values(DEFAULT_CAPITAL_PCT_BY_CATEGORY).includes(sigCapitalPct.trim())
+                      ) {
+                        setSigCapitalPct(getDefaultCapitalPctForCategory(nextCat, nextSym));
+                      }
+                      if (!nextIsCrypto) {
+                        const nextEntry =
+                          sigEntry.trim().toLowerCase() === "market price"
+                            ? "Market Execution"
+                            : sigEntry;
+                        if (nextEntry !== sigEntry) setSigEntry(nextEntry);
+                        if (!sigBreakevenRule.trim()) {
+                          setSigBreakevenRule(buildDefaultBreakevenRule(nextEntry, sigTp1));
+                        }
+                      } else {
+                        if (sigEntry.trim().toLowerCase() === "market execution") {
+                          setSigEntry("Market Price");
+                        }
+                        setSigBreakevenRule("");
+                      }
+                    }
+                  }}
                   className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated"
                 >
-                  {(["Crypto", "Forex", "Gold", "Stocks", "Indices"] as const).map((c) => (
+                  {SIGNAL_CATEGORIES.map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
@@ -2357,22 +2456,34 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1">
-                  <label className="text-[11px] text-neutral-500">Entry Zone</label>
-                  {isCryptoSignalCategory(sigCategory, sigSymbol) && (
-                    <button
-                      type="button"
-                      onClick={() => setSigEntry("Market Price")}
-                      className="text-[10px] font-semibold text-dpx-teal hover:underline cursor-pointer"
-                    >
-                      Market Price
-                    </button>
-                  )}
+                  <label className="text-[11px] text-neutral-500">
+                    {isCryptoSignalCategory(sigCategory, sigSymbol) ? "Entry Zone" : "Entry Point"}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSigEntry(
+                        isCryptoSignalCategory(sigCategory, sigSymbol)
+                          ? "Market Price"
+                          : "Market Execution"
+                      )
+                    }
+                    className="text-[10px] font-semibold text-dpx-teal hover:underline cursor-pointer"
+                  >
+                    {isCryptoSignalCategory(sigCategory, sigSymbol)
+                      ? "Market Price"
+                      : "Market Execution"}
+                  </button>
                 </div>
                 <input
                   type="text"
                   value={sigEntry}
                   onChange={(e) => setSigEntry(e.target.value)}
-                  placeholder={isCryptoSignalCategory(sigCategory, sigSymbol) ? "Market Price" : "102,450 - 102,700"}
+                  placeholder={
+                    isCryptoSignalCategory(sigCategory, sigSymbol)
+                      ? "Market Price"
+                      : "1.0850 or Market Execution"
+                  }
                   className="w-full min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono"
                 />
               </div>
@@ -2460,61 +2571,128 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </div>
 
-            {isCryptoSignalCategory(sigCategory, sigSymbol) && (
-              <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/60 p-3 space-y-2.5">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="text-[11px] text-neutral-500 block mb-1">Leverage</label>
-                    <input
-                      type="text"
-                      value={sigLeverage}
-                      onChange={(e) => setSigLeverage(e.target.value)}
-                      placeholder="10X"
-                      className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-neutral-500 block mb-1">Capital %</label>
-                    <input
-                      type="text"
-                      value={sigCapitalPct}
-                      onChange={(e) => setSigCapitalPct(e.target.value)}
-                      placeholder="5%"
-                      className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
-                    />
+            {isStructuredSignalCategory(sigCategory, sigSymbol) && (() => {
+              const formIsCrypto = isCryptoSignalCategory(sigCategory, sigSymbol);
+              const formEntryDisplay = formatEntryPointLabel(sigEntry, formIsCrypto);
+              const formDefaultCap = getDefaultCapitalPctForCategory(sigCategory, sigSymbol);
+              return (
+                <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/60 p-3 space-y-2.5">
+                  {formIsCrypto ? (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[11px] text-neutral-500 block mb-1">Leverage</label>
+                        <input
+                          type="text"
+                          value={sigLeverage}
+                          onChange={(e) => setSigLeverage(e.target.value)}
+                          placeholder={getDefaultLeverageForCategory(sigCategory, sigSymbol)}
+                          className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-neutral-500 block mb-1">Capital %</label>
+                        <input
+                          type="text"
+                          value={sigCapitalPct}
+                          onChange={(e) => setSigCapitalPct(e.target.value)}
+                          placeholder={formDefaultCap}
+                          className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <label className="text-[11px] text-neutral-500">
+                            Break-Even (BE) Logic
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSigBreakevenRule(buildDefaultBreakevenRule(sigEntry, sigTp1))
+                            }
+                            className="text-[10px] font-semibold text-dpx-teal hover:underline cursor-pointer"
+                          >
+                            Auto BE @ TP1
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={sigBreakevenRule}
+                          onChange={(e) => setSigBreakevenRule(e.target.value)}
+                          placeholder={DEFAULT_BREAKEVEN_RULE}
+                          className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface text-xs"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="text-[11px] text-neutral-500 block mb-1">
+                            Risk % Per Trade
+                          </label>
+                          <input
+                            type="text"
+                            value={sigCapitalPct}
+                            onChange={(e) => setSigCapitalPct(e.target.value)}
+                            placeholder={formDefaultCap}
+                            className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-neutral-500 block mb-1">
+                            Execution Note
+                          </label>
+                          <input
+                            type="text"
+                            value={sigExecutionNote}
+                            onChange={(e) => setSigExecutionNote(e.target.value)}
+                            placeholder={DEFAULT_SIGNAL_EXECUTION_NOTE}
+                            className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface text-xs"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  {formIsCrypto && (
+                    <div>
+                      <label className="text-[11px] text-neutral-500 block mb-1">Execution Note</label>
+                      <input
+                        type="text"
+                        value={sigExecutionNote}
+                        onChange={(e) => setSigExecutionNote(e.target.value)}
+                        placeholder={DEFAULT_SIGNAL_EXECUTION_NOTE}
+                        className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface text-xs"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+                      Signal Call Preview ({sigCategory})
+                    </div>
+                    <pre className="p-2.5 rounded-lg border border-neutral-200 dark:border-dpx-border bg-white dark:bg-[#0B0D11] font-mono text-[11px] leading-relaxed whitespace-pre-line text-neutral-900 dark:text-neutral-100">
+                      {formatSignalCallText({
+                        direction: sigDirection,
+                        symbol: sigSymbol || (formIsCrypto ? "BTCUSDT" : "EURUSD"),
+                        category: sigCategory,
+                        entryZone: formEntryDisplay,
+                        leverage: formIsCrypto
+                          ? sigLeverage || getDefaultLeverageForCategory(sigCategory, sigSymbol)
+                          : undefined,
+                        breakevenRule: !formIsCrypto
+                          ? sigBreakevenRule || buildDefaultBreakevenRule(sigEntry, sigTp1)
+                          : undefined,
+                        takeProfit1: sigTp1 || (formIsCrypto ? "48,924" : "1.0920"),
+                        takeProfit2: sigTp2 || undefined,
+                        takeProfit3: sigTp3 || undefined,
+                        stopLoss: sigSl || (formIsCrypto ? "45,354" : "1.0810"),
+                        capitalAllocationPct: sigCapitalPct || formDefaultCap,
+                        executionNote: sigExecutionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
+                      })}
+                    </pre>
                   </div>
                 </div>
-                <div>
-                  <label className="text-[11px] text-neutral-500 block mb-1">Execution Note</label>
-                  <input
-                    type="text"
-                    value={sigExecutionNote}
-                    onChange={(e) => setSigExecutionNote(e.target.value)}
-                    placeholder="Always use proper risk management."
-                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
-                    Crypto Signal Call Preview
-                  </div>
-                  <pre className="p-2.5 rounded-lg border border-neutral-200 dark:border-dpx-border bg-white dark:bg-[#0B0D11] font-mono text-[11px] leading-relaxed whitespace-pre-line text-neutral-900 dark:text-neutral-100">
-                    {formatCryptoCallText({
-                      direction: sigDirection,
-                      symbol: sigSymbol || "BTCUSDT",
-                      entryZone: sigEntry || "Market Price",
-                      leverage: sigLeverage || DEFAULT_CRYPTO_LEVERAGE,
-                      takeProfit1: sigTp1 || "48,924",
-                      takeProfit2: sigTp2 || undefined,
-                      takeProfit3: sigTp3 || undefined,
-                      stopLoss: sigSl || "45,354",
-                      capitalAllocationPct: sigCapitalPct || DEFAULT_CRYPTO_CAPITAL_PCT,
-                      executionNote: sigExecutionNote || DEFAULT_CRYPTO_EXECUTION_NOTE,
-                    })}
-                  </pre>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div>
               <label className="text-[11px] text-neutral-500 block mb-1">Preview Summary (visible to Free users)</label>
@@ -2645,16 +2823,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-sm text-neutral-950 dark:text-white">
-                        {sig.symbol}
+                        {formatSignalSymbolDisplay(sig.symbol, sig.category)}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded-md font-mono font-bold text-[10px] ${
                           sig.direction === "BUY" ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
                         }`}
                       >
-                        {isCryptoSignalCategory(sig.category, sig.symbol)
-                          ? formatCryptoDirectionLabel(sig.direction)
-                          : sig.direction}
+                        {formatSignalDirectionLabel(sig.direction, sig.category, sig.symbol)}
                       </span>
                       <span className="text-[11px] text-neutral-500 uppercase">
                         {sig.timeframe} · {sig.category} · {sig.tier}
@@ -2686,6 +2862,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <div>TP3: {sig.takeProfit3 || "—"}</div>
                     <div>R:R: {sig.riskRewardRatio}</div>
                   </div>
+                  {!isCryptoSignalCategory(sig.category, sig.symbol) && sig.breakevenRule && (
+                    <div className="text-[11px] text-dpx-teal font-medium">
+                      BE: {sig.breakevenRule}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     {sig.status !== "published" && (
                       <button
@@ -2718,6 +2899,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        const sigIsCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
                         setEditingSignalId(sig.id);
                         setSigSymbol(sig.symbol);
                         setSigCategory(sig.category);
@@ -2730,9 +2912,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         setSigTp1(sig.takeProfit1);
                         setSigTp2(sig.takeProfit2 || "");
                         setSigTp3(sig.takeProfit3 || "");
-                        setSigLeverage(sig.leverage || DEFAULT_CRYPTO_LEVERAGE);
-                        setSigCapitalPct(sig.capitalAllocationPct || DEFAULT_CRYPTO_CAPITAL_PCT);
-                        setSigExecutionNote(sig.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE);
+                        setSigLeverage(
+                          sigIsCrypto
+                            ? sig.leverage || getDefaultLeverageForCategory(sig.category, sig.symbol)
+                            : ""
+                        );
+                        setSigBreakevenRule(
+                          !sigIsCrypto
+                            ? sig.breakevenRule ||
+                                buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1)
+                            : ""
+                        );
+                        setSigCapitalPct(
+                          sig.capitalAllocationPct ||
+                            getDefaultCapitalPctForCategory(sig.category, sig.symbol)
+                        );
+                        setSigExecutionNote(sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE);
                         setSigDuration(sig.estimatedDuration || "1–4 hours");
                         setSigIsLongTerm(Boolean(sig.isLongTermSetup));
                         setSigRr(sig.riskRewardRatio);
@@ -5385,19 +5580,44 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </label>
                 <select
                   value={quickSignalDraft.category}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextCat = e.target.value as AdminSignalRecord["category"];
+                    const nextIsCrypto = isCryptoSignalCategory(nextCat, quickSignalDraft.symbol);
+                    const curCap = (quickSignalDraft.capitalAllocationPct || "").trim();
+                    const nextLev = nextIsCrypto
+                      ? quickSignalDraft.leverage?.trim() ||
+                        getDefaultLeverageForCategory(nextCat, quickSignalDraft.symbol)
+                      : undefined;
+                    const nextCap =
+                      !curCap || Object.values(DEFAULT_CAPITAL_PCT_BY_CATEGORY).includes(curCap)
+                        ? getDefaultCapitalPctForCategory(nextCat, quickSignalDraft.symbol)
+                        : curCap;
+                    const curEntry = (quickSignalDraft.entryZone || "").trim();
+                    const nextEntry = nextIsCrypto
+                      ? curEntry.toLowerCase() === "market execution"
+                        ? "Market Price"
+                        : curEntry
+                      : curEntry.toLowerCase() === "market price"
+                        ? "Market Execution"
+                        : curEntry;
+                    const nextBe = !nextIsCrypto
+                      ? quickSignalDraft.breakevenRule ||
+                        buildDefaultBreakevenRule(nextEntry, quickSignalDraft.takeProfit1)
+                      : undefined;
                     setQuickSignalDraft({
                       ...quickSignalDraft,
-                      category: e.target.value as AdminSignalRecord["category"],
-                    })
-                  }
+                      category: nextCat,
+                      entryZone: nextEntry,
+                      leverage: nextLev,
+                      breakevenRule: nextBe,
+                      capitalAllocationPct: nextCap,
+                    });
+                  }}
                   className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-neutral-950 dark:text-white"
                 >
-                  <option value="Crypto">Crypto</option>
-                  <option value="Forex">Forex</option>
-                  <option value="Gold">Gold</option>
-                  <option value="Indices">Indices</option>
-                  <option value="Stocks">Stocks</option>
+                  {SIGNAL_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
                 </select>
               </div>
               <div>
@@ -5445,19 +5665,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1">
                   <label className="block text-[10px] font-semibold uppercase text-neutral-500">
-                    Entry Zone
+                    {isCryptoSignalCategory(quickSignalDraft.category, quickSignalDraft.symbol)
+                      ? "Entry Zone"
+                      : "Entry Point"}
                   </label>
-                  {isCryptoSignalCategory(quickSignalDraft.category, quickSignalDraft.symbol) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setQuickSignalDraft({ ...quickSignalDraft, entryZone: "Market Price" })
-                      }
-                      className="text-[10px] font-semibold text-dpx-teal hover:underline cursor-pointer"
-                    >
-                      Market Price
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuickSignalDraft({
+                        ...quickSignalDraft,
+                        entryZone: isCryptoSignalCategory(
+                          quickSignalDraft.category,
+                          quickSignalDraft.symbol
+                        )
+                          ? "Market Price"
+                          : "Market Execution",
+                      })
+                    }
+                    className="text-[10px] font-semibold text-dpx-teal hover:underline cursor-pointer"
+                  >
+                    {isCryptoSignalCategory(quickSignalDraft.category, quickSignalDraft.symbol)
+                      ? "Market Price"
+                      : "Market Execution"}
+                  </button>
                 </div>
                 <input
                   type="text"
@@ -5583,52 +5813,185 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </label>
             </div>
 
-            {isCryptoSignalCategory(quickSignalDraft.category, quickSignalDraft.symbol) && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
-                    Leverage
-                  </label>
-                  <input
-                    type="text"
-                    value={quickSignalDraft.leverage ?? DEFAULT_CRYPTO_LEVERAGE}
-                    onChange={(e) =>
-                      setQuickSignalDraft({ ...quickSignalDraft, leverage: e.target.value })
-                    }
-                    className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
-                  />
+            {isStructuredSignalCategory(quickSignalDraft.category, quickSignalDraft.symbol) && (() => {
+              const draftIsCrypto = isCryptoSignalCategory(
+                quickSignalDraft.category,
+                quickSignalDraft.symbol
+              );
+              const draftEntryDisplay = formatEntryPointLabel(
+                quickSignalDraft.entryZone,
+                draftIsCrypto
+              );
+              const draftDefaultCap = getDefaultCapitalPctForCategory(
+                quickSignalDraft.category,
+                quickSignalDraft.symbol
+              );
+              return (
+                <div className="space-y-2.5">
+                  {draftIsCrypto ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                          Leverage
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            quickSignalDraft.leverage ??
+                            getDefaultLeverageForCategory(
+                              quickSignalDraft.category,
+                              quickSignalDraft.symbol
+                            )
+                          }
+                          onChange={(e) =>
+                            setQuickSignalDraft({ ...quickSignalDraft, leverage: e.target.value })
+                          }
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                          Capital %
+                        </label>
+                        <input
+                          type="text"
+                          value={quickSignalDraft.capitalAllocationPct ?? draftDefaultCap}
+                          onChange={(e) =>
+                            setQuickSignalDraft({
+                              ...quickSignalDraft,
+                              capitalAllocationPct: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                          Execution Note
+                        </label>
+                        <input
+                          type="text"
+                          value={quickSignalDraft.executionNote ?? DEFAULT_SIGNAL_EXECUTION_NOTE}
+                          onChange={(e) =>
+                            setQuickSignalDraft({
+                              ...quickSignalDraft,
+                              executionNote: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent text-neutral-950 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-xs">
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <label className="block text-[10px] font-semibold uppercase text-neutral-500">
+                            Break-Even (BE) Logic
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setQuickSignalDraft({
+                                ...quickSignalDraft,
+                                breakevenRule: buildDefaultBreakevenRule(
+                                  draftEntryDisplay,
+                                  quickSignalDraft.takeProfit1
+                                ),
+                              })
+                            }
+                            className="text-[10px] font-semibold text-dpx-teal hover:underline cursor-pointer"
+                          >
+                            Auto BE @ TP1
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={
+                            quickSignalDraft.breakevenRule ??
+                            buildDefaultBreakevenRule(
+                              draftEntryDisplay,
+                              quickSignalDraft.takeProfit1
+                            )
+                          }
+                          onChange={(e) =>
+                            setQuickSignalDraft({
+                              ...quickSignalDraft,
+                              breakevenRule: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent text-neutral-950 dark:text-white"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div>
+                          <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                            Risk % Per Trade
+                          </label>
+                          <input
+                            type="text"
+                            value={quickSignalDraft.capitalAllocationPct ?? draftDefaultCap}
+                            onChange={(e) =>
+                              setQuickSignalDraft({
+                                ...quickSignalDraft,
+                                capitalAllocationPct: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
+                            Execution Note
+                          </label>
+                          <input
+                            type="text"
+                            value={quickSignalDraft.executionNote ?? DEFAULT_SIGNAL_EXECUTION_NOTE}
+                            onChange={(e) =>
+                              setQuickSignalDraft({
+                                ...quickSignalDraft,
+                                executionNote: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent text-neutral-950 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  <pre className="p-2.5 rounded-lg border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-[#0B0D11] font-mono text-[11px] leading-relaxed whitespace-pre-line text-neutral-900 dark:text-neutral-100">
+                    {formatSignalCallText({
+                      direction: quickSignalDraft.direction,
+                      symbol: quickSignalDraft.symbol,
+                      category: quickSignalDraft.category,
+                      entryZone: draftEntryDisplay,
+                      leverage: draftIsCrypto
+                        ? quickSignalDraft.leverage ??
+                          getDefaultLeverageForCategory(
+                            quickSignalDraft.category,
+                            quickSignalDraft.symbol
+                          )
+                        : undefined,
+                      breakevenRule: !draftIsCrypto
+                        ? quickSignalDraft.breakevenRule ??
+                          buildDefaultBreakevenRule(
+                            draftEntryDisplay,
+                            quickSignalDraft.takeProfit1
+                          )
+                        : undefined,
+                      takeProfit1: quickSignalDraft.takeProfit1,
+                      takeProfit2: quickSignalDraft.takeProfit2 || undefined,
+                      takeProfit3: quickSignalDraft.takeProfit3 || undefined,
+                      stopLoss: quickSignalDraft.stopLoss,
+                      capitalAllocationPct:
+                        quickSignalDraft.capitalAllocationPct ?? draftDefaultCap,
+                      executionNote:
+                        quickSignalDraft.executionNote ?? DEFAULT_SIGNAL_EXECUTION_NOTE,
+                    })}
+                  </pre>
                 </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
-                    Capital %
-                  </label>
-                  <input
-                    type="text"
-                    value={quickSignalDraft.capitalAllocationPct ?? DEFAULT_CRYPTO_CAPITAL_PCT}
-                    onChange={(e) =>
-                      setQuickSignalDraft({
-                        ...quickSignalDraft,
-                        capitalAllocationPct: e.target.value,
-                      })
-                    }
-                    className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
-                    Execution Note
-                  </label>
-                  <input
-                    type="text"
-                    value={quickSignalDraft.executionNote ?? DEFAULT_CRYPTO_EXECUTION_NOTE}
-                    onChange={(e) =>
-                      setQuickSignalDraft({ ...quickSignalDraft, executionNote: e.target.value })
-                    }
-                    className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent text-neutral-950 dark:text-white"
-                  />
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {quickSignalDraft.chartImageUrl && (
               <div className="rounded-xl overflow-hidden border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-black">

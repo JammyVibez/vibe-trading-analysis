@@ -36,10 +36,12 @@ import {
   setStoredAiRouting,
 } from "./apiClient";
 import {
-  DEFAULT_CRYPTO_CAPITAL_PCT,
-  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  DEFAULT_SIGNAL_EXECUTION_NOTE,
+  buildDefaultBreakevenRule,
+  getDefaultCapitalPctForCategory,
   inferRecommendedLeverage,
   isCryptoSignalCategory,
+  resolveSignalCategory,
 } from "../shared/cryptoSignalFormat";
 import { AcademyView } from "./components/AcademyView";
 import { AdminView } from "./components/AdminView";
@@ -1043,18 +1045,15 @@ export const App: React.FC = () => {
         ? "SELL"
         : "BUY";
     const symbol = (snap?.symbol || notif.symbol || "BTCUSDT").toUpperCase();
-    const category =
-      snap?.category ||
-      (/^(XAU|XAG|GOLD)/.test(symbol)
-        ? "Gold"
-        : /(USDT|BTC|ETH|SOL|BNB|XRP)/.test(symbol)
-          ? "Crypto"
-          : /^[A-Z]{6}$/.test(symbol)
-            ? "Forex"
-            : "Stocks");
+    const category = snap?.category || resolveSignalCategory(undefined, symbol);
     const rrNum = Number(snap?.riskRewardRatio ?? notif.riskRewardRatio);
     const isCrypto = isCryptoSignalCategory(category, symbol);
     const conf = snap?.confidenceScore ?? notif.confidenceScore ?? 82;
+    const entryZone =
+      snap?.entryZone ||
+      notif.entryZone ||
+      (isCrypto ? "Market Price" : "Market Execution");
+    const takeProfit1 = snap?.takeProfit1 || notif.takeProfit || "Target 1";
 
     setRadarComposerDraft({
       key: Date.now(),
@@ -1065,25 +1064,32 @@ export const App: React.FC = () => {
         timeframe: snap?.timeframe || notif.timeframe || "15m",
         tier: "premium",
         confidenceScore: conf,
-        entryZone: snap?.entryZone || notif.entryZone || (isCrypto ? "Market Price" : "Market / Zone"),
+        entryZone,
         stopLoss: snap?.stopLoss || notif.stopLoss || "Defined Invalidation",
-        takeProfit1: snap?.takeProfit1 || notif.takeProfit || "Target 1",
+        takeProfit1,
         takeProfit2: snap?.takeProfit2 || "",
         takeProfit3: snap?.takeProfit3 || "",
         leverage: isCrypto
           ? snap?.leverage ||
             notif.leverage ||
             inferRecommendedLeverage({
-              entry: snap?.entryZone || notif.entryZone,
+              category,
+              symbol,
+              entry: entryZone,
               stopLoss: snap?.stopLoss || notif.stopLoss,
             })
           : undefined,
-        capitalAllocationPct: isCrypto
-          ? snap?.capitalAllocationPct || notif.capitalAllocationPct || DEFAULT_CRYPTO_CAPITAL_PCT
+        breakevenRule: !isCrypto
+          ? snap?.breakevenRule ||
+            notif.breakevenRule ||
+            buildDefaultBreakevenRule(entryZone, takeProfit1)
           : undefined,
-        executionNote: isCrypto
-          ? snap?.executionNote || notif.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE
-          : undefined,
+        capitalAllocationPct:
+          snap?.capitalAllocationPct ||
+          notif.capitalAllocationPct ||
+          getDefaultCapitalPctForCategory(category, symbol),
+        executionNote:
+          snap?.executionNote || notif.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
         estimatedDuration: snap?.estimatedDuration || "1–4 hours",
         isLongTermSetup: Boolean(snap?.isLongTermSetup),
         riskRewardRatio: Number.isFinite(rrNum) && rrNum > 0 ? `1:${rrNum.toFixed(1)}` : "1:2.5",

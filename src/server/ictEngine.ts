@@ -1471,12 +1471,35 @@ export function getInstrumentSpecs(instrument: NormalizedInstrument, entryPrice:
   }
   if (instrument.assetClass === "commodity") {
     const isGold = instrument.display === "XAUUSD";
+    const isOil = instrument.display === "USOIL" || instrument.display === "UKOIL";
+    const isGas = instrument.display === "NGAS";
     return {
       assetClass: "commodity",
-      contractSize: isGold ? 100 : 5000,
-      pipSize: isGold ? 0.1 : 0.01,
-      unitLabel: isGold ? "lots (100 oz)" : "lots",
+      contractSize: isGold ? 100 : isOil ? 1000 : isGas ? 10000 : 5000,
+      pipSize: isGold ? 0.1 : isGas ? 0.001 : 0.01,
+      unitLabel: isGold ? "lots (100 oz)" : isOil ? "lots (1k bbl)" : "lots",
       estimatedSpreadBps: 3.0,
+      commissionPerRoundTurnPct: 0.01,
+    };
+  }
+  if (instrument.assetClass === "index") {
+    const isDxy = instrument.display === "DXY" || instrument.display === "VIX";
+    return {
+      assetClass: "index",
+      contractSize: 1,
+      pipSize: isDxy ? 0.01 : 1,
+      unitLabel: "contracts (CFD)",
+      estimatedSpreadBps: 1.8,
+      commissionPerRoundTurnPct: 0.01,
+    };
+  }
+  if (instrument.assetClass === "bond") {
+    return {
+      assetClass: "bond",
+      contractSize: 1,
+      pipSize: entryPrice >= 20 ? 0.01 : 0.001,
+      unitLabel: "contracts / shares",
+      estimatedSpreadBps: 2.0,
       commissionPerRoundTurnPct: 0.01,
     };
   }
@@ -1491,7 +1514,7 @@ export function getInstrumentSpecs(instrument: NormalizedInstrument, entryPrice:
       commissionPerRoundTurnPct: 0.1,
     };
   }
-  // equity / index
+  // equity
   return {
     assetClass: "equity",
     contractSize: 1,

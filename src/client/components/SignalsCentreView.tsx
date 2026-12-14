@@ -14,12 +14,20 @@ import {
   TrendingUp,
 } from "lucide-react";
 import {
-  DEFAULT_CRYPTO_EXECUTION_NOTE,
+  DEFAULT_SIGNAL_EXECUTION_NOTE,
+  SIGNAL_CATEGORIES,
+  buildDefaultBreakevenRule,
+  formatBreakevenLine,
   formatCapitalAllocationLine,
-  formatCryptoCallText,
-  formatCryptoDirectionLabel,
-  formatCryptoPairSpacedSlash,
+  formatEntryPointLabel,
+  formatRiskAllocationLine,
+  formatSignalCallText,
+  formatSignalDirectionLabel,
+  formatSignalSymbolDisplay,
+  getDefaultCapitalPctForCategory,
+  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
+  isStructuredSignalCategory,
   normalizeLeverageLabel,
 } from "../../shared/cryptoSignalFormat";
 import { apiRequest } from "../apiClient";
@@ -31,15 +39,20 @@ interface SignalsCentreViewProps {
   onNavigate: (tab: PlatformViewTab) => void;
 }
 
-const CATEGORIES = ["All", "Crypto", "Forex", "Gold", "Stocks", "Indices"] as const;
+const CATEGORIES = ["All", ...SIGNAL_CATEGORIES] as const;
 
 function buildTradeTicketText(sig: PublicSignalView): string {
-  if (!sig.locked && isCryptoSignalCategory(sig.category, sig.symbol)) {
-    return formatCryptoCallText({
+  if (!sig.locked && isStructuredSignalCategory(sig.category, sig.symbol)) {
+    const isCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
+    return formatSignalCallText({
       direction: sig.direction === "SELL" ? "SELL" : "BUY",
       symbol: sig.symbol,
-      entryZone: sig.entryZone,
-      leverage: sig.leverage,
+      category: sig.category,
+      entryZone: formatEntryPointLabel(sig.entryZone, isCrypto),
+      leverage: isCrypto ? sig.leverage : undefined,
+      breakevenRule: isCrypto
+        ? undefined
+        : sig.breakevenRule || buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1),
       takeProfit1: sig.takeProfit1,
       takeProfit2: sig.takeProfit2,
       takeProfit3: sig.takeProfit3,
@@ -299,11 +312,23 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
             {filtered.map((sig) => {
               const isSelected = activeSignal?.id === sig.id;
               const isBuy = sig.direction === "BUY";
+              const isStructured = isStructuredSignalCategory(sig.category, sig.symbol);
               const isCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
-              const displaySymbol = isCrypto ? formatCryptoPairSpacedSlash(sig.symbol) : sig.symbol;
-              const displayDirection = isCrypto
-                ? formatCryptoDirectionLabel(sig.direction)
-                : sig.direction;
+              const displaySymbol = formatSignalSymbolDisplay(sig.symbol, sig.category);
+              const displayDirection = formatSignalDirectionLabel(
+                sig.direction,
+                sig.category,
+                sig.symbol
+              );
+              const defaultLev = getDefaultLeverageForCategory(sig.category, sig.symbol);
+              const defaultCap = getDefaultCapitalPctForCategory(sig.category, sig.symbol);
+              const entryDisplay = formatEntryPointLabel(sig.entryZone, isCrypto);
+              const breakevenDisplay = !isCrypto
+                ? formatBreakevenLine(sig.breakevenRule, entryDisplay, sig.takeProfit1).replace(
+                    /^BE:\s*/i,
+                    ""
+                  )
+                : "";
               const teachingCopy =
                 sig.educationalExplanation ||
                 sig.marketContext ||
@@ -429,13 +454,15 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                       </div>
                     </div>
                   ) : (
-                    /* Unlocked Signal Ticket: Crypto Structured Call or Execution Matrix */
+                    /* Unlocked Signal Ticket: Structured Multi-Asset Call or Execution Matrix */
                     <div className="space-y-3.5">
-                      {isCrypto ? (
+                      {isStructured ? (
                         <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden">
                           <div className="px-3 py-2 bg-[#F7F8FA] dark:bg-[#11151B] border-b border-[#E4E7EC] dark:border-[#1E242E] flex items-center justify-between gap-2">
                             <span className="text-[11px] font-mono font-semibold text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
-                              {displayDirection} · Leverage: {normalizeLeverageLabel(sig.leverage)}
+                              {isCrypto
+                                ? `${displayDirection} · Leverage: ${normalizeLeverageLabel(sig.leverage, defaultLev)}`
+                                : `${displayDirection} · ${formatRiskAllocationLine(sig.capitalAllocationPct, defaultCap)}`}
                               {sig.riskRewardRatio ? ` · ${sig.riskRewardRatio} R:R` : ""}
                             </span>
                             <button
@@ -466,24 +493,30 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                           <div className="divide-y divide-[#E4E7EC] dark:divide-[#1E242E] bg-white dark:bg-[#0D1015] text-xs font-mono tabular-nums">
                             <div className="px-3 py-2 flex items-center justify-between gap-2">
                               <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
-                                Entry
+                                {isCrypto ? "Entry" : "Entry Point"}
                               </span>
                               <div className="flex items-center gap-2 min-w-0">
                                 <span className="font-bold text-[#111318] dark:text-white truncate">
-                                  {sig.entryZone || "Market Price"}
+                                  {entryDisplay}
                                 </span>
-                                {renderCopyButton(`entry-${sig.id}`, sig.entryZone || "Market Price", "Entry")}
+                                {renderCopyButton(
+                                  `entry-${sig.id}`,
+                                  entryDisplay,
+                                  isCrypto ? "Entry" : "Entry Point"
+                                )}
                               </div>
                             </div>
 
-                            <div className="px-3 py-2 flex items-center justify-between gap-2">
-                              <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
-                                Leverage
-                              </span>
-                              <span className="font-bold text-[#111318] dark:text-white">
-                                {normalizeLeverageLabel(sig.leverage)}
-                              </span>
-                            </div>
+                            {isCrypto && (
+                              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                                <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                  Leverage
+                                </span>
+                                <span className="font-bold text-[#111318] dark:text-white">
+                                  {normalizeLeverageLabel(sig.leverage, defaultLev)}
+                                </span>
+                              </div>
+                            )}
 
                             <div className="px-3 py-2 flex items-center justify-between gap-2">
                               <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
@@ -537,12 +570,43 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                               </div>
                             </div>
 
+                            {!isCrypto && (
+                              <div className="px-3 py-2 flex items-center justify-between gap-2.5">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="font-sans text-[10px] uppercase tracking-wider text-[#5A6270] dark:text-[#8E96A4]">
+                                    BE Logic
+                                  </div>
+                                  <div className="font-sans font-semibold text-[#0B847A] dark:text-[#17C6B8] leading-snug break-words">
+                                    {breakevenDisplay}
+                                  </div>
+                                </div>
+                                {renderCopyButton(
+                                  `be-${sig.id}`,
+                                  `BE: ${breakevenDisplay}`,
+                                  "BE Rule"
+                                )}
+                              </div>
+                            )}
+
+                            {sig.estimatedDuration && (
+                              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                                <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
+                                  Est. Duration
+                                </span>
+                                <span className="font-sans font-semibold text-[#111318] dark:text-white">
+                                  {sig.estimatedDuration}
+                                </span>
+                              </div>
+                            )}
+
                             <div className="px-3 py-2 bg-[#F7F8FA]/70 dark:bg-[#11151B]/70 font-sans text-[11px] flex flex-wrap items-center justify-between gap-2">
                               <span className="font-semibold text-[#111318] dark:text-white">
-                                {formatCapitalAllocationLine(sig.capitalAllocationPct)}
+                                {isCrypto
+                                  ? formatCapitalAllocationLine(sig.capitalAllocationPct, defaultCap)
+                                  : formatRiskAllocationLine(sig.capitalAllocationPct, defaultCap)}
                               </span>
                               <span className="text-[#5A6270] dark:text-[#8E96A4]">
-                                {sig.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE}
+                                {sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE}
                               </span>
                             </div>
                           </div>
@@ -738,9 +802,13 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                     />
                   </div>
                   <h3 className="text-xl font-display font-bold text-[#111318] dark:text-white mt-1">
-                    {isCryptoSignalCategory(activeSignal.category, activeSignal.symbol)
-                      ? `${formatCryptoPairSpacedSlash(activeSignal.symbol)} (${formatCryptoDirectionLabel(activeSignal.direction)} · ${activeSignal.timeframe.toUpperCase()})`
-                      : `${activeSignal.symbol} (${activeSignal.direction} · ${activeSignal.timeframe.toUpperCase()})`}
+                    {formatSignalSymbolDisplay(activeSignal.symbol, activeSignal.category)} (
+                    {formatSignalDirectionLabel(
+                      activeSignal.direction,
+                      activeSignal.category,
+                      activeSignal.symbol
+                    )}{" "}
+                    · {activeSignal.timeframe.toUpperCase()})
                   </h3>
                 </div>
                 <button
@@ -755,38 +823,80 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
               {/* Compact Copy Ticket Row */}
               <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] bg-[#F7F8FA] dark:bg-[#11151B] p-3 flex items-center justify-between gap-3 text-xs">
                 <div className="font-mono tabular-nums space-y-0.5 min-w-0">
-                  <div className="truncate">
-                    <span className="text-[#5A6270] dark:text-[#8E96A4]">Entry:</span>{" "}
-                    <strong className="text-[#111318] dark:text-white">
-                      {activeSignal.entryZone}
-                    </strong>
-                    {isCryptoSignalCategory(activeSignal.category, activeSignal.symbol) && (
+                  {(() => {
+                    const activeIsCrypto = isCryptoSignalCategory(
+                      activeSignal.category,
+                      activeSignal.symbol
+                    );
+                    const activeEntryDisplay = formatEntryPointLabel(
+                      activeSignal.entryZone,
+                      activeIsCrypto
+                    );
+                    const activeDefaultCap = getDefaultCapitalPctForCategory(
+                      activeSignal.category,
+                      activeSignal.symbol
+                    );
+                    return (
                       <>
-                        {" "}· <span className="text-[#5A6270] dark:text-[#8E96A4]">Leverage:</span>{" "}
-                        <strong className="text-[#111318] dark:text-white">
-                          {normalizeLeverageLabel(activeSignal.leverage)}
-                        </strong>
+                        <div className="truncate">
+                          <span className="text-[#5A6270] dark:text-[#8E96A4]">
+                            {activeIsCrypto ? "Entry:" : "Entry Point:"}
+                          </span>{" "}
+                          <strong className="text-[#111318] dark:text-white">
+                            {activeEntryDisplay}
+                          </strong>
+                          {activeIsCrypto && (
+                            <>
+                              {" "}·{" "}
+                              <span className="text-[#5A6270] dark:text-[#8E96A4]">Leverage:</span>{" "}
+                              <strong className="text-[#111318] dark:text-white">
+                                {normalizeLeverageLabel(
+                                  activeSignal.leverage,
+                                  getDefaultLeverageForCategory(
+                                    activeSignal.category,
+                                    activeSignal.symbol
+                                  )
+                                )}
+                              </strong>
+                            </>
+                          )}
+                        </div>
+                        <div className="truncate">
+                          <span className="text-[#5A6270] dark:text-[#8E96A4]">SL:</span>{" "}
+                          <strong className="text-[#DC2626] dark:text-[#EF4444]">
+                            {activeSignal.stopLoss}
+                          </strong>{" "}
+                          · <span className="text-[#5A6270] dark:text-[#8E96A4]">TP:</span>{" "}
+                          <strong className="text-[#16A34A] dark:text-[#22C55E]">
+                            {activeSignal.takeProfit1}
+                            {activeSignal.takeProfit2 ? ` / ${activeSignal.takeProfit2}` : ""}
+                            {activeSignal.takeProfit3 ? ` / ${activeSignal.takeProfit3}` : ""}
+                          </strong>
+                        </div>
+                        {!activeIsCrypto && (
+                          <div className="font-sans text-[11px] text-[#0B847A] dark:text-[#17C6B8] font-medium truncate">
+                            {formatBreakevenLine(
+                              activeSignal.breakevenRule,
+                              activeEntryDisplay,
+                              activeSignal.takeProfit1
+                            )}
+                          </div>
+                        )}
+                        <div className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4] leading-snug">
+                          {activeIsCrypto
+                            ? formatCapitalAllocationLine(
+                                activeSignal.capitalAllocationPct,
+                                activeDefaultCap
+                              )
+                            : formatRiskAllocationLine(
+                                activeSignal.capitalAllocationPct,
+                                activeDefaultCap
+                              )}{" "}
+                          · {activeSignal.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE}
+                        </div>
                       </>
-                    )}
-                  </div>
-                  <div className="truncate">
-                    <span className="text-[#5A6270] dark:text-[#8E96A4]">SL:</span>{" "}
-                    <strong className="text-[#DC2626] dark:text-[#EF4444]">
-                      {activeSignal.stopLoss}
-                    </strong>{" "}
-                    · <span className="text-[#5A6270] dark:text-[#8E96A4]">TP:</span>{" "}
-                    <strong className="text-[#16A34A] dark:text-[#22C55E]">
-                      {activeSignal.takeProfit1}
-                      {activeSignal.takeProfit2 ? ` / ${activeSignal.takeProfit2}` : ""}
-                      {activeSignal.takeProfit3 ? ` / ${activeSignal.takeProfit3}` : ""}
-                    </strong>
-                  </div>
-                  {isCryptoSignalCategory(activeSignal.category, activeSignal.symbol) && (
-                    <div className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4] leading-snug">
-                      {formatCapitalAllocationLine(activeSignal.capitalAllocationPct)} ·{" "}
-                      {activeSignal.executionNote || DEFAULT_CRYPTO_EXECUTION_NOTE}
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
                 <button
                   type="button"

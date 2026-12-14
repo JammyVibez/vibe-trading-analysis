@@ -1,7 +1,14 @@
 import { analyzeConfluence, ConfluenceReport } from "./confluence.js";
 import { fetchMarketOHLCV, normalizeTimeframe } from "./marketData.js";
 
-export type AssetWatchlistCategory = "crypto" | "stocks" | "forex" | "all";
+export type AssetWatchlistCategory =
+  | "crypto"
+  | "stocks"
+  | "forex"
+  | "indices"
+  | "commodities"
+  | "bonds"
+  | "all";
 
 export interface WatchlistScanItem {
   symbol: string;
@@ -26,6 +33,9 @@ const WATCHLISTS: Record<Exclude<AssetWatchlistCategory, "all">, string[]> = {
   crypto: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "LINKUSDT", "DOGEUSDT"],
   stocks: ["SPY", "QQQ", "NVDA", "AAPL", "MSFT", "TSLA", "META", "AMD"],
   forex: ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"],
+  indices: ["US30", "NAS100", "SPX500", "GER40", "UK100", "JP225"],
+  commodities: ["XAUUSD", "XAGUSD", "USOIL", "UKOIL", "NGAS", "COPPER"],
+  bonds: ["US10Y", "US30Y", "TLT", "IEF", "ZB", "ZN"],
 };
 
 function scoreConfluence(r: ConfluenceReport): number {
@@ -64,7 +74,14 @@ export async function scanMarketWatchlist(
   const tf = normalizeTimeframe(timeframeInput);
   const symbols =
     category === "all"
-      ? [...WATCHLISTS.crypto.slice(0, 5), ...WATCHLISTS.stocks.slice(0, 5), ...WATCHLISTS.forex.slice(0, 2)]
+      ? [
+          ...WATCHLISTS.crypto.slice(0, 3),
+          ...WATCHLISTS.indices.slice(0, 3),
+          ...WATCHLISTS.commodities.slice(0, 2),
+          ...WATCHLISTS.bonds.slice(0, 2),
+          ...WATCHLISTS.forex.slice(0, 2),
+          ...WATCHLISTS.stocks.slice(0, 2),
+        ]
       : WATCHLISTS[category] || WATCHLISTS.crypto;
 
   const settled = await Promise.allSettled(
