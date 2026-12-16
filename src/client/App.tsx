@@ -38,8 +38,6 @@ import {
 import {
   DEFAULT_SIGNAL_EXECUTION_NOTE,
   buildDefaultBreakevenRule,
-  getDefaultCapitalPctForCategory,
-  inferRecommendedLeverage,
   isCryptoSignalCategory,
   resolveSignalCategory,
 } from "../shared/cryptoSignalFormat";
@@ -947,7 +945,11 @@ export const App: React.FC = () => {
 
   const handlePublishRadarSignal = async (
     notifId: string,
-    payload?: { tier?: "free" | "premium"; direction?: "BUY" | "SELL" }
+    payload?: {
+      tier?: "free" | "premium";
+      direction?: "BUY" | "SELL";
+      publicationTrack?: "private_review" | "educational_breakdown" | "approved_signal";
+    }
   ): Promise<{ signalId: string; tier: "free" | "premium" }> => {
     const { ok, data } = await fetchJsonWithWarmup<{
       signal?: { id: string; tier: "free" | "premium" };
@@ -1048,7 +1050,7 @@ export const App: React.FC = () => {
     const category = snap?.category || resolveSignalCategory(undefined, symbol);
     const rrNum = Number(snap?.riskRewardRatio ?? notif.riskRewardRatio);
     const isCrypto = isCryptoSignalCategory(category, symbol);
-    const conf = snap?.confidenceScore ?? notif.confidenceScore ?? 82;
+    const conf = snap?.directionalConfidence ?? snap?.confidenceScore ?? notif.confidenceScore ?? 0;
     const entryZone =
       snap?.entryZone ||
       notif.entryZone ||
@@ -1064,46 +1066,41 @@ export const App: React.FC = () => {
         timeframe: snap?.timeframe || notif.timeframe || "15m",
         tier: "premium",
         confidenceScore: conf,
+        directionalConfidence: snap?.directionalConfidence ?? conf,
+        setupQuality: snap?.setupQuality,
+        institutionalGate: snap?.institutionalGate,
+        dataQuality: snap?.dataQuality,
+        dealingZone: snap?.dealingZone,
+        finalStatus: snap?.finalStatus,
+        publicationEligibility: snap?.publicationEligibility,
         entryZone,
         stopLoss: snap?.stopLoss || notif.stopLoss || "Defined Invalidation",
         takeProfit1,
         takeProfit2: snap?.takeProfit2 || "",
         takeProfit3: snap?.takeProfit3 || "",
-        leverage: isCrypto
-          ? snap?.leverage ||
-            notif.leverage ||
-            inferRecommendedLeverage({
-              category,
-              symbol,
-              entry: entryZone,
-              stopLoss: snap?.stopLoss || notif.stopLoss,
-            })
-          : undefined,
+        leverage: isCrypto ? snap?.leverage || notif.leverage || undefined : undefined,
         breakevenRule: !isCrypto
           ? snap?.breakevenRule ||
             notif.breakevenRule ||
             buildDefaultBreakevenRule(entryZone, takeProfit1)
           : undefined,
-        capitalAllocationPct:
-          snap?.capitalAllocationPct ||
-          notif.capitalAllocationPct ||
-          getDefaultCapitalPctForCategory(category, symbol),
+        capitalAllocationPct: snap?.capitalAllocationPct || notif.capitalAllocationPct || undefined,
         executionNote:
           snap?.executionNote || notif.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
         estimatedDuration: snap?.estimatedDuration || "1–4 hours",
         isLongTermSetup: Boolean(snap?.isLongTermSetup),
-        riskRewardRatio: Number.isFinite(rrNum) && rrNum > 0 ? `1:${rrNum.toFixed(1)}` : "1:2.5",
+        riskRewardRatio: Number.isFinite(rrNum) && rrNum > 0 ? `1:${rrNum.toFixed(1)}` : "",
         invalidationLevel: snap?.invalidationLevel || snap?.stopLoss || notif.stopLoss || "Structure invalidation",
         previewSummary: snap?.aiHeadline || notif.title,
         marketContext: snap
-          ? `${snap.setupType} · HTF (${snap.htfTimeframe}) ${snap.htfBias} · ${snap.currentZone} zone`
+          ? `${snap.setupType} · HTF (${snap.htfTimeframe}) ${snap.htfBias} · Spot: ${snap.dealingZone?.currentPriceLocation ?? snap.currentZone}${snap.dealingZone?.proposedZoneLocation ? ` / Zone: ${snap.dealingZone.proposedZoneLocation}` : ""}`
           : notif.message,
         educationalExplanation: snap?.aiReasoning || notif.aiReasoning || notif.message,
         ictSmcEvidence: snap
           ? [...snap.supportingConcepts.slice(0, 4), ...snap.reasonsFor.slice(0, 2)]
           : [],
         chartImageUrl: snap?.chartImageUrl || notif.chartImageUrl || undefined,
-        wasWaitOrNoTrade: rawAction === "WAIT",
+        wasWaitOrNoTrade: rawAction === "WAIT" || (snap?.finalStatus !== undefined && snap.finalStatus !== "QUALIFIED"),
         sourceLabel: "Admin Radar Scan",
       },
     });

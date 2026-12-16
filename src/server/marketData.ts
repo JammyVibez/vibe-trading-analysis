@@ -24,6 +24,7 @@ export type MarketDataFreshness =
   | "live_ws"
   | "live_rest"
   | "delayed"
+  | "stale"
   | "historical_cache"
   | "unavailable";
 
@@ -46,6 +47,7 @@ export interface MarketFeedStatus {
   dataFreshness: MarketDataFreshness;
   lastUpdatedAt: string;
   wsSupported: boolean;
+  incompleteAggregatedBars?: number;
   warning?: string;
 }
 
@@ -518,11 +520,28 @@ function formatBarDate(ms: number, tf: Timeframe): string {
   return tf === "1d" || tf === "1w" || tf === "1M" ? iso.slice(0, 10) : iso.slice(0, 16).replace("T", " ");
 }
 
-function dedupeSortBars(bars: OHLCVBar[]): OHLCVBar[] {
+export function dedupeSortBars(bars: OHLCVBar[]): OHLCVBar[] {
   const byTime = new Map<number, OHLCVBar>();
   for (const b of bars) {
-    if (Number.isFinite(b.time) && Number.isFinite(b.close)) {
-      byTime.set(b.time, b);
+    const valid =
+      Number.isFinite(b.time) &&
+      b.time > 0 &&
+      Number.isFinite(b.open) &&
+      Number.isFinite(b.high) &&
+      Number.isFinite(b.low) &&
+      Number.isFinite(b.close) &&
+      b.open > 0 &&
+      b.high > 0 &&
+      b.low > 0 &&
+      b.close > 0 &&
+      b.high >= b.low &&
+      b.high >= Math.max(b.open, b.close) - 1e-12 &&
+      b.low <= Math.min(b.open, b.close) + 1e-12;
+    if (valid) {
+      byTime.set(b.time, {
+        ...b,
+        volume: Number.isFinite(b.volume) && b.volume >= 0 ? b.volume : 0,
+      });
     }
   }
   return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
@@ -739,37 +758,67 @@ async function fetchGateKlines(
   return { source: "Gate.io", bars: dedupeSortBars(bars) };
 }
 
-function aggregateHourlyTo4h(hourly: OHLCVBar[]): OHLCVBar[] {
-  const buckets = new Map<number, OHLCVBar>();
+export function aggregateHourlyTo4hWithMeta(hourly: OHLCVBar[]): {
+  bars: OHLCVBar[];
+  incompleteBuckets: number;
+} {
+  const cleanHourly = dedupeSortBars(hourly);
+  const buckets = new Map<number, { bar: OHLCVBar; count: number }>();
   const fourHoursMs = 4 * 3600_000;
-  for (const bar of hourly) {
+  for (const bar of cleanHourly) {
     const bucket = Math.floor(bar.time / fourHoursMs) * fourHoursMs;
     const existing = buckets.get(bucket);
     if (!existing) {
       buckets.set(bucket, {
-        time: bucket,
-        date: formatBarDate(bucket, "4h"),
-        open: bar.open,
-        high: bar.high,
-        low: bar.low,
-        close: bar.close,
-        volume: bar.volume,
+        count: 1,
+        bar: {
+          time: bucket,
+          date: formatBarDate(bucket, "4h"),
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume,
+        },
       });
     } else {
-      existing.high = Math.max(existing.high, bar.high);
-      existing.low = Math.min(existing.low, bar.low);
-      existing.close = bar.close;
-      existing.volume += bar.volume;
+      existing.count += 1;
+      existing.bar.high = Math.max(existing.bar.high, bar.high);
+      existing.bar.low = Math.min(existing.bar.low, bar.low);
+      existing.bar.close = bar.close;
+      existing.bar.volume += bar.volume;
     }
   }
-  return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
+  const sortedEntries = Array.from(buckets.values()).sort((a, b) => a.bar.time - b.bar.time);
+  let incompleteBuckets = 0;
+  for (let i = 0; i < sortedEntries.length; i++) {
+    // Allow only the actively forming tail candle to have < 4 hourly constituent bars without penalty
+    if (i < sortedEntries.length - 1 && sortedEntries[i].count < 4) {
+      incompleteBuckets += 1;
+    }
+  }
+  return {
+    bars: sortedEntries.map((e) => e.bar),
+    incompleteBuckets,
+  };
+}
+
+function aggregateHourlyTo4h(hourly: OHLCVBar[]): OHLCVBar[] {
+  return aggregateHourlyTo4hWithMeta(hourly).bars;
 }
 
 async function fetchYahooKlines(
   yahooSymbol: string,
   tf: Timeframe,
   limit = 260
-): Promise<{ source: string; bars: OHLCVBar[]; note?: string; marketTimeMs?: number; regularMarketPrice?: number }> {
+): Promise<{
+  source: string;
+  bars: OHLCVBar[];
+  note?: string;
+  marketTimeMs?: number;
+  regularMarketPrice?: number;
+  incompleteAggregatedBars?: number;
+}> {
   const extended = limit > 350;
   const configMap: Record<Timeframe, { interval: string; range: string; aggregate4h?: boolean }> = {
     "5m": { interval: "5m", range: extended ? "1mo" : "5d" },
@@ -827,15 +876,20 @@ async function fetchYahooKlines(
         ? Number(meta.regularMarketTime) * 1000
         : undefined;
       if (cfg.aggregate4h) {
+        const agg = aggregateHourlyTo4hWithMeta(bars);
         return {
           source: "Yahoo Finance (1H->4H aggregated)",
-          bars: aggregateHourlyTo4h(bars),
-          note: "4H bars aggregated from Yahoo Finance 1H series.",
+          bars: agg.bars,
+          incompleteAggregatedBars: agg.incompleteBuckets,
+          note:
+            agg.incompleteBuckets > 0
+              ? `4H bars aggregated from Yahoo Finance 1H series (${agg.incompleteBuckets} historical buckets had < 4 hourly bars).`
+              : "4H bars aggregated from Yahoo Finance 1H series.",
           marketTimeMs,
           regularMarketPrice,
         };
       }
-      return { source: "Yahoo Finance", bars, marketTimeMs, regularMarketPrice };
+      return { source: "Yahoo Finance", bars: dedupeSortBars(bars), marketTimeMs, regularMarketPrice };
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
     }
@@ -1146,22 +1200,54 @@ export async function fetchMarketOHLCV(
     );
   }
 
-  const trimmed = res.bars.slice(-limit);
+  const trimmed = dedupeSortBars(res.bars).slice(-limit);
+  const incompleteAggregatedBars = Number((res as any).incompleteAggregatedBars || 0);
   const isYahoo = res.source.toLowerCase().includes("yahoo");
   const yahooFresh = Boolean(isYahoo && res.marketTimeMs && Date.now() - res.marketTimeMs < 120_000);
+  const lastBarMs = trimmed[trimmed.length - 1]?.time ?? 0;
+  const maxStaleByTfMs: Record<Timeframe, number> = {
+    "5m": 60 * 60_000,
+    "15m": 2 * 3_600_000,
+    "30m": 4 * 3_600_000,
+    "1h": 8 * 3_600_000,
+    "4h": 24 * 3_600_000,
+    "1d": 7 * 24 * 3_600_000,
+    "1w": 21 * 24 * 3_600_000,
+    "1M": 90 * 24 * 3_600_000,
+  };
+  const barAgeMs = lastBarMs > 0 ? Date.now() - lastBarMs : Number.POSITIVE_INFINITY;
+  const isStale = barAgeMs > (maxStaleByTfMs[tf] ?? 12 * 3_600_000);
+  const computedFreshness: MarketDataFreshness = isStale
+    ? "stale"
+    : isYahoo
+      ? yahooFresh
+        ? "live_rest"
+        : "delayed"
+      : "live_rest";
+  const combinedWarning = [
+    providerWarning,
+    isStale ? `Latest ${tf.toUpperCase()} candle is stale (${Math.round(barAgeMs / 60_000)}m old).` : undefined,
+    incompleteAggregatedBars > 0
+      ? `${incompleteAggregatedBars} historical 4H buckets had fewer than 4 constituent 1H candles.`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   const support = getProviderSupportForSymbol(rawSymbol);
   const out: MarketDataResult = {
     instrument,
     timeframe: tf,
     source: res.source,
     bars: trimmed,
-    note: providerWarning || res.note,
+    note: combinedWarning || res.note,
     feedStatus: {
       provider: res.source,
-      dataFreshness: isYahoo ? (yahooFresh ? "live_rest" : "delayed") : "live_rest",
+      dataFreshness: computedFreshness,
       lastUpdatedAt: new Date().toISOString(),
       wsSupported: support.wsSupported,
-      warning: providerWarning,
+      incompleteAggregatedBars,
+      warning: combinedWarning || undefined,
     },
   };
   cache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, data: out });

@@ -23,11 +23,10 @@ import { buildVerifiedAnnotatedChartSvg } from "./annotatedChartBuilder.js";
 import {
   DEFAULT_SIGNAL_EXECUTION_NOTE,
   buildDefaultBreakevenRule,
-  getDefaultCapitalPctForCategory,
-  inferRecommendedLeverage,
   isCryptoSignalCategory,
   resolveSignalCategory,
 } from "../shared/cryptoSignalFormat.js";
+import { SCORING_METHODOLOGY } from "./analysisQualification.js";
 
 const MARKET_UNIVERSE: Record<
   "crypto" | "forex" | "indices" | "commodities" | "bonds" | "stocks",
@@ -47,6 +46,7 @@ export interface RadarScanSummary {
   scannedPairs: number;
   qualifiedCount: number;
   notificationsCreated: TradeNotification[];
+  scannedAnalyses?: RadarScannedAnalysisSnapshot[];
   aiReviewed: boolean;
   aiProviderLabel?: string;
   headline: string;
@@ -91,30 +91,25 @@ export function buildRadarSnapshotFromReport(
   }
 ): RadarScannedAnalysisSnapshot {
   const s = report.setup;
+  const finalStatus = report.finalStatus;
+  const isQualified = finalStatus ? finalStatus === "QUALIFIED" : true;
   const entryText =
     s.entryZone.low && s.entryZone.high
       ? `${formatPriceClean(s.entryZone.low)} – ${formatPriceClean(s.entryZone.high)}`
       : formatPriceClean(report.lastPrice);
-  const resolvedAction =
+  const rawAction =
     opts?.actionOverride ??
     (s.action === "BUY" || s.action === "SELL" ? s.action : "WAIT");
+  // Deterministic enforcement: non-QUALIFIED reports cannot emit BUY/SELL actionable calls
+  const resolvedAction: "BUY" | "SELL" | "WAIT" = isQualified ? rawAction : "WAIT";
   const resolvedBias =
     opts?.biasOverride ??
     (s.marketDirection !== "Neutral" ? s.marketDirection : report.quant.quantBias);
   const category = inferSignalCategoryFromSymbol(report.symbol);
   const isCrypto = isCryptoSignalCategory(category, report.symbol);
-  const leverage = isCrypto
-    ? inferRecommendedLeverage({
-        category,
-        symbol: report.symbol,
-        entry: s.entryZone.triggerPrice ?? report.lastPrice,
-        stopLoss: s.stopLoss,
-      })
-    : undefined;
   const breakevenRule = !isCrypto
     ? buildDefaultBreakevenRule(entryText, formatPriceClean(s.takeProfit1))
     : undefined;
-  const capitalAllocationPct = getDefaultCapitalPctForCategory(category, report.symbol);
   const executionNote = DEFAULT_SIGNAL_EXECUTION_NOTE;
   const chartBuild = buildVerifiedAnnotatedChartSvg({
     symbol: report.symbol,
@@ -135,6 +130,11 @@ export function buildRadarSnapshotFromReport(
     dataFreshness: report.feedStatus?.dataFreshness || "live_rest",
   });
 
+  const dirConf = Math.max(
+    0,
+    Math.min(100, Math.round(report.directionalConfidence ?? s.directionalConfidence ?? s.confidenceScore))
+  );
+
   return {
     symbol: report.symbol.toUpperCase(),
     timeframe: report.timeframe,
@@ -145,7 +145,15 @@ export function buildRadarSnapshotFromReport(
     bias: resolvedBias,
     action: resolvedAction,
     setupType: s.setupType,
-    confidenceScore: Math.max(0, Math.min(100, Math.round(s.confidenceScore))),
+    confidenceScore: dirConf,
+    directionalConfidence: dirConf,
+    setupQuality: report.setupQuality ?? s.setupQuality,
+    institutionalGate: report.institutionalGate ?? s.institutionalGate,
+    dataQuality: report.dataQuality ?? s.dataQuality,
+    dealingZone: report.dealingZone ?? s.dealingZone,
+    finalStatus: finalStatus ?? s.finalStatus,
+    publicationEligibility: report.publicationEligibility ?? s.publicationEligibility,
+    scoringMethodology: report.scoringMethodology ?? SCORING_METHODOLOGY,
     htfBias: report.htfBias,
     htfTimeframe: report.htfTimeframe,
     dailyBias: report.dailyBias,
@@ -164,9 +172,9 @@ export function buildRadarSnapshotFromReport(
     takeProfit1: formatPriceClean(s.takeProfit1),
     takeProfit2: s.takeProfit2 != null ? formatPriceClean(s.takeProfit2) : undefined,
     takeProfit3: s.takeProfit3 != null ? formatPriceClean(s.takeProfit3) : undefined,
-    leverage,
+    leverage: undefined,
     breakevenRule,
-    capitalAllocationPct,
+    capitalAllocationPct: undefined,
     executionNote,
     chartImageUrl: chartBuild.available && chartBuild.svgDataUrl ? chartBuild.svgDataUrl : undefined,
     riskRewardRatio: s.riskRewardRatio ?? undefined,
@@ -259,32 +267,42 @@ function resolveCandidatePairs(markets: string[], timeframes: string[]): Array<{
 
 interface CandidateSetup {
   report: IctAnalysisReport;
-  direction: "Bullish" | "Bearish";
+  direction: "Bullish" | "Bearish" | "Neutral";
   action: "BUY" | "SELL" | "WAIT";
   kind: "trade_signal" | "market_opportunity";
   score: number;
   summaryLine: string;
+  isPrivateReviewOnly?: boolean;
 }
 
 function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: number): CandidateSetup | null {
   const effectiveMin = Math.max(80, minConfidence || 80);
   const s = report.setup;
   const q = report.quant;
-  const direction =
+  const status = report.finalStatus ?? (s.action === "BUY" || s.action === "SELL" ? "QUALIFIED" : "REJECTED");
+  const dirConf = report.directionalConfidence ?? s.directionalConfidence ?? s.confidenceScore;
+  const setupQual = report.setupQuality ?? s.setupQuality ?? s.confidenceScore;
+  const gatePassed = report.institutionalGate ? report.institutionalGate.passed : true;
+  const tradableData = report.dataQuality ? report.dataQuality.isTradableData : true;
+
+  const direction: "Bullish" | "Bearish" | "Neutral" =
     s.marketDirection !== "Neutral"
       ? s.marketDirection
       : q.quantBias !== "Neutral"
         ? q.quantBias
         : report.htfBias !== "Neutral"
           ? report.htfBias
-          : null;
+          : "Neutral";
 
-  if (!direction) return null;
-
-  // Case 1: Explicit actionable BUY or SELL setup meeting strict 80%+ institutional threshold
+  // Case 1: Strictly QUALIFIED deterministic gate + tradable data + BUY/SELL + R:R >= 2.0
   if (
+    tradableData &&
+    status === "QUALIFIED" &&
+    gatePassed &&
     (s.action === "BUY" || s.action === "SELL") &&
-    s.confidenceScore >= effectiveMin &&
+    direction !== "Neutral" &&
+    dirConf >= effectiveMin &&
+    setupQual >= 75 &&
     (s.riskRewardRatio ?? 0) >= 2.0 &&
     !q.indicators.overextended
   ) {
@@ -293,31 +311,52 @@ function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: num
       direction,
       action: s.action,
       kind: "trade_signal",
-      score: s.confidenceScore + (s.riskRewardRatio && s.riskRewardRatio >= 2.5 ? 6 : 0),
-      summaryLine: `${report.symbol} ${report.timeframe} ${s.action} (${s.confidenceScore}%): ${s.setupType} at ${formatPriceClean(report.lastPrice)}`,
+      score: Math.round((dirConf + setupQual) / 2) + (s.riskRewardRatio && s.riskRewardRatio >= 2.5 ? 5 : 0),
+      summaryLine: `${report.symbol} ${report.timeframe} ${s.action} [QUALIFIED] (Dir ${dirConf} / Setup ${setupQual}): ${s.setupType} at ${formatPriceClean(report.lastPrice)}`,
     };
   }
 
-  // Case 2: High-conviction directional alignment watch (only when >= 80% and HTF + Quant + Structure agree)
-  const directionalScore =
-    s.confidenceScore >= effectiveMin &&
-    report.htfBias === direction &&
-    q.quantBias === direction &&
-    !q.indicators.overextended &&
-    report.quant.indicators.adx14.adx >= 20;
-
-  if (directionalScore) {
+  // Case 2: Valid data, structure/macro pending confirmation (AWAITING_CONFIRMATION) -> watch alert only
+  if (
+    tradableData &&
+    status === "AWAITING_CONFIRMATION" &&
+    direction !== "Neutral" &&
+    dirConf >= effectiveMin
+  ) {
     return {
       report,
       direction,
-      action: s.action === "BUY" || s.action === "SELL" ? s.action : "WAIT",
+      action: "WAIT",
       kind: "market_opportunity",
-      score: s.confidenceScore - 3,
-      summaryLine: `${report.symbol} ${report.timeframe} ${direction} high-conviction watch (${s.confidenceScore}%): ${report.marketStructure.latestEvent}`,
+      score: dirConf - 5,
+      summaryLine: `${report.symbol} ${report.timeframe} ${direction} [AWAITING_CONFIRMATION] (Dir ${dirConf} / Setup ${setupQual}): ${report.marketStructure.latestEvent}`,
     };
   }
 
   return null;
+}
+
+function buildPrivateReviewCandidate(report: IctAnalysisReport): CandidateSetup {
+  const s = report.setup;
+  const q = report.quant;
+  const status = report.finalStatus ?? "REJECTED";
+  const dirConf = report.directionalConfidence ?? s.directionalConfidence ?? s.confidenceScore;
+  const setupQual = report.setupQuality ?? s.setupQuality ?? 0;
+  const direction: "Bullish" | "Bearish" | "Neutral" =
+    s.marketDirection !== "Neutral"
+      ? s.marketDirection
+      : q.quantBias !== "Neutral"
+        ? q.quantBias
+        : report.htfBias;
+  return {
+    report,
+    direction,
+    action: "WAIT",
+    kind: "market_opportunity",
+    score: dirConf,
+    isPrivateReviewOnly: true,
+    summaryLine: `${report.symbol} ${report.timeframe} [${status}] (Dir ${dirConf} / Setup ${setupQual}): ${report.institutionalGate?.failedCriteria[0] || s.reasonsAgainst[0] || "Did not meet deterministic qualification rules."}`,
+  };
 }
 
 const AI_RADAR_DECISION_SCHEMA = {
@@ -456,18 +495,42 @@ export async function runAutonomousAiMarketScanForUser(
       }
     }
 
-    const candidates = analyzedReports
+    const nowIso = new Date().toISOString();
+    const scannedAnalyses: RadarScannedAnalysisSnapshot[] = analyzedReports.map((r) =>
+      buildRadarSnapshotFromReport(r, { scannedAt: nowIso })
+    );
+
+    const qualifiedCandidates = analyzedReports
       .map((r) => evaluateReportAsCandidate(r, Math.max(80, prefs.minConfidence || 80)))
       .filter((c): c is CandidateSetup => c !== null)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
 
+    // Preserve top informative rejected/data-error analyses for Admin private educational review on manual scans
+    const privateReviewCandidates: CandidateSetup[] =
+      options?.manual === true
+        ? analyzedReports
+            .filter(
+              (r) =>
+                !qualifiedCandidates.some(
+                  (qc) => qc.report.symbol === r.symbol && qc.report.timeframe === r.timeframe
+                )
+            )
+            .map((r) => buildPrivateReviewCandidate(r))
+            .sort((a, b) => b.score - a.score)
+            .slice(0, qualifiedCandidates.length === 0 ? 2 : 1)
+        : [];
+
+    const candidates = [...qualifiedCandidates, ...privateReviewCandidates];
+    const aiReviewTargets = qualifiedCandidates.filter((c) => !c.isPrivateReviewOnly);
+
     let aiReviewed = false;
     let aiProviderLabel: string | undefined;
+    const trueQualifiedCount = qualifiedCandidates.filter((c) => c.kind === "trade_signal").length;
     let marketOverview =
-      candidates.length > 0
-        ? `Scanned ${analyzedReports.length} live charts; detected ${candidates.length} 80%+ institutional setup(s).`
-        : `Scanned ${analyzedReports.length} live charts; NO TRADE — no pairs met strict ${Math.max(80, prefs.minConfidence || 80)}%+ confluence.`;
+      trueQualifiedCount > 0
+        ? `Scanned ${analyzedReports.length} live charts; ${trueQualifiedCount} QUALIFIED institutional setup(s) passed deterministic rules.`
+        : `Scanned ${analyzedReports.length} live charts; 0 QUALIFIED setups — rejected/pending analyses preserved for private Admin review.`;
 
     const aiDecisionsByKey = new Map<
       string,
@@ -475,11 +538,10 @@ export async function runAutonomousAiMarketScanForUser(
     >();
 
     const aiStatus = listAiProvidersStatus();
-    // Background automatic sweeps run strictly deterministically so idle servers never consume free-tier AI quota;
-    // explicit user-triggered scans ("Scan Markets Now") run full AI Market Radar verification.
-    if (options?.manual === true && candidates.length > 0 && aiStatus.configuredCount > 0) {
+    // AI can only add qualitative review to already-qualified/watch candidates and can NEVER override a failed deterministic rule.
+    if (options?.manual === true && aiReviewTargets.length > 0 && aiStatus.configuredCount > 0) {
       try {
-        const candidateBriefs = candidates.map((c) => {
+        const candidateBriefs = aiReviewTargets.map((c) => {
           const r = c.report;
           const s = r.setup;
           return {
@@ -487,12 +549,16 @@ export async function runAutonomousAiMarketScanForUser(
             timeframe: r.timeframe,
             source: r.source,
             lastPrice: r.lastPrice,
+            finalStatus: r.finalStatus,
             direction: c.direction,
             action: c.action,
-            confidenceScore: s.confidenceScore,
+            directionalConfidence: r.directionalConfidence ?? s.confidenceScore,
+            setupQuality: r.setupQuality ?? s.setupQuality,
+            dataQualityStatus: r.dataQuality?.status,
+            currentPriceZone: r.dealingZone?.currentPriceLocation ?? r.premiumDiscount.currentZone,
+            proposedEntryZoneLocation: r.dealingZone?.proposedZoneLocation,
             htfBias: r.htfBias,
             structureEvent: r.marketStructure.latestEvent,
-            zone: r.premiumDiscount.currentZone,
             rsi14: r.quant.indicators.rsi14,
             adx14: r.quant.indicators.adx14.adx,
             entryLow: s.entryZone.low,
@@ -512,9 +578,9 @@ export async function runAutonomousAiMarketScanForUser(
             : "None logged yet.");
 
         const prompt = [
-          `You are DPX Autonomous AI Market Radar inspecting LIVE market data for a trader with $${balance.toFixed(2)} ${currency} capital (${riskPct}% risk/trade).`,
-          `Strict 80–100% Quality Standard: Review these ${candidates.length} real-time ICT+SMC+Quant candidates computed from live OHLCV bars and set notify=true ONLY if the setup is truly institutional-grade (>=80% structural alignment, >=2.0:1 R:R, clean HTF support, and NOT chasing extended candles).`,
-          `If a candidate looks risky, conflicted, choppy, or unlikely to work out cleanly, firmly set notify=false so the trader stays in cash! Keep headlines punchy (<80 chars) and reasoning crisp (1-2 sentences citing actual price levels).`,
+          `You are DPX Autonomous AI Market Radar inspecting LIVE market data (${currency} educational workspace).`,
+          `Review these ${aiReviewTargets.length} live setups that have ALREADY passed deterministic structure, dealing-zone, R:R >= 2.0:1, and data-quality validation.`,
+          `Set notify=false if price looks choppy, conflicted, or extended so the admin stays selective. Keep headlines punchy (<80 chars) and reasoning crisp (1-2 sentences citing verified levels). Never recommend leverage % or capital allocation %.`,
           `Trader AI Memories:\n${memoryNote}`,
           `Live Candidates JSON:\n${JSON.stringify(candidateBriefs)}`,
         ].join("\n\n");
@@ -522,7 +588,7 @@ export async function runAutonomousAiMarketScanForUser(
         const { data, providerMeta } = await runProviderStructuredJson<AiRadarDecisionOutput>({
           label: "Autonomous AI Market Radar",
           systemInstruction:
-            "You are an institutional market strategist deciding whether live chart setups merit an alert notification. Never invent numbers outside the provided JSON.",
+            "You are an institutional market strategist deciding whether qualified live chart setups merit an admin review alert. Never invent numbers outside the provided JSON and never emit leverage or capital-allocation percentages.",
           userPrompt: prompt,
           geminiSchema: AI_RADAR_DECISION_SCHEMA,
         });
@@ -551,7 +617,6 @@ export async function runAutonomousAiMarketScanForUser(
     }
 
     const createdNotifications: TradeNotification[] = [];
-    const nowIso = new Date().toISOString();
 
     runWithUserContext(userId, () => {
       for (const c of candidates) {
@@ -560,11 +625,12 @@ export async function runAutonomousAiMarketScanForUser(
         const key = `${r.symbol.toUpperCase()}::${r.timeframe.toLowerCase()}`;
         const aiVerdict = aiDecisionsByKey.get(key);
 
-        // If AI explicitly reviewed this candidate and voted notify: false, respect AI judgment
-        if (aiReviewed && aiVerdict && !aiVerdict.notify) {
+        // If AI explicitly reviewed a qualified candidate and voted notify: false, respect AI judgment
+        if (!c.isPrivateReviewOnly && aiReviewed && aiVerdict && !aiVerdict.notify) {
           continue;
         }
 
+        const statusTag = r.finalStatus || (c.kind === "trade_signal" ? "QUALIFIED" : "REJECTED");
         const entryText =
           s.entryZone.low && s.entryZone.high
             ? `${formatPriceClean(s.entryZone.low)} – ${formatPriceClean(s.entryZone.high)}`
@@ -572,16 +638,19 @@ export async function runAutonomousAiMarketScanForUser(
         const slText = formatPriceClean(s.stopLoss);
         const tpText = formatPriceClean(s.takeProfit1);
 
-        const title =
-          aiVerdict?.headline ||
-          `${c.direction} ${c.action === "WAIT" ? "Opportunity" : c.action} · ${r.symbol} (${r.timeframe.toUpperCase()})`;
+        const title = c.isPrivateReviewOnly
+          ? `[${statusTag}] Private Review · ${r.symbol} (${r.timeframe.toUpperCase()})`
+          : aiVerdict?.headline ||
+            `${c.direction} ${c.action === "WAIT" ? "Watch" : c.action} · ${r.symbol} (${r.timeframe.toUpperCase()})`;
 
-        const fallbackReasoning = `${s.setupType}. HTF ${r.htfBias}, ${r.premiumDiscount.currentZone} zone, ${r.marketStructure.latestEvent}. ${s.reasonsFor[0] || ""}`.trim();
-        const reasoning = aiVerdict?.reasoning || fallbackReasoning;
+        const failedFirst = r.institutionalGate?.failedCriteria[0] || s.reasonsAgainst[0] || "";
+        const fallbackReasoning = c.isPrivateReviewOnly
+          ? `${statusTag} — ${failedFirst || "Did not satisfy deterministic setup qualification."}`
+          : `${s.setupType}. HTF ${r.htfBias}, Proposed Zone: ${r.dealingZone?.proposedZoneLocation || r.premiumDiscount.currentZone} (Spot: ${r.dealingZone?.currentPriceLocation || r.premiumDiscount.currentZone}), ${r.marketStructure.latestEvent}. ${s.reasonsFor[0] || ""}`.trim();
+        const reasoning = c.isPrivateReviewOnly ? fallbackReasoning : aiVerdict?.reasoning || fallbackReasoning;
 
-        const sizingNote = s.positionSizing
-          ? `Suggested size for $${balance.toFixed(0)} wallet: ${s.positionSizing.recommendedLotsOrUnitsText}.`
-          : "";
+        const dirScore = r.directionalConfidence ?? s.directionalConfidence ?? s.confidenceScore;
+        const setupScore = r.setupQuality ?? s.setupQuality ?? s.confidenceScore;
 
         const radarSnapshot = buildRadarSnapshotFromReport(r, {
           scannedAt: nowIso,
@@ -599,14 +668,14 @@ export async function runAutonomousAiMarketScanForUser(
           symbol: r.symbol,
           timeframe: r.timeframe,
           title,
-          message: `Live price ${formatPriceClean(r.lastPrice)} · ${c.direction} ${s.confidenceScore}% confluence${s.riskRewardRatio ? ` · ${s.riskRewardRatio}:1 R:R` : ""}${s.estimatedDuration ? ` · ${s.estimatedDuration}` : ""}. ${sizingNote}`.trim(),
-          confidenceScore: s.confidenceScore,
+          message: `Live price ${formatPriceClean(r.lastPrice)} · Status: ${statusTag} · Dir ${dirScore}/100 · Setup ${setupScore}/100${s.riskRewardRatio ? ` · ${s.riskRewardRatio}:1 R:R` : ""}. ${failedFirst && c.isPrivateReviewOnly ? failedFirst : ""}`.trim(),
+          confidenceScore: dirScore,
           entryZone: entryText,
           stopLoss: slText,
           takeProfit: tpText,
-          leverage: radarSnapshot.leverage,
+          leverage: undefined,
           breakevenRule: radarSnapshot.breakevenRule,
-          capitalAllocationPct: radarSnapshot.capitalAllocationPct,
+          capitalAllocationPct: undefined,
           executionNote: radarSnapshot.executionNote,
           chartImageUrl: radarSnapshot.chartImageUrl,
           riskRewardRatio: s.riskRewardRatio ?? undefined,
@@ -641,8 +710,9 @@ export async function runAutonomousAiMarketScanForUser(
       scannedAt: nowIso,
       userId,
       scannedPairs: analyzedReports.length,
-      qualifiedCount: candidates.length,
+      qualifiedCount: trueQualifiedCount,
       notificationsCreated: createdNotifications,
+      scannedAnalyses,
       aiReviewed,
       aiProviderLabel,
       headline: marketOverview,

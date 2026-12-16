@@ -1,5 +1,13 @@
 import { FunctionDeclaration, ThinkingLevel, Type } from "@google/genai";
 import {
+  calculateDealingZone,
+  type DataQualityReport,
+  type QualificationEvaluation,
+  qualifyTradingAnalysis,
+  validateMarketDataQuality,
+  validateRiskRewardAndGeometry,
+} from "./analysisQualification.js";
+import {
   ProviderExecutionMeta,
   runProviderChatWithTools,
   runProviderStructuredJson,
@@ -143,6 +151,7 @@ export interface HybridBrief {
   teachingNote: string;
   summary: string;
   fundamentalContext?: FundamentalContextSnapshot | null;
+  qualification?: QualificationEvaluation;
 }
 
 export interface GroundedSource {
@@ -496,8 +505,9 @@ ${memoryContextText}`;
 5. REQUIRED SETUP STRUCTURE & WALLET SIZING ($${accountBalance.toFixed(2)} · ${riskPct}% = $${maxRiskUsd.toFixed(2)} max risk):
    - Every proposed Buy/Sell setup MUST include: ONE clear Entry (entryZone), ONE clear Stop Loss (stopLossOrder), THREE Take Profit levels (takeProfit1, takeProfit2, takeProfit3 — and summarize them in takeProfitOrder), clear trade direction + timeframe (symbolAndTimeframe), estimated duration (holdingPeriod.approximateDuration), and clear invalidation conditions (keyLevels.invalidation & exitLogic.stopInvalidationIdea).
    - Include fundamental impact context in whyPriceMayMoveThisWay and riskNotes (explicitly stating if macro news is delayed/unavailable or poses event-volatility risk).
+   - NEVER propose or recommend automatic leverage multipliers (such as 5x, 10x, or 20x) or prescriptive capital-allocation rules; focus strictly on structural risk management and stop-loss invalidation education.
    - If Wait (NO TRADE): set orderType="NO TRADE — Do NOT place any order right now", takeProfit1/2/3="None", and state what confirmation would invalidate waiting.
-   - platformExecutionGuides: concrete wallet-sized steps for metaTrader5, bybit (Spot or Isolated 1x-3x), exness (Cent if <=$50), and otherApps.
+   - platformExecutionGuides: concrete educational risk-management steps for metaTrader5, bybit (Spot educational sizing without leverage prescriptions), exness, and otherApps.
 6. howAnalysisWasDone: 4-6 concise steps covering live price, HTF structure, indicators, and macro news/calendar checks; whyPriceMayMoveThisWay: causal technical + fundamental market mechanics.
 7. LONG-TERM SETUP LABEL (> 4 HOURS):
    - Normal preferred setups take 10–30 min (Scalp) or 1–4 hours max (Short-Term / Intraday) on 15m/1h (max 4h).
@@ -564,7 +574,8 @@ export function enforceStrictHybridBriefGate(
   brief: HybridBrief,
   quant: ConfluenceReport | null,
   htfQuant: ConfluenceReport | null,
-  fundamentalContext?: FundamentalContextSnapshot | null
+  fundamentalContext?: FundamentalContextSnapshot | null,
+  dataQualityOverride?: DataQualityReport
 ): HybridBrief {
   const reasonsToBlock: string[] = [];
 
@@ -614,18 +625,163 @@ export function enforceStrictHybridBriefGate(
   }
   if (brief.confidence !== "High") {
     reasonsToBlock.push(
-      `Conviction is ${brief.confidence} (below our strict High 80–100% institutional execution standard).`
-    );
-  }
-  const parsedRrMatch = String(brief.riskRewardCheck?.ratio || "").match(/(\d+(?:\.\d+)?)\s*:/);
-  const parsedRr = parsedRrMatch ? Number(parsedRrMatch[1]) : null;
-  if (!brief.riskRewardCheck.acceptable || (parsedRr !== null && parsedRr < 2.0)) {
-    reasonsToBlock.push(
-      `Risk-to-Reward profile (${brief.riskRewardCheck?.ratio || "unconfirmed"}) is below the strict 2.0:1 institutional minimum.`
+      `Conviction is ${brief.confidence} (below strict High 80–100 institutional execution standard).`
     );
   }
 
-  if (reasonsToBlock.length === 0 && brief.suggestedAction !== "Wait") {
+  const parsedEntry = extractPrimaryNumericPrice(brief.howToPlaceTrade?.entryZone);
+  const parsedSl = extractPrimaryNumericPrice(brief.howToPlaceTrade?.stopLossOrder);
+  const parsedTp1 = extractPrimaryNumericPrice(
+    brief.howToPlaceTrade?.takeProfit1 || brief.howToPlaceTrade?.takeProfitOrder
+  );
+  const parsedTp2 = extractPrimaryNumericPrice(brief.howToPlaceTrade?.takeProfit2);
+  const parsedTp3 = extractPrimaryNumericPrice(brief.howToPlaceTrade?.takeProfit3);
+  const parsedInv = extractPrimaryNumericPrice(brief.keyLevels?.invalidation) ?? parsedSl;
+
+  const activeDir: "BUY" | "SELL" | "NO TRADE" =
+    brief.suggestedAction === "Buy" ? "BUY" : brief.suggestedAction === "Sell" ? "SELL" : "NO TRADE";
+
+  const rrValidation =
+    activeDir !== "NO TRADE" && parsedEntry && parsedSl && parsedTp1
+      ? validateRiskRewardAndGeometry({
+          direction: activeDir,
+          entryPrice: parsedEntry,
+          stopLoss: parsedSl,
+          takeProfit1: parsedTp1,
+          takeProfit2: parsedTp2,
+          takeProfit3: parsedTp3,
+          invalidationLevel: parsedInv,
+        })
+      : null;
+
+  const parsedRrMatch = String(brief.riskRewardCheck?.ratio || "").match(/(\d+(?:\.\d+)?)\s*:/);
+  const parsedRr = rrValidation?.riskRewardRatio ?? (parsedRrMatch ? Number(parsedRrMatch[1]) : null);
+  if (
+    !brief.riskRewardCheck.acceptable ||
+    (rrValidation && (!rrValidation.validGeometry || !rrValidation.meetsMinimumRr)) ||
+    parsedRr === null ||
+    parsedRr < 2.0
+  ) {
+    reasonsToBlock.push(
+      ...(rrValidation && !rrValidation.validGeometry
+        ? rrValidation.errors
+        : [
+            `Risk-to-Reward profile (${parsedRr !== null ? `${parsedRr}:1` : brief.riskRewardCheck?.ratio || "unconfirmed"}) is below the strict 2.0:1 institutional minimum.`,
+          ])
+    );
+  }
+
+  const seriesBars = quant?.seriesForChart ?? [];
+  const dq: DataQualityReport =
+    dataQualityOverride ??
+    (quant
+      ? seriesBars.length > 0
+        ? validateMarketDataQuality({
+            bars: seriesBars.map((s, idx) => ({
+              time: Date.now() - (seriesBars.length - 1 - idx) * 3600_000,
+              date: s.date,
+              open: s.open,
+              high: s.high,
+              low: s.low,
+              close: s.close,
+              volume: Math.max(0, s.volume),
+            })),
+            timeframe: quant.timeframe,
+            source: quant.source,
+            minBarsRequired: 20,
+          })
+        : {
+            status: quant.barsCount >= 20 ? "OK" : "DATA_ERROR",
+            freshness: "historical_fixture",
+            barCount: quant.barsCount,
+            htfBarCount: htfQuant?.barsCount ?? 0,
+            latestBarTimeIso: quant.lastDate || null,
+            ageMinutes: null,
+            corruptBarCount: 0,
+            nonMonotonicCount: 0,
+            incompleteAggregatedBars: 0,
+            timeframeConsistent: true,
+            detectedIntervalMinutes: null,
+            expectedIntervalMinutes: 60,
+            isTradableData: quant.barsCount >= 20,
+            warnings: [],
+            errors: quant.barsCount >= 20 ? [] : ["Insufficient OHLCV bars in quantitative report."],
+          }
+      : {
+          status: "DATA_ERROR",
+          freshness: "unavailable",
+          barCount: 0,
+          htfBarCount: 0,
+          latestBarTimeIso: null,
+          ageMinutes: null,
+          corruptBarCount: 0,
+          nonMonotonicCount: 0,
+          incompleteAggregatedBars: 0,
+          timeframeConsistent: false,
+          detectedIntervalMinutes: null,
+          expectedIntervalMinutes: 60,
+          isTradableData: false,
+          warnings: [],
+          errors: ["Live OHLCV data unavailable."],
+        });
+
+  const dz = calculateDealingZone({
+    swingHigh: quant?.structure.recentSwingHigh ?? Math.max(parsedEntry ?? 0, parsedTp1 ?? 0, parsedSl ?? 0),
+    swingLow: quant?.structure.recentSwingLow ?? Math.min(parsedEntry ?? 0, parsedTp1 ?? 0, parsedSl ?? 0),
+    currentPrice: quant?.lastPrice ?? parsedEntry ?? 0,
+    directionBias: brief.combinedBias,
+    proposedEntryLow: parsedEntry,
+    proposedEntryHigh: parsedEntry,
+    proposedTriggerPrice: parsedEntry,
+  });
+
+  const dirConf =
+    brief.confidence === "High" && reasonsToBlock.length === 0
+      ? 84
+      : brief.confidence === "High"
+        ? 80
+        : brief.confidence === "Medium"
+          ? 62
+          : 38;
+
+  const qualification = qualifyTradingAnalysis({
+    directionBias: brief.combinedBias,
+    proposedDirection: activeDir,
+    directionalConfidence: dirConf,
+    htfBias: htfQuant?.quantBias ?? "Neutral",
+    timeframe: quant?.timeframe ?? "1h",
+    htfTimeframe: htfQuant?.timeframe,
+    dataQuality: dq,
+    dealingZone: dz,
+    hasStructureEvidence: Boolean(quant && quant.structure.lastEvent),
+    structureDescription: quant?.structure.lastEvent,
+    hasFvgOrZoneEvidence: Boolean(
+      quant &&
+        (quant.institutional.nearestBullishFvg ||
+          quant.institutional.nearestBearishFvg ||
+          quant.institutional.nearestBullishOb ||
+          quant.institutional.nearestBearishOb)
+    ),
+    hasLiquidityEvidence: Boolean(
+      quant &&
+        (quant.institutional.liquiditySweep !== "No recent sweep detected" ||
+          quant.institutional.pdh !== null ||
+          quant.institutional.pdl !== null)
+    ),
+    entryPrice: parsedEntry,
+    stopLoss: parsedSl,
+    takeProfit1: parsedTp1,
+    takeProfit2: parsedTp2,
+    takeProfit3: parsedTp3,
+    invalidationLevel: parsedInv,
+    methodologyConflictBlocked: reasonsToBlock.some(
+      (r) => r.includes("conflicts") || r.includes("opposing") || r.includes("Neutral") || r.includes("ADX") || r.includes("overextended")
+    ),
+    macroCautionBlocked: Boolean(fundamentalContext?.highImpactCautionActive),
+    macroCautionReason: fundamentalContext?.highImpactCautionReason ?? undefined,
+  });
+
+  if (reasonsToBlock.length === 0 && qualification.finalStatus === "QUALIFIED" && brief.suggestedAction !== "Wait") {
     const durText = `${brief.holdingPeriod?.approximateDuration || ""} ${brief.holdingPeriod?.type || ""}`.toLowerCase();
     const exceedsFourHours =
       Boolean(brief.holdingPeriod?.isLongTermSetup) ||
@@ -637,6 +793,7 @@ export function enforceStrictHybridBriefGate(
     if (exceedsFourHours) {
       return {
         ...brief,
+        qualification,
         holdingPeriod: {
           ...brief.holdingPeriod,
           type: "Long-Term Setup",
@@ -653,6 +810,7 @@ export function enforceStrictHybridBriefGate(
     }
     return {
       ...brief,
+      qualification,
       holdingPeriod: {
         ...brief.holdingPeriod,
         isLongTermSetup: false,
@@ -661,28 +819,32 @@ export function enforceStrictHybridBriefGate(
     };
   }
 
+  const allReasons = Array.from(
+    new Set([...reasonsToBlock, ...qualification.institutionalGate.failedCriteria].filter(Boolean))
+  );
   const firmBlockReason =
-    reasonsToBlock.length > 0
-      ? `FIRM NO TRADE — DO NOT ENTER: ${reasonsToBlock.join(" ")} Do NOT take this trade. If you choose to enter anyway, you do so strictly at your own risk — DPX will never fake or force a setup.`
-      : `FIRM NO TRADE — DO NOT ENTER: Conditions are not clean enough for an 80–100% conviction execution. Stand aside; entering anyway is strictly at your own risk.`;
+    allReasons.length > 0
+      ? `FIRM NO TRADE (${qualification.finalStatus}): ${allReasons.join(" ")} Do NOT take this trade.`
+      : `FIRM NO TRADE (${qualification.finalStatus}): Conditions do not qualify under DPX institutional standards.`;
 
   return {
     ...brief,
+    qualification,
     suggestedAction: "Wait",
     riskRewardCheck: {
       ...brief.riskRewardCheck,
       acceptable: false,
       ratio: brief.riskRewardCheck.ratio.includes("Blocked")
         ? brief.riskRewardCheck.ratio
-        : `${brief.riskRewardCheck.ratio} (Blocked — <80% Gate)`,
+        : `${brief.riskRewardCheck.ratio} (Blocked — ${qualification.finalStatus})`,
     },
     howToPlaceTrade: {
       ...brief.howToPlaceTrade,
-      orderType: "NO TRADE — Do NOT Enter (Fails 80–100% Accuracy Gate)",
+      orderType: `NO TRADE (${qualification.finalStatus}) — Do NOT Enter`,
       takeProfit1: "None",
       takeProfit2: "None",
       takeProfit3: "None",
-      recommendedUnits: "0 units (Stand aside — own risk if entered)",
+      recommendedUnits: "0 units (Stand aside — educational review only)",
     },
     holdingPeriod: {
       type: "None",
@@ -690,7 +852,7 @@ export function enforceStrictHybridBriefGate(
       isLongTermSetup: false,
       longTermReason: "",
       reasoningAndExample:
-        "Setup rejected under DPX strict 80–100% institutional conviction gate. Entering anyway is strictly at your own risk.",
+        `Setup status ${qualification.finalStatus}: fails deterministic institutional qualification checks.`,
     },
     riskNotes: `${firmBlockReason} ${brief.riskNotes}`.trim(),
     summary: `${firmBlockReason}\n\n${brief.summary}`.trim(),
@@ -855,10 +1017,10 @@ export async function runHybridChartAnalysis(params: {
             steps: ["Upload a clear screenshot first so MT5 entry, SL, and lot size can be verified."],
           },
           bybit: {
-            marketAndMode: "Demo / Paper Spot or Isolated 1x",
+            marketAndMode: "Demo / Paper Spot educational sizing",
             orderType: "Wait — no order",
             quantityAndTpSl: "0 units while waiting",
-            steps: ["Re-upload a sharp chart before placing any Bybit Limit or Market order."],
+            steps: ["Re-upload a sharp chart before planning any Bybit educational scenario."],
           },
           exness: {
             instrumentAndAccount: "Demo account",

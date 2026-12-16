@@ -12,7 +12,7 @@ import {
   pushUserNotification,
   type UserProfile,
 } from "./journalStore.js";
-import { createOrDraftAdminSignal } from "./platformStore.js";
+import { PublicationRestrictionError, createOrDraftAdminSignal } from "./platformStore.js";
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "./rbac.js";
 
 export type MarketNewsCategory =
@@ -2007,7 +2007,9 @@ export function reviewProposedEconomicSignal(params: {
   }
 
   if (proposal.direction === "NO TRADE") {
-    throw new Error("Cannot publish a NO TRADE proposal as an active trade signal.");
+    throw new PublicationRestrictionError(
+      "Cannot publish a NO TRADE proposal as an Approved Signal."
+    );
   }
 
   const analysis = state.analyses.find((a) => a.id === proposal.analysisId);
@@ -2020,6 +2022,8 @@ export function reviewProposedEconomicSignal(params: {
     timeframe: proposal.timeframe,
     tier: targetTier,
     status: "published",
+    publicationTrack: "approved_signal",
+    analysisStatus: "QUALIFIED",
     confidenceScore: proposal.confidenceScore,
     entryZone: proposal.entryZone,
     stopLoss: proposal.stopLoss,

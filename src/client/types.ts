@@ -13,6 +13,125 @@ export type StrategyId =
   | "ict_ob_ote"
   | "ict_combined";
 
+export type AnalysisDecisionStatus =
+  | "ANALYSING"
+  | "QUALIFIED"
+  | "AWAITING_CONFIRMATION"
+  | "REJECTED"
+  | "INVALIDATED"
+  | "EXPIRED"
+  | "DATA_ERROR";
+
+export type PublicationTrack =
+  | "private_review"
+  | "educational_breakdown"
+  | "approved_signal";
+
+export type DealingZoneClassification = "Premium" | "Equilibrium" | "Discount";
+
+export interface ScoringMethodologyDoc {
+  version: string;
+  disclaimer: string;
+  thresholds: {
+    minDirectionalConfidence: number;
+    minSetupQuality: number;
+    minRiskReward: number;
+    minBarsRequired: number;
+    equilibriumBandPct: number;
+  };
+  dimensions: {
+    directionalConfidence: string;
+    setupQuality: string;
+  };
+}
+
+export interface DataQualityReport {
+  status: "OK" | "DEGRADED" | "DATA_ERROR";
+  freshness: "live" | "delayed" | "stale" | "unavailable" | "historical_fixture";
+  barCount: number;
+  htfBarCount: number;
+  latestBarTimeIso: string | null;
+  ageMinutes: number | null;
+  corruptBarCount: number;
+  nonMonotonicCount: number;
+  incompleteAggregatedBars: number;
+  timeframeConsistent: boolean;
+  detectedIntervalMinutes: number | null;
+  expectedIntervalMinutes: number;
+  isTradableData: boolean;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface DealingZoneReport {
+  relevantSwingHigh: number;
+  relevantSwingLow: number;
+  equilibrium: number;
+  rangeValid: boolean;
+  currentPrice: number;
+  currentPriceLocation: DealingZoneClassification;
+  proposedEntryLow: number | null;
+  proposedEntryHigh: number | null;
+  proposedReferencePrice: number | null;
+  proposedZoneLocation: DealingZoneClassification | null;
+  oteLow: number;
+  oteHigh: number;
+  oteSweetSpot705: number;
+  inOteCurrentPrice: boolean;
+  inOteProposedZone: boolean;
+  zoneAlignedWithDirection: boolean | null;
+  notes: string[];
+}
+
+export interface RiskRewardValidationResult {
+  validGeometry: boolean;
+  direction: "BUY" | "SELL";
+  entryPrice: number | null;
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  takeProfit2: number | null;
+  takeProfit3: number | null;
+  invalidationLevel: number | null;
+  riskDistance: number | null;
+  reward1Distance: number | null;
+  riskRewardRatio: number | null;
+  meetsMinimumRr: boolean;
+  errors: string[];
+}
+
+export interface InstitutionalGateResult {
+  passed: boolean;
+  minDirectionalConfidence: number;
+  minSetupQuality: number;
+  minRiskReward: number;
+  passedCriteria: string[];
+  failedCriteria: string[];
+  mandatoryFailures: string[];
+  confirmationPending: string[];
+  scoringNote: string;
+}
+
+export interface PublicationEligibility {
+  canSavePrivateReview: boolean;
+  canPublishEducationalBreakdown: boolean;
+  canPublishApprovedSignal: boolean;
+  allowedTracks: PublicationTrack[];
+  blockedReason: string | null;
+  blockedReasons: string[];
+}
+
+export interface QualificationEvaluation {
+  directionalConfidence: number;
+  setupQuality: number;
+  institutionalGate: InstitutionalGateResult;
+  dataQuality: DataQualityReport;
+  dealingZone: DealingZoneReport;
+  riskReward: RiskRewardValidationResult | null;
+  finalStatus: AnalysisDecisionStatus;
+  publicationEligibility: PublicationEligibility;
+  scoringMethodology: ScoringMethodologyDoc;
+}
+
 export interface VisionExtraction {
   isClear: boolean;
   clarityIssues: string;
@@ -201,6 +320,7 @@ export interface HybridBrief {
   teachingNote: string;
   summary: string;
   fundamentalContext?: FundamentalContextSnapshot | null;
+  qualification?: QualificationEvaluation;
 }
 
 export interface FundamentalNewsHeadline {
@@ -1015,6 +1135,14 @@ export interface IctTradeSetup {
   reasonsFor: string[];
   reasonsAgainst: string[];
   confidenceScore: number;
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
   timeframe: string;
   timestamp: string;
 }
@@ -1121,6 +1249,14 @@ export interface IctAnalysisReport {
     keyZoneToWatch: string;
     riskRule: string;
   };
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
 }
 
 export interface MultiTimeframeRow {
@@ -1252,6 +1388,14 @@ export interface ScreenshotAnalysisReport {
     model: string;
     failoverNotes?: string[];
   };
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
 }
 
 export interface HistoricalAnalysisReport {
@@ -1346,6 +1490,14 @@ export interface RadarScannedAnalysisSnapshot {
   publishedSignalId?: string;
   publishedTier?: "free" | "premium";
   publishedAt?: string;
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
 }
 
 export interface TradeNotification {
@@ -1450,6 +1602,7 @@ export interface RadarScanSummary {
   scannedPairs: number;
   qualifiedCount: number;
   notificationsCreated: TradeNotification[];
+  scannedAnalyses?: RadarScannedAnalysisSnapshot[];
   aiReviewed: boolean;
   aiProviderLabel?: string;
   headline: string;
@@ -1483,7 +1636,16 @@ export interface PublicSignalView {
   tier: "free" | "premium";
   status: "draft" | "approved" | "published" | "archived";
   outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  publicationTrack?: PublicationTrack;
+  analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number | null;
+  directionalConfidence?: number | null;
+  setupQuality?: number | null;
+  institutionalGate?: InstitutionalGateResult | null;
+  dataQuality?: DataQualityReport | null;
+  dealingZone?: DealingZoneReport | null;
+  publicationEligibility?: PublicationEligibility | null;
+  scoringMethodology?: ScoringMethodologyDoc | null;
   previewSummary: string;
   locked: boolean;
   entryZone: string | null;
@@ -1527,7 +1689,16 @@ export interface AdminSignalRecord {
   tier: "free" | "premium";
   status: "draft" | "approved" | "published" | "archived";
   outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  publicationTrack?: PublicationTrack;
+  analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number;
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
   previewSummary: string;
   entryZone: string;
   stopLoss: string;

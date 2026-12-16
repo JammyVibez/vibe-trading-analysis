@@ -1,6 +1,6 @@
-export const DEFAULT_CRYPTO_LEVERAGE = "10X";
-export const DEFAULT_CRYPTO_CAPITAL_PCT = "5%";
-export const DEFAULT_NON_CRYPTO_RISK_PCT = "1%";
+export const DEFAULT_CRYPTO_LEVERAGE = "";
+export const DEFAULT_CRYPTO_CAPITAL_PCT = "";
+export const DEFAULT_NON_CRYPTO_RISK_PCT = "";
 export const DEFAULT_CRYPTO_EXECUTION_NOTE = "Always use proper risk management.";
 export const DEFAULT_SIGNAL_EXECUTION_NOTE = DEFAULT_CRYPTO_EXECUTION_NOTE;
 export const DEFAULT_BREAKEVEN_RULE = "Move SL to BE once TP1 hits";
@@ -18,11 +18,11 @@ export const SIGNAL_CATEGORIES = [
 export type SignalCategory = (typeof SIGNAL_CATEGORIES)[number];
 
 /**
- * Only Crypto Perpetual / Futures signals carry recommended Leverage.
- * Forex, Indices, Commodities, Bonds, Gold, and Stocks use BUY/SELL + Entry Point + TP/SL + Break-Even (BE) + Risk %.
+ * Automatic leverage and capital-allocation recommendations are intentionally disabled.
+ * Signals focus strictly on structural levels, invalidation, and risk-management education.
  */
 export const DEFAULT_LEVERAGE_BY_CATEGORY: Record<SignalCategory, string> = {
-  Crypto: "10X",
+  Crypto: "",
   Forex: "",
   Indices: "",
   Commodities: "",
@@ -32,13 +32,13 @@ export const DEFAULT_LEVERAGE_BY_CATEGORY: Record<SignalCategory, string> = {
 };
 
 export const DEFAULT_CAPITAL_PCT_BY_CATEGORY: Record<SignalCategory, string> = {
-  Crypto: "5%",
-  Forex: "1%",
-  Indices: "1%",
-  Commodities: "1%",
-  Bonds: "1%",
-  Gold: "1%",
-  Stocks: "1%",
+  Crypto: "",
+  Forex: "",
+  Indices: "",
+  Commodities: "",
+  Bonds: "",
+  Gold: "",
+  Stocks: "",
 };
 
 export const DEFAULT_RISK_PCT_BY_CATEGORY = DEFAULT_CAPITAL_PCT_BY_CATEGORY;
@@ -277,18 +277,17 @@ export function isStructuredSignalCategory(
 }
 
 export function getDefaultLeverageForCategory(
-  category?: string | null,
-  symbol?: string | null
+  _category?: string | null,
+  _symbol?: string | null
 ): string {
-  return isCryptoSignalCategory(category, symbol) ? DEFAULT_CRYPTO_LEVERAGE : "";
+  return "";
 }
 
 export function getDefaultCapitalPctForCategory(
-  category?: string | null,
-  symbol?: string | null
+  _category?: string | null,
+  _symbol?: string | null
 ): string {
-  const resolved = resolveSignalCategory(category, symbol);
-  return DEFAULT_CAPITAL_PCT_BY_CATEGORY[resolved] ?? (resolved === "Crypto" ? DEFAULT_CRYPTO_CAPITAL_PCT : DEFAULT_NON_CRYPTO_RISK_PCT);
+  return "";
 }
 
 export function splitCryptoPair(symbol: string): { base: string; quote: string } {
@@ -378,7 +377,7 @@ export function formatSignalDirectionLabel(
 
 export function normalizeLeverageLabel(
   raw?: string | null,
-  fallback = DEFAULT_CRYPTO_LEVERAGE
+  fallback = ""
 ): string {
   const clean = String(raw || "").trim();
   if (!clean) return fallback;
@@ -391,7 +390,7 @@ export function normalizeLeverageLabel(
 
 export function normalizeCapitalPctLabel(
   raw?: string | null,
-  fallback = DEFAULT_CRYPTO_CAPITAL_PCT
+  fallback = ""
 ): string {
   const clean = String(raw || "").trim();
   if (!clean) return fallback;
@@ -407,22 +406,24 @@ export function normalizeCapitalPctLabel(
 
 export function formatCapitalAllocationLine(
   raw?: string | null,
-  fallback = DEFAULT_CRYPTO_CAPITAL_PCT
+  fallback = ""
 ): string {
   const clean = String(raw || "").trim();
+  if (!clean && !fallback) return "";
   if (/^use\s+.+\s+of\s+capital$/i.test(clean)) return clean;
   const pct = normalizeCapitalPctLabel(clean, fallback);
-  return `Use ${pct} of capital`;
+  return pct ? `Use ${pct} of capital` : "";
 }
 
 export function formatRiskAllocationLine(
   raw?: string | null,
-  fallback = DEFAULT_NON_CRYPTO_RISK_PCT
+  fallback = ""
 ): string {
   const clean = String(raw || "").trim();
+  if (!clean && !fallback) return "";
   if (/^risk\s+.+\s+per\s+trade$/i.test(clean)) return clean;
   const pct = normalizeCapitalPctLabel(clean, fallback);
-  return `Risk ${pct} per trade`;
+  return pct ? `Risk ${pct} per trade` : "";
 }
 
 export function formatEntryPointLabel(
@@ -477,33 +478,14 @@ export function formatBreakevenLine(
   return `BE: ${clean}`;
 }
 
-export function inferRecommendedLeverage(params: {
+export function inferRecommendedLeverage(_params: {
   entry?: string | number | null;
   stopLoss?: string | number | null;
   category?: string | null;
   symbol?: string | null;
 }): string {
-  if (!isCryptoSignalCategory(params.category, params.symbol)) {
-    return "";
-  }
-  const defaultLev = DEFAULT_CRYPTO_LEVERAGE;
-  const extractNum = (v?: string | number | null): number | null => {
-    if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : null;
-    if (!v || typeof v !== "string") return null;
-    const nums = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/g);
-    if (!nums || nums.length === 0) return null;
-    const vals = nums.slice(0, 2).map(Number).filter((n) => Number.isFinite(n) && n > 0);
-    if (vals.length === 0) return null;
-    return vals.length === 2 ? (vals[0] + vals[1]) / 2 : vals[0];
-  };
-
-  const e = extractNum(params.entry);
-  const sl = extractNum(params.stopLoss);
-  if (!e || !sl || e <= 0) return defaultLev;
-  const slDistPct = (Math.abs(e - sl) / e) * 100;
-  if (slDistPct > 7) return "3X";
-  if (slDistPct > 4) return "5X";
-  return defaultLev;
+  // Automatic leverage recommendations are removed to keep DPX strictly focused on risk education.
+  return "";
 }
 
 export interface CryptoSignalFormatInput {
@@ -528,7 +510,7 @@ export function formatSignalCallText(input: SignalFormatInput): string {
   const side = formatSignalDirectionLabel(input.direction, input.category, input.symbol);
   const pair = formatSignalSymbolDisplay(input.symbol, input.category);
   const entryDisplay = formatEntryPointLabel(input.entryZone, isCrypto);
-  const defaultCap = getDefaultCapitalPctForCategory(input.category, input.symbol);
+  const explicitLev = isCrypto ? normalizeLeverageLabel(input.leverage, "") : "";
   const tp1 = String(input.takeProfit1 || "").trim();
   const tp2 = String(input.takeProfit2 || "").trim();
   const tp3 = String(input.takeProfit3 || "").trim();
@@ -541,7 +523,7 @@ export function formatSignalCallText(input: SignalFormatInput): string {
         side,
         pair,
         entryDisplay,
-        `Leverage: ${normalizeLeverageLabel(input.leverage, DEFAULT_CRYPTO_LEVERAGE)}`,
+        ...(explicitLev ? [`Leverage: ${explicitLev}`] : []),
       ]
     : [
         `${side} ${pair}`,
@@ -560,10 +542,12 @@ export function formatSignalCallText(input: SignalFormatInput): string {
   blocks.push(`SL: ${sl}`);
 
   if (isCrypto) {
-    blocks.push(formatCapitalAllocationLine(input.capitalAllocationPct, defaultCap));
+    const capLine = formatCapitalAllocationLine(input.capitalAllocationPct, "");
+    if (capLine) blocks.push(capLine);
   } else {
     blocks.push(formatBreakevenLine(input.breakevenRule, entryDisplay, tp1));
-    blocks.push(formatRiskAllocationLine(input.capitalAllocationPct, defaultCap));
+    const riskLine = formatRiskAllocationLine(input.capitalAllocationPct, "");
+    if (riskLine) blocks.push(riskLine);
   }
 
   blocks.push(noteLine);
@@ -582,23 +566,22 @@ export function formatSignalNotificationContent(input: SignalFormatInput): {
   const isCrypto = isCryptoSignalCategory(input.category, input.symbol);
   const side = formatSignalDirectionLabel(input.direction, input.category, input.symbol);
   const pair = formatSignalSymbolDisplay(input.symbol, input.category);
-  const defaultCap = getDefaultCapitalPctForCategory(input.category, input.symbol);
 
   if (isCrypto) {
-    const leverage = normalizeLeverageLabel(input.leverage, DEFAULT_CRYPTO_LEVERAGE);
-    const capitalLine = formatCapitalAllocationLine(input.capitalAllocationPct, defaultCap);
+    const leverage = normalizeLeverageLabel(input.leverage, "");
+    const capitalLine = formatCapitalAllocationLine(input.capitalAllocationPct, "");
     return {
-      title: `${side} · ${pair} · Leverage: ${leverage}`,
+      title: leverage ? `${side} · ${pair} · Leverage: ${leverage}` : `${side} · ${pair}`,
       message: formatSignalCallText({
         ...input,
-        leverage,
-        capitalAllocationPct: capitalLine,
+        leverage: leverage || undefined,
+        capitalAllocationPct: capitalLine || undefined,
       }),
     };
   }
 
   const entryDisplay = formatEntryPointLabel(input.entryZone, false);
-  const riskLine = formatRiskAllocationLine(input.capitalAllocationPct, defaultCap);
+  const riskLine = formatRiskAllocationLine(input.capitalAllocationPct, "");
   const beRule = String(input.breakevenRule || "").trim() || buildDefaultBreakevenRule(entryDisplay, input.takeProfit1);
   return {
     title: `${side} · ${pair} · Entry Point: ${entryDisplay}`,
@@ -606,7 +589,7 @@ export function formatSignalNotificationContent(input: SignalFormatInput): {
       ...input,
       entryZone: entryDisplay,
       breakevenRule: beRule,
-      capitalAllocationPct: riskLine,
+      capitalAllocationPct: riskLine || undefined,
       leverage: undefined,
     }),
   };

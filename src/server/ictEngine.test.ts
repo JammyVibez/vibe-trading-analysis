@@ -165,8 +165,10 @@ describe("ictEngine pure detectors & position sizing", () => {
     let prev = 100;
     for (let i = 0; i < 300; i++) {
       let close = prev + 0.6;
+      if (i >= 270 && i <= 274) close = prev + 1.8; // prior Swing High around bar 274
+      if (i >= 275 && i <= 284) close = prev - 1.1; // swing pullback creating distinct HL/SH
       if (i === 288) close = prev - 1.5;
-      if (i >= 289 && i <= 293) close = prev + 4.5;
+      if (i >= 289 && i <= 293) close = prev + 4.5; // BOS + displacement above bar 274 high
       if (i >= 294 && i <= 296) close = prev - 1.2;
       if (i >= 297 && i <= 299) close = prev + 0.8;
       const open = prev;

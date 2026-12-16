@@ -16,6 +16,14 @@ import {
   type UserRole,
 } from "./rbac.js";
 import type { SignalCategory } from "../shared/cryptoSignalFormat.js";
+import type {
+  AnalysisDecisionStatus,
+  DataQualityReport,
+  DealingZoneReport,
+  InstitutionalGateResult,
+  PublicationEligibility,
+  ScoringMethodologyDoc,
+} from "./analysisQualification.js";
 
 export type { UserRole };
 
@@ -366,6 +374,14 @@ export interface RadarScannedAnalysisSnapshot {
   capitalAllocationPct?: string;
   executionNote?: string;
   chartImageUrl?: string;
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
 }
 
 export interface TradeNotification {

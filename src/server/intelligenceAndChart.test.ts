@@ -137,20 +137,20 @@ function makeBriefStub(overrides?: Partial<HybridBrief>): HybridBrief {
     },
     howToPlaceTrade: {
       orderType: "Buy Limit",
-      entryZone: "107.50 - 108.00",
-      stopLossOrder: "105.80",
+      entryZone: "106.50 - 107.00",
+      stopLossOrder: "105.20",
       takeProfitOrder: "112.00",
       takeProfit1: "110.20",
       takeProfit2: "111.50",
       takeProfit3: "113.00",
-      positionSizingRule: "1% max risk",
+      positionSizingRule: "Risk defined per plan",
       recommendedUnits: "0.5 BTC",
     },
     platformExecutionGuides: {
       metaTrader5: { symbolFormat: "BTCUSD", orderType: "Buy Limit", lotSizeTip: "0.05", steps: ["Open ticket"] },
       bybit: { marketAndMode: "Isolated", orderType: "Limit", quantityAndTpSl: "0.5", steps: ["Place limit"] },
       exness: { instrumentAndAccount: "BTCUSDm", orderType: "Buy Limit", lotSizeTip: "0.05", steps: ["Enter SL/TP"] },
-      otherApps: { universalTicket: "Buy Limit 107.75", steps: ["Confirm risk <= 1%"] },
+      otherApps: { universalTicket: "Buy Limit 106.75", steps: ["Confirm risk <= 1%"] },
     },
     holdingPeriod: {
       type: "Intraday",
@@ -158,9 +158,9 @@ function makeBriefStub(overrides?: Partial<HybridBrief>): HybridBrief {
       reasoningAndExample: "Intraday London/NY session expansion.",
     },
     keyLevels: {
-      support: "106.00",
+      support: "105.20",
       resistance: "111.00",
-      invalidation: "105.80",
+      invalidation: "105.20",
     },
     exitLogic: {
       takeProfitIdea: "Scale at TP1/TP2/TP3",

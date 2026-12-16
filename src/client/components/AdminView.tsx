@@ -50,10 +50,7 @@ import {
 } from "../apiClient";
 import {
   DEFAULT_BREAKEVEN_RULE,
-  DEFAULT_CAPITAL_PCT_BY_CATEGORY,
-  DEFAULT_CRYPTO_CAPITAL_PCT,
   DEFAULT_CRYPTO_EXECUTION_NOTE,
-  DEFAULT_CRYPTO_LEVERAGE,
   DEFAULT_SIGNAL_EXECUTION_NOTE,
   SIGNAL_CATEGORIES,
   buildDefaultBreakevenRule,
@@ -61,8 +58,6 @@ import {
   formatSignalCallText,
   formatSignalDirectionLabel,
   formatSignalSymbolDisplay,
-  getDefaultCapitalPctForCategory,
-  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
   isStructuredSignalCategory,
 } from "../../shared/cryptoSignalFormat";
@@ -86,16 +81,20 @@ import {
   AiEconomicAnalysisView,
   AiProviderStatusResponse,
   AlertDeliveryRecordView,
+  AnalysisDecisionStatus,
   CommunityMessageView,
   CommunityPostPermission,
   CommunitySpaceView,
   ConfluenceReport,
   ContentReportView,
+  DataQualityReport,
+  DealingZoneReport,
   DirectMessageView,
   DirectThreadView,
   EconomicCalendarEventView,
   EconomicEventImpact,
   HybridBrief,
+  InstitutionalGateResult,
   LearningChallengeView,
   LiveReadinessReport,
   MemoryStorageStatus,
@@ -105,6 +104,8 @@ import {
   PlatformAnnouncementView,
   PlatformViewTab,
   ProposedEconomicSignalView,
+  PublicationEligibility,
+  PublicationTrack,
   StreamVideoView,
   TradingMemory,
   UpcomingClassItem,
@@ -241,14 +242,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [sigTimeframe, setSigTimeframe] = useState("1h");
   const [sigTier, setSigTier] = useState<"free" | "premium">("premium");
   const [sigConfidence, setSigConfidence] = useState(82);
+  const [sigPublicationTrack, setSigPublicationTrack] = useState<PublicationTrack>("approved_signal");
+  const [sigAnalysisStatus, setSigAnalysisStatus] = useState<AnalysisDecisionStatus | undefined>(undefined);
+  const [sigSetupQuality, setSigSetupQuality] = useState<number | undefined>(undefined);
+  const [sigInstitutionalGate, setSigInstitutionalGate] = useState<InstitutionalGateResult | undefined>(undefined);
+  const [sigDataQuality, setSigDataQuality] = useState<DataQualityReport | undefined>(undefined);
+  const [sigDealingZone, setSigDealingZone] = useState<DealingZoneReport | undefined>(undefined);
+  const [sigPublicationEligibility, setSigPublicationEligibility] = useState<PublicationEligibility | undefined>(undefined);
   const [sigEntry, setSigEntry] = useState("");
   const [sigSl, setSigSl] = useState("");
   const [sigTp1, setSigTp1] = useState("");
   const [sigTp2, setSigTp2] = useState("");
   const [sigTp3, setSigTp3] = useState("");
-  const [sigLeverage, setSigLeverage] = useState(DEFAULT_CRYPTO_LEVERAGE);
+  const [sigLeverage, setSigLeverage] = useState("");
   const [sigBreakevenRule, setSigBreakevenRule] = useState("");
-  const [sigCapitalPct, setSigCapitalPct] = useState(DEFAULT_CRYPTO_CAPITAL_PCT);
+  const [sigCapitalPct, setSigCapitalPct] = useState("");
   const [sigExecutionNote, setSigExecutionNote] = useState(DEFAULT_CRYPTO_EXECUTION_NOTE);
   const [sigDuration, setSigDuration] = useState("1–4 hours");
   const [sigIsLongTerm, setSigIsLongTerm] = useState(false);
@@ -625,14 +633,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigTimeframe("1h");
     setSigTier("premium");
     setSigConfidence(82);
+    setSigPublicationTrack("approved_signal");
+    setSigAnalysisStatus(undefined);
+    setSigSetupQuality(undefined);
+    setSigInstitutionalGate(undefined);
+    setSigDataQuality(undefined);
+    setSigDealingZone(undefined);
+    setSigPublicationEligibility(undefined);
     setSigEntry("");
     setSigSl("");
     setSigTp1("");
     setSigTp2("");
     setSigTp3("");
-    setSigLeverage(DEFAULT_CRYPTO_LEVERAGE);
+    setSigLeverage("");
     setSigBreakevenRule("");
-    setSigCapitalPct(DEFAULT_CRYPTO_CAPITAL_PCT);
+    setSigCapitalPct("");
     setSigExecutionNote(DEFAULT_CRYPTO_EXECUTION_NOTE);
     setSigDuration("1–4 hours");
     setSigIsLongTerm(false);
@@ -645,7 +660,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigChartUrl("");
   };
 
-  const handleSaveSignal = async (status: "draft" | "approved" | "published") => {
+  const handleSaveSignal = async (
+    status: "draft" | "approved" | "published",
+    trackOverride?: PublicationTrack
+  ) => {
     setSigSaving(true);
     setError(null);
     try {
@@ -654,9 +672,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
         .map((s) => s.trim())
         .filter(Boolean);
       const isCryptoForm = isCryptoSignalCategory(sigCategory, sigSymbol);
-      const defaultLev = getDefaultLeverageForCategory(sigCategory, sigSymbol);
-      const defaultCap = getDefaultCapitalPctForCategory(sigCategory, sigSymbol);
       const entryDisplay = formatEntryPointLabel(sigEntry, isCryptoForm);
+      const effectiveTrack: PublicationTrack =
+        trackOverride ??
+        (status === "draft" ? "private_review" : sigPublicationTrack);
       const body = {
         symbol: sigSymbol,
         category: sigCategory,
@@ -664,17 +683,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
         timeframe: sigTimeframe,
         tier: sigTier,
         status,
+        publicationTrack: effectiveTrack,
+        analysisStatus: sigAnalysisStatus,
         confidenceScore: sigConfidence,
+        directionalConfidence: sigConfidence,
+        setupQuality: sigSetupQuality,
+        institutionalGate: sigInstitutionalGate,
+        dataQuality: sigDataQuality,
+        dealingZone: sigDealingZone,
+        publicationEligibility: sigPublicationEligibility,
         entryZone: entryDisplay,
         stopLoss: sigSl,
         takeProfit1: sigTp1,
         takeProfit2: sigTp2,
         takeProfit3: sigTp3 || undefined,
-        leverage: isCryptoForm ? sigLeverage.trim() || defaultLev : undefined,
+        leverage: isCryptoForm ? sigLeverage.trim() || undefined : undefined,
         breakevenRule: !isCryptoForm
           ? sigBreakevenRule.trim() || buildDefaultBreakevenRule(entryDisplay, sigTp1)
           : undefined,
-        capitalAllocationPct: sigCapitalPct.trim() || defaultCap,
+        capitalAllocationPct: sigCapitalPct.trim() || undefined,
         executionNote: sigExecutionNote.trim() || DEFAULT_SIGNAL_EXECUTION_NOTE,
         estimatedDuration: sigDuration || undefined,
         isLongTermSetup: sigIsLongTerm,
@@ -688,10 +715,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       };
       if (editingSignalId) {
         await apiRequest(`/api/admin/signals/${encodeURIComponent(editingSignalId)}`, "PATCH", body);
-        flashNotice(`Updated ${sigSymbol.toUpperCase()} (${status}).`);
+        flashNotice(`Updated ${sigSymbol.toUpperCase()} (${status} · ${effectiveTrack.replace("_", " ")}).`);
       } else {
         await apiRequest("/api/admin/signals", "POST", body);
-        flashNotice(`Created ${sigSymbol.toUpperCase()} (${status}).`);
+        flashNotice(`Created ${sigSymbol.toUpperCase()} (${status} · ${effectiveTrack.replace("_", " ")}).`);
       }
       resetSignalForm();
       await loadAllAdminData(true);
@@ -794,26 +821,34 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSigDirection(draft.direction);
     setSigTimeframe(draft.timeframe);
     setSigTier(draft.tier);
-    setSigConfidence(draft.confidenceScore);
+    setSigConfidence(draft.directionalConfidence ?? draft.confidenceScore);
+    const blockedApproved =
+      draft.publicationEligibility?.canPublishApprovedSignal === false ||
+      (draft.finalStatus !== undefined && draft.finalStatus !== "QUALIFIED");
+    setSigPublicationTrack(blockedApproved ? "educational_breakdown" : "approved_signal");
+    setSigAnalysisStatus(draft.finalStatus);
+    setSigSetupQuality(draft.setupQuality);
+    setSigInstitutionalGate(draft.institutionalGate);
+    setSigDataQuality(draft.dataQuality);
+    setSigDealingZone(draft.dealingZone);
+    setSigPublicationEligibility(draft.publicationEligibility);
     setSigEntry(draft.entryZone);
     setSigSl(draft.stopLoss);
     setSigTp1(draft.takeProfit1);
     setSigTp2(draft.takeProfit2);
     setSigTp3(draft.takeProfit3 || "");
     const draftIsCrypto = isCryptoSignalCategory(draft.category, draft.symbol);
-    setSigLeverage(
-      draftIsCrypto ? draft.leverage || getDefaultLeverageForCategory(draft.category, draft.symbol) : ""
-    );
+    setSigLeverage(draftIsCrypto ? draft.leverage || "" : "");
     setSigBreakevenRule(
       !draftIsCrypto
         ? draft.breakevenRule || buildDefaultBreakevenRule(draft.entryZone, draft.takeProfit1)
         : ""
     );
-    setSigCapitalPct(draft.capitalAllocationPct || getDefaultCapitalPctForCategory(draft.category, draft.symbol));
+    setSigCapitalPct(draft.capitalAllocationPct || "");
     setSigExecutionNote(draft.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE);
     setSigDuration(draft.estimatedDuration || "1–4 hours");
     setSigIsLongTerm(Boolean(draft.isLongTermSetup));
-    setSigRr(draft.riskRewardRatio || "1:2.0");
+    setSigRr(draft.riskRewardRatio || "");
     setSigInvalidation(draft.invalidationLevel);
     setSigSummary(draft.previewSummary);
     setSigContext(draft.marketContext);
@@ -836,7 +871,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleQuickPublishSignal = async (
     status: "draft" | "published",
-    tierOverride?: "free" | "premium"
+    tierOverride?: "free" | "premium",
+    trackOverride?: PublicationTrack
   ) => {
     if (!quickSignalDraft) return;
     setQuickSignalSaving(true);
@@ -847,15 +883,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
         quickSignalDraft.category,
         quickSignalDraft.symbol
       );
-      const defaultLev = getDefaultLeverageForCategory(
-        quickSignalDraft.category,
-        quickSignalDraft.symbol
-      );
-      const defaultCap = getDefaultCapitalPctForCategory(
-        quickSignalDraft.category,
-        quickSignalDraft.symbol
-      );
       const entryDisplay = formatEntryPointLabel(quickSignalDraft.entryZone, isCryptoDraft);
+      const effectiveTrack: PublicationTrack =
+        trackOverride ??
+        (status === "draft" ? "private_review" : "approved_signal");
       await apiRequest("/api/admin/signals", "POST", {
         symbol: quickSignalDraft.symbol.toUpperCase(),
         category: quickSignalDraft.category,
@@ -863,18 +894,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
         timeframe: quickSignalDraft.timeframe,
         tier: targetTier,
         status,
-        confidenceScore: quickSignalDraft.confidenceScore,
+        publicationTrack: effectiveTrack,
+        analysisStatus: quickSignalDraft.finalStatus,
+        confidenceScore: quickSignalDraft.directionalConfidence ?? quickSignalDraft.confidenceScore,
+        directionalConfidence:
+          quickSignalDraft.directionalConfidence ?? quickSignalDraft.confidenceScore,
+        setupQuality: quickSignalDraft.setupQuality,
+        institutionalGate: quickSignalDraft.institutionalGate,
+        dataQuality: quickSignalDraft.dataQuality,
+        dealingZone: quickSignalDraft.dealingZone,
+        publicationEligibility: quickSignalDraft.publicationEligibility,
+        wasWaitOrNoTrade: quickSignalDraft.wasWaitOrNoTrade,
         entryZone: entryDisplay,
         stopLoss: quickSignalDraft.stopLoss,
         takeProfit1: quickSignalDraft.takeProfit1,
         takeProfit2: quickSignalDraft.takeProfit2,
         takeProfit3: quickSignalDraft.takeProfit3 || undefined,
-        leverage: isCryptoDraft ? quickSignalDraft.leverage?.trim() || defaultLev : undefined,
+        leverage: isCryptoDraft ? quickSignalDraft.leverage?.trim() || undefined : undefined,
         breakevenRule: !isCryptoDraft
           ? quickSignalDraft.breakevenRule?.trim() ||
             buildDefaultBreakevenRule(entryDisplay, quickSignalDraft.takeProfit1)
           : undefined,
-        capitalAllocationPct: quickSignalDraft.capitalAllocationPct?.trim() || defaultCap,
+        capitalAllocationPct: quickSignalDraft.capitalAllocationPct?.trim() || undefined,
         executionNote: quickSignalDraft.executionNote?.trim() || DEFAULT_SIGNAL_EXECUTION_NOTE,
         estimatedDuration: quickSignalDraft.estimatedDuration || undefined,
         isLongTermSetup: Boolean(quickSignalDraft.isLongTermSetup),
@@ -891,8 +932,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       await loadAllAdminData(true);
       flashNotice(
         status === "published"
-          ? `Published ${sym} (${targetTier.toUpperCase()}) directly to Signals Centre.`
-          : `Saved ${sym} as Signals CMS draft.`
+          ? effectiveTrack === "educational_breakdown"
+            ? `Published ${sym} educational breakdown case study.`
+            : `Published ${sym} (${targetTier.toUpperCase()}) directly to Signals Centre.`
+          : `Saved ${sym} to Private Review drafts.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -2374,16 +2417,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       setSigSymbol(nextSym);
                     }
                     if (!editingSignalId) {
-                      setSigLeverage(
-                        nextIsCrypto ? getDefaultLeverageForCategory(nextCat, nextSym) : ""
-                      );
-                      if (
-                        !sigCapitalPct.trim() ||
-                        Object.values(DEFAULT_CAPITAL_PCT_BY_CATEGORY).includes(sigCapitalPct.trim())
-                      ) {
-                        setSigCapitalPct(getDefaultCapitalPctForCategory(nextCat, nextSym));
-                      }
                       if (!nextIsCrypto) {
+                        setSigLeverage("");
                         const nextEntry =
                           sigEntry.trim().toLowerCase() === "market price"
                             ? "Market Execution"
@@ -2571,31 +2606,142 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </div>
 
+            {/* Publication Track & Qualification Audit Summary */}
+            <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/40 p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold text-neutral-900 dark:text-white">
+                    Publication Track
+                  </div>
+                  <div className="text-[10px] text-neutral-500">
+                    Rejected / non-qualified setups cannot publish as Approved Signals.
+                  </div>
+                </div>
+                {sigAnalysisStatus && (
+                  <span
+                    className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold uppercase ${
+                      sigAnalysisStatus === "QUALIFIED"
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                        : sigAnalysisStatus === "AWAITING_CONFIRMATION" || sigAnalysisStatus === "ANALYSING"
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300"
+                          : "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                    }`}
+                  >
+                    {sigAnalysisStatus}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: "approved_signal", label: "Approved Signal" },
+                    { id: "educational_breakdown", label: "Educational" },
+                    { id: "private_review", label: "Private Review" },
+                  ] as const
+                ).map((t) => {
+                  const disabledOpt =
+                    t.id === "approved_signal" &&
+                    sigAnalysisStatus !== undefined &&
+                    sigAnalysisStatus !== "QUALIFIED";
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      disabled={disabledOpt}
+                      onClick={() => setSigPublicationTrack(t.id)}
+                      className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        sigPublicationTrack === t.id
+                          ? "border-dpx-teal bg-dpx-teal/15 text-dpx-teal"
+                          : "border-neutral-300 dark:border-dpx-border text-neutral-600 dark:text-neutral-400"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(sigSetupQuality !== undefined || sigDealingZone || sigInstitutionalGate || sigDataQuality) && (
+                <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-dpx-border text-[11px]">
+                  <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+                    <div>
+                      <span className="text-[10px] font-sans text-neutral-500 block">Directional</span>
+                      <span className="font-bold text-neutral-900 dark:text-white">{sigConfidence}%</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-sans text-neutral-500 block">Setup Quality</span>
+                      <span
+                        className={`font-bold ${
+                          typeof sigSetupQuality === "number" && sigSetupQuality >= 75
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {typeof sigSetupQuality === "number" ? `${sigSetupQuality}%` : "—"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-sans text-neutral-500 block">Spot / Entry Zone</span>
+                      <span className="font-semibold text-neutral-900 dark:text-white truncate block">
+                        {sigDealingZone
+                          ? `${sigDealingZone.currentPriceLocation} / ${sigDealingZone.proposedZoneLocation || "N/A"}`
+                          : "—"}
+                      </span>
+                    </div>
+                  </div>
+                  {sigDataQuality && (sigDataQuality.errors.length > 0 || sigDataQuality.warnings.length > 0) && (
+                    <div className="text-amber-700 dark:text-amber-300 space-y-0.5">
+                      {sigDataQuality.errors.map((e, i) => (
+                        <div key={`ce-${i}`} className="text-rose-600 dark:text-rose-400 font-medium">
+                          • {e}
+                        </div>
+                      ))}
+                      {sigDataQuality.warnings.map((w, i) => (
+                        <div key={`cw-${i}`}>• {w}</div>
+                      ))}
+                    </div>
+                  )}
+                  {sigInstitutionalGate && sigInstitutionalGate.failedCriteria.length > 0 && (
+                    <div className="text-rose-600 dark:text-rose-400 space-y-0.5">
+                      <div className="font-semibold">Failed Gate Criteria:</div>
+                      {sigInstitutionalGate.failedCriteria.map((c, i) => (
+                        <div key={`cf-${i}`}>✕ {c}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {isStructuredSignalCategory(sigCategory, sigSymbol) && (() => {
               const formIsCrypto = isCryptoSignalCategory(sigCategory, sigSymbol);
               const formEntryDisplay = formatEntryPointLabel(sigEntry, formIsCrypto);
-              const formDefaultCap = getDefaultCapitalPctForCategory(sigCategory, sigSymbol);
               return (
                 <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/60 p-3 space-y-2.5">
                   {formIsCrypto ? (
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="text-[11px] text-neutral-500 block mb-1">Leverage</label>
+                        <label className="text-[11px] text-neutral-500 block mb-1">
+                          Leverage (Optional · Manual)
+                        </label>
                         <input
                           type="text"
                           value={sigLeverage}
                           onChange={(e) => setSigLeverage(e.target.value)}
-                          placeholder={getDefaultLeverageForCategory(sigCategory, sigSymbol)}
+                          placeholder="Optional (none auto-set)"
                           className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-neutral-500 block mb-1">Capital %</label>
+                        <label className="text-[11px] text-neutral-500 block mb-1">
+                          Capital % (Optional · Manual)
+                        </label>
                         <input
                           type="text"
                           value={sigCapitalPct}
                           onChange={(e) => setSigCapitalPct(e.target.value)}
-                          placeholder={formDefaultCap}
+                          placeholder="Optional (none auto-set)"
                           className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
                         />
                       </div>
@@ -2628,13 +2774,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="text-[11px] text-neutral-500 block mb-1">
-                            Risk % Per Trade
+                            Risk % Per Trade (Optional)
                           </label>
                           <input
                             type="text"
                             value={sigCapitalPct}
                             onChange={(e) => setSigCapitalPct(e.target.value)}
-                            placeholder={formDefaultCap}
+                            placeholder="Optional (none auto-set)"
                             className="w-full min-h-[36px] px-2.5 rounded-lg border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-surface font-mono"
                           />
                         </div>
@@ -2675,9 +2821,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         symbol: sigSymbol || (formIsCrypto ? "BTCUSDT" : "EURUSD"),
                         category: sigCategory,
                         entryZone: formEntryDisplay,
-                        leverage: formIsCrypto
-                          ? sigLeverage || getDefaultLeverageForCategory(sigCategory, sigSymbol)
-                          : undefined,
+                        leverage: formIsCrypto ? sigLeverage || undefined : undefined,
                         breakevenRule: !formIsCrypto
                           ? sigBreakevenRule || buildDefaultBreakevenRule(sigEntry, sigTp1)
                           : undefined,
@@ -2685,7 +2829,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         takeProfit2: sigTp2 || undefined,
                         takeProfit3: sigTp3 || undefined,
                         stopLoss: sigSl || (formIsCrypto ? "45,354" : "1.0810"),
-                        capitalAllocationPct: sigCapitalPct || formDefaultCap,
+                        capitalAllocationPct: sigCapitalPct || undefined,
                         executionNote: sigExecutionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
                       })}
                     </pre>
@@ -2782,176 +2926,291 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 disabled={sigSaving}
-                onClick={() => void handleSaveSignal("draft")}
+                onClick={() => void handleSaveSignal("draft", "private_review")}
                 className="min-h-[38px] px-3.5 rounded-xl border border-neutral-300 dark:border-dpx-border font-semibold cursor-pointer"
               >
-                Save Draft
+                Save Private Draft
               </button>
               <button
                 type="button"
-                disabled={sigSaving}
+                disabled={
+                  sigSaving ||
+                  (sigPublicationTrack === "approved_signal" &&
+                    sigAnalysisStatus !== undefined &&
+                    sigAnalysisStatus !== "QUALIFIED")
+                }
                 onClick={() => void handleSaveSignal("approved")}
-                className="min-h-[38px] px-3.5 rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
+                className="min-h-[38px] px-3.5 rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 Approve
               </button>
               <button
                 type="button"
-                disabled={sigSaving}
+                disabled={
+                  sigSaving ||
+                  (sigPublicationTrack === "approved_signal" &&
+                    sigAnalysisStatus !== undefined &&
+                    sigAnalysisStatus !== "QUALIFIED")
+                }
                 onClick={() => void handleSaveSignal("published")}
-                className="min-h-[38px] flex-1 px-4 rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer"
+                className="min-h-[38px] flex-1 px-4 rounded-xl bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                Publish Signal
+                {sigPublicationTrack === "educational_breakdown"
+                  ? "Publish Educational Breakdown"
+                  : sigPublicationTrack === "private_review"
+                    ? "Save Private Review"
+                    : "Publish Approved Signal"}
               </button>
             </div>
           </div>
 
           <div className="lg:col-span-7 space-y-3">
-            <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
-              Signal Queue ({signals.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-display font-bold text-neutral-950 dark:text-white">
+                Analysis &amp; Signal Review Queue ({signals.length})
+              </h3>
+              <span className="text-[11px] text-neutral-500">
+                Directional vs Setup Quality · Track &amp; Gate Enforcement
+              </span>
+            </div>
             {signals.length === 0 ? (
-              <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
+              <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
                 No signals created yet. Author one on the left or import from Private AI Studio.
               </div>
             ) : (
-              signals.map((sig) => (
-                <div
-                  key={sig.id}
-                  className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-sm text-neutral-950 dark:text-white">
-                        {formatSignalSymbolDisplay(sig.symbol, sig.category)}
+              signals.map((sig) => {
+                const effStatus = sig.analysisStatus;
+                const isRejectedOrBlocked =
+                  effStatus === "REJECTED" ||
+                  effStatus === "INVALIDATED" ||
+                  effStatus === "DATA_ERROR" ||
+                  effStatus === "EXPIRED" ||
+                  effStatus === "AWAITING_CONFIRMATION";
+                const canPublishSigApproved =
+                  sig.publicationEligibility?.canPublishApprovedSignal ??
+                  (!effStatus || effStatus === "QUALIFIED");
+                const track = sig.publicationTrack || (sig.status === "draft" ? "private_review" : "approved_signal");
+                return (
+                  <div
+                    key={sig.id}
+                    className={`rounded-xl border bg-white dark:bg-dpx-surface p-4 space-y-2.5 ${
+                      isRejectedOrBlocked
+                        ? "border-rose-500/40"
+                        : effStatus === "QUALIFIED"
+                          ? "border-emerald-500/35"
+                          : "border-neutral-200 dark:border-dpx-border"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-sm text-neutral-950 dark:text-white">
+                          {formatSignalSymbolDisplay(sig.symbol, sig.category)}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${
+                            sig.direction === "BUY" ? "bg-emerald-500/15 text-emerald-500" : "bg-rose-500/15 text-rose-500"
+                          }`}
+                        >
+                          {formatSignalDirectionLabel(sig.direction, sig.category, sig.symbol)}
+                        </span>
+                        {effStatus && (
+                          <span
+                            className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold uppercase ${
+                              effStatus === "QUALIFIED"
+                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                : effStatus === "AWAITING_CONFIRMATION" || effStatus === "ANALYSING"
+                                  ? "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
+                                  : "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {effStatus}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-neutral-500 uppercase">
+                          {sig.timeframe} · {sig.category} · {sig.tier}
+                          {isCryptoSignalCategory(sig.category, sig.symbol) && sig.leverage
+                            ? ` · ${sig.leverage}`
+                            : ""}
+                          {sig.estimatedDuration ? ` · ${sig.estimatedDuration}` : ""}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
+                          {track.replace("_", " ")}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
+                          {sig.status}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-dpx-teal/15 text-dpx-teal font-mono text-[10px]">
+                          {sig.outcomeStatus}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Separated Directional vs Setup Quality & Dealing Zone Readout */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+                      <span>
+                        Directional:{" "}
+                        <strong className="text-neutral-950 dark:text-white">
+                          {sig.directionalConfidence ?? sig.confidenceScore}%
+                        </strong>
                       </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md font-mono font-bold text-[10px] ${
-                          sig.direction === "BUY" ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
-                        }`}
-                      >
-                        {formatSignalDirectionLabel(sig.direction, sig.category, sig.symbol)}
-                      </span>
-                      <span className="text-[11px] text-neutral-500 uppercase">
-                        {sig.timeframe} · {sig.category} · {sig.tier}
-                        {isCryptoSignalCategory(sig.category, sig.symbol) && sig.leverage
-                          ? ` · ${sig.leverage}`
-                          : ""}
-                        {sig.estimatedDuration ? ` · ${sig.estimatedDuration}` : ""}
-                      </span>
-                      {sig.isLongTermSetup && (
-                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-500 font-semibold text-[10px]">
-                          Long-Term Setup (&gt;4h)
+                      {typeof sig.setupQuality === "number" && (
+                        <span>
+                          Setup Quality:{" "}
+                          <strong
+                            className={
+                              sig.setupQuality >= 75
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }
+                          >
+                            {sig.setupQuality}%
+                          </strong>
+                        </span>
+                      )}
+                      {sig.dealingZone && (
+                        <span>
+                          Spot: <strong>{sig.dealingZone.currentPriceLocation}</strong> · Entry Zone:{" "}
+                          <strong>{sig.dealingZone.proposedZoneLocation || "N/A"}</strong>
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
-                        {sig.status}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-dpx-teal/15 text-dpx-teal font-mono text-[10px]">
-                        {sig.outcomeStatus}
-                      </span>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 font-mono text-[11px] text-neutral-600 dark:text-neutral-300 tabular-nums">
+                      <div>Entry: {sig.entryZone}</div>
+                      <div>SL: {sig.stopLoss}</div>
+                      <div>TP1: {sig.takeProfit1}</div>
+                      <div>TP2: {sig.takeProfit2 || "—"}</div>
+                      <div>TP3: {sig.takeProfit3 || "—"}</div>
+                      <div>R:R: {sig.riskRewardRatio}</div>
                     </div>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
-                    <div>Entry: {sig.entryZone}</div>
-                    <div>SL: {sig.stopLoss}</div>
-                    <div>TP1: {sig.takeProfit1}</div>
-                    <div>TP2: {sig.takeProfit2 || "—"}</div>
-                    <div>TP3: {sig.takeProfit3 || "—"}</div>
-                    <div>R:R: {sig.riskRewardRatio}</div>
-                  </div>
-                  {!isCryptoSignalCategory(sig.category, sig.symbol) && sig.breakevenRule && (
-                    <div className="text-[11px] text-dpx-teal font-medium">
-                      BE: {sig.breakevenRule}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {sig.status !== "published" && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSignalQuickPatch(sig.id, { status: "published" })}
-                        className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer"
-                      >
-                        Publish
-                      </button>
+
+                    {(sig.institutionalGate?.failedCriteria?.length || sig.dataQuality?.errors?.length || sig.dataQuality?.warnings?.length) ? (
+                      <div className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-2.5 py-2 text-[11px] space-y-0.5 text-rose-700 dark:text-rose-300">
+                        {sig.dataQuality?.errors?.map((err, idx) => (
+                          <div key={`sqe-${idx}`}>Data Error: {err}</div>
+                        ))}
+                        {sig.institutionalGate?.failedCriteria?.map((fail, idx) => (
+                          <div key={`sqf-${idx}`}>✕ {fail}</div>
+                        ))}
+                        {sig.dataQuality?.warnings?.map((warn, idx) => (
+                          <div key={`sqw-${idx}`} className="text-amber-600 dark:text-amber-300">
+                            ⚠ {warn}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {sig.institutionalGate?.passedCriteria?.length ? (
+                      <div className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate">
+                        ✓ {sig.institutionalGate.passedCriteria.slice(0, 3).join(" · ")}
+                      </div>
+                    ) : null}
+
+                    {!isCryptoSignalCategory(sig.category, sig.symbol) && sig.breakevenRule && (
+                      <div className="text-[11px] text-dpx-teal font-medium">
+                        BE: {sig.breakevenRule}
+                      </div>
                     )}
-                    {sig.status === "published" && (
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {sig.status !== "published" && (
+                        <button
+                          type="button"
+                          disabled={!canPublishSigApproved}
+                          title={
+                            canPublishSigApproved
+                              ? "Publish as Approved Signal"
+                              : sig.publicationEligibility?.blockedReason ||
+                                `Blocked: ${effStatus} setups cannot publish as Approved Signal`
+                          }
+                          onClick={() =>
+                            void handleSignalQuickPatch(sig.id, { status: "published" })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {canPublishSigApproved ? "Publish Approved Signal" : "Signal Publish Blocked"}
+                        </button>
+                      )}
+                      {sig.status === "published" && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSignalQuickPatch(sig.id, { status: "archived" })}
+                          className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
+                        >
+                          Archive
+                        </button>
+                      )}
+                      {(["TP_HIT", "SL_HIT", "INVALIDATED", "CLOSED"] as const).map((out) => (
+                        <button
+                          key={out}
+                          type="button"
+                          onClick={() => void handleSignalQuickPatch(sig.id, { outcomeStatus: out })}
+                          className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[10px] font-mono cursor-pointer hover:border-dpx-teal"
+                        >
+                          Mark {out}
+                        </button>
+                      ))}
                       <button
                         type="button"
-                        onClick={() => void handleSignalQuickPatch(sig.id, { status: "archived" })}
+                        onClick={() => {
+                          const sigIsCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
+                          setEditingSignalId(sig.id);
+                          setSigSymbol(sig.symbol);
+                          setSigCategory(sig.category);
+                          setSigDirection(sig.direction);
+                          setSigTimeframe(sig.timeframe);
+                          setSigTier(sig.tier);
+                          setSigConfidence(sig.directionalConfidence ?? sig.confidenceScore);
+                          setSigPublicationTrack(
+                            sig.publicationTrack || (sig.status === "draft" ? "private_review" : "approved_signal")
+                          );
+                          setSigAnalysisStatus(sig.analysisStatus);
+                          setSigSetupQuality(sig.setupQuality);
+                          setSigInstitutionalGate(sig.institutionalGate);
+                          setSigDataQuality(sig.dataQuality);
+                          setSigDealingZone(sig.dealingZone);
+                          setSigPublicationEligibility(sig.publicationEligibility);
+                          setSigEntry(sig.entryZone);
+                          setSigSl(sig.stopLoss);
+                          setSigTp1(sig.takeProfit1);
+                          setSigTp2(sig.takeProfit2 || "");
+                          setSigTp3(sig.takeProfit3 || "");
+                          setSigLeverage(sigIsCrypto ? sig.leverage || "" : "");
+                          setSigBreakevenRule(
+                            !sigIsCrypto
+                              ? sig.breakevenRule ||
+                                  buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1)
+                              : ""
+                          );
+                          setSigCapitalPct(sig.capitalAllocationPct || "");
+                          setSigExecutionNote(sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE);
+                          setSigDuration(sig.estimatedDuration || "1–4 hours");
+                          setSigIsLongTerm(Boolean(sig.isLongTermSetup));
+                          setSigRr(sig.riskRewardRatio);
+                          setSigInvalidation(sig.invalidationLevel);
+                          setSigSummary(sig.previewSummary);
+                          setSigContext(sig.marketContext);
+                          setSigEdu(sig.educationalExplanation);
+                          setSigEvidence(sig.ictSmcEvidence.join("\n"));
+                          setSigChartUrl(sig.chartImageUrl || "");
+                        }}
                         className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
                       >
-                        Archive
+                        Edit
                       </button>
-                    )}
-                    {(["TP_HIT", "SL_HIT", "INVALIDATED", "CLOSED"] as const).map((out) => (
                       <button
-                        key={out}
                         type="button"
-                        onClick={() => void handleSignalQuickPatch(sig.id, { outcomeStatus: out })}
-                        className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[10px] font-mono cursor-pointer hover:border-dpx-teal"
+                        onClick={() => void handleDeleteSignal(sig.id)}
+                        className="px-2 py-1 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer ml-auto"
                       >
-                        Mark {out}
+                        Delete
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const sigIsCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
-                        setEditingSignalId(sig.id);
-                        setSigSymbol(sig.symbol);
-                        setSigCategory(sig.category);
-                        setSigDirection(sig.direction);
-                        setSigTimeframe(sig.timeframe);
-                        setSigTier(sig.tier);
-                        setSigConfidence(sig.confidenceScore);
-                        setSigEntry(sig.entryZone);
-                        setSigSl(sig.stopLoss);
-                        setSigTp1(sig.takeProfit1);
-                        setSigTp2(sig.takeProfit2 || "");
-                        setSigTp3(sig.takeProfit3 || "");
-                        setSigLeverage(
-                          sigIsCrypto
-                            ? sig.leverage || getDefaultLeverageForCategory(sig.category, sig.symbol)
-                            : ""
-                        );
-                        setSigBreakevenRule(
-                          !sigIsCrypto
-                            ? sig.breakevenRule ||
-                                buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1)
-                            : ""
-                        );
-                        setSigCapitalPct(
-                          sig.capitalAllocationPct ||
-                            getDefaultCapitalPctForCategory(sig.category, sig.symbol)
-                        );
-                        setSigExecutionNote(sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE);
-                        setSigDuration(sig.estimatedDuration || "1–4 hours");
-                        setSigIsLongTerm(Boolean(sig.isLongTermSetup));
-                        setSigRr(sig.riskRewardRatio);
-                        setSigInvalidation(sig.invalidationLevel);
-                        setSigSummary(sig.previewSummary);
-                        setSigContext(sig.marketContext);
-                        setSigEdu(sig.educationalExplanation);
-                        setSigEvidence(sig.ictSmcEvidence.join("\n"));
-                        setSigChartUrl(sig.chartImageUrl || "");
-                      }}
-                      className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteSignal(sig.id)}
-                      className="px-2 py-1 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer ml-auto"
-                    >
-                      Delete
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -5554,11 +5813,88 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
             </div>
 
-            {quickSignalDraft.wasWaitOrNoTrade && (
-              <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300">
-                AI flagged this setup as Wait / below 80% accuracy gate. Review levels carefully before publishing to students.
-              </div>
-            )}
+            {(() => {
+              const draftStatus: AnalysisDecisionStatus =
+                quickSignalDraft.finalStatus ??
+                (quickSignalDraft.wasWaitOrNoTrade ? "REJECTED" : "QUALIFIED");
+              const draftCanApproved =
+                quickSignalDraft.publicationEligibility?.canPublishApprovedSignal ??
+                (!quickSignalDraft.wasWaitOrNoTrade && draftStatus === "QUALIFIED");
+              const draftCanEdu =
+                quickSignalDraft.publicationEligibility?.canPublishEducationalBreakdown ??
+                draftStatus !== "DATA_ERROR";
+              return (
+                <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/50 p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-neutral-900 dark:text-white">
+                      Qualification &amp; Publication Audit
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold uppercase ${
+                        draftStatus === "QUALIFIED"
+                          ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                          : draftStatus === "AWAITING_CONFIRMATION" || draftStatus === "ANALYSING"
+                            ? "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-300"
+                            : "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                      }`}
+                    >
+                      {draftStatus}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 font-mono tabular-nums text-[11px]">
+                    <div>
+                      <span className="text-[10px] font-sans text-neutral-500 block">Directional</span>
+                      <strong>
+                        {quickSignalDraft.directionalConfidence ?? quickSignalDraft.confidenceScore}%
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-sans text-neutral-500 block">Setup Quality</span>
+                      <strong
+                        className={
+                          typeof quickSignalDraft.setupQuality === "number" &&
+                          quickSignalDraft.setupQuality >= 75
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }
+                      >
+                        {typeof quickSignalDraft.setupQuality === "number"
+                          ? `${quickSignalDraft.setupQuality}%`
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-sans text-neutral-500 block">
+                        Spot / Zone
+                      </span>
+                      <strong className="truncate block">
+                        {quickSignalDraft.dealingZone
+                          ? `${quickSignalDraft.dealingZone.currentPriceLocation} / ${
+                              quickSignalDraft.dealingZone.proposedZoneLocation || "N/A"
+                            }`
+                          : "—"}
+                      </strong>
+                    </div>
+                  </div>
+                  {quickSignalDraft.institutionalGate?.failedCriteria?.length ? (
+                    <div className="text-[11px] text-rose-600 dark:text-rose-400 space-y-0.5">
+                      {quickSignalDraft.institutionalGate.failedCriteria.map((f, i) => (
+                        <div key={i}>✕ {f}</div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {!draftCanApproved && (
+                    <div className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                      {quickSignalDraft.publicationEligibility?.blockedReason ||
+                        "Not qualified for Approved Signal publication. Save to Private Review or publish as Educational Breakdown."}
+                    </div>
+                  )}
+                  <div className="hidden" aria-hidden="true">
+                    {String(draftCanEdu)}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div>
@@ -5583,15 +5919,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   onChange={(e) => {
                     const nextCat = e.target.value as AdminSignalRecord["category"];
                     const nextIsCrypto = isCryptoSignalCategory(nextCat, quickSignalDraft.symbol);
-                    const curCap = (quickSignalDraft.capitalAllocationPct || "").trim();
-                    const nextLev = nextIsCrypto
-                      ? quickSignalDraft.leverage?.trim() ||
-                        getDefaultLeverageForCategory(nextCat, quickSignalDraft.symbol)
-                      : undefined;
-                    const nextCap =
-                      !curCap || Object.values(DEFAULT_CAPITAL_PCT_BY_CATEGORY).includes(curCap)
-                        ? getDefaultCapitalPctForCategory(nextCat, quickSignalDraft.symbol)
-                        : curCap;
+                    const nextLev = nextIsCrypto ? quickSignalDraft.leverage?.trim() || undefined : undefined;
                     const curEntry = (quickSignalDraft.entryZone || "").trim();
                     const nextEntry = nextIsCrypto
                       ? curEntry.toLowerCase() === "market execution"
@@ -5610,7 +5938,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       entryZone: nextEntry,
                       leverage: nextLev,
                       breakevenRule: nextBe,
-                      capitalAllocationPct: nextCap,
                     });
                   }}
                   className="w-full min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-neutral-950 dark:text-white"
@@ -5772,7 +6099,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs items-end">
               <div>
                 <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
-                  Risk:Reward · Confidence %
+                  Risk:Reward · Directional Confidence %
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -5791,7 +6118,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     onChange={(e) =>
                       setQuickSignalDraft({
                         ...quickSignalDraft,
-                        confidenceScore: Number(e.target.value) || 80,
+                        confidenceScore: Number(e.target.value) || 0,
                       })
                     }
                     className="w-1/2 min-h-[38px] px-2.5 rounded-xl border border-neutral-300 dark:border-dpx-border bg-transparent font-mono text-neutral-950 dark:text-white"
@@ -5822,27 +6149,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 quickSignalDraft.entryZone,
                 draftIsCrypto
               );
-              const draftDefaultCap = getDefaultCapitalPctForCategory(
-                quickSignalDraft.category,
-                quickSignalDraft.symbol
-              );
               return (
                 <div className="space-y-2.5">
                   {draftIsCrypto ? (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                       <div>
                         <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
-                          Leverage
+                          Leverage (Optional)
                         </label>
                         <input
                           type="text"
-                          value={
-                            quickSignalDraft.leverage ??
-                            getDefaultLeverageForCategory(
-                              quickSignalDraft.category,
-                              quickSignalDraft.symbol
-                            )
-                          }
+                          value={quickSignalDraft.leverage ?? ""}
+                          placeholder="Optional"
                           onChange={(e) =>
                             setQuickSignalDraft({ ...quickSignalDraft, leverage: e.target.value })
                           }
@@ -5851,11 +6169,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </div>
                       <div>
                         <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
-                          Capital %
+                          Capital % (Optional)
                         </label>
                         <input
                           type="text"
-                          value={quickSignalDraft.capitalAllocationPct ?? draftDefaultCap}
+                          value={quickSignalDraft.capitalAllocationPct ?? ""}
+                          placeholder="Optional"
                           onChange={(e) =>
                             setQuickSignalDraft({
                               ...quickSignalDraft,
@@ -5926,11 +6245,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                         <div>
                           <label className="block text-[10px] font-semibold uppercase text-neutral-500 mb-1">
-                            Risk % Per Trade
+                            Risk % Per Trade (Optional)
                           </label>
                           <input
                             type="text"
-                            value={quickSignalDraft.capitalAllocationPct ?? draftDefaultCap}
+                            value={quickSignalDraft.capitalAllocationPct ?? ""}
+                            placeholder="Optional"
                             onChange={(e) =>
                               setQuickSignalDraft({
                                 ...quickSignalDraft,
@@ -5965,13 +6285,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       symbol: quickSignalDraft.symbol,
                       category: quickSignalDraft.category,
                       entryZone: draftEntryDisplay,
-                      leverage: draftIsCrypto
-                        ? quickSignalDraft.leverage ??
-                          getDefaultLeverageForCategory(
-                            quickSignalDraft.category,
-                            quickSignalDraft.symbol
-                          )
-                        : undefined,
+                      leverage: draftIsCrypto ? quickSignalDraft.leverage || undefined : undefined,
                       breakevenRule: !draftIsCrypto
                         ? quickSignalDraft.breakevenRule ??
                           buildDefaultBreakevenRule(
@@ -5983,8 +6297,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       takeProfit2: quickSignalDraft.takeProfit2 || undefined,
                       takeProfit3: quickSignalDraft.takeProfit3 || undefined,
                       stopLoss: quickSignalDraft.stopLoss,
-                      capitalAllocationPct:
-                        quickSignalDraft.capitalAllocationPct ?? draftDefaultCap,
+                      capitalAllocationPct: quickSignalDraft.capitalAllocationPct || undefined,
                       executionNote:
                         quickSignalDraft.executionNote ?? DEFAULT_SIGNAL_EXECUTION_NOTE,
                     })}
@@ -6017,39 +6330,66 @@ export const AdminView: React.FC<AdminViewProps> = ({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
-              <button
-                type="button"
-                disabled={quickSignalSaving}
-                onClick={() => void handleQuickPublishSignal("published", "premium")}
-                className="min-h-[42px] px-4 rounded-xl bg-dpx-teal text-black text-xs font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                {quickSignalSaving ? "Publishing..." : "Publish Premium Signal"}
-              </button>
-              <button
-                type="button"
-                disabled={quickSignalSaving}
-                onClick={() => void handleQuickPublishSignal("published", "free")}
-                className="min-h-[42px] px-4 rounded-xl bg-dpx-teal text-black text-xs font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                Publish Free Signal
-              </button>
-              <button
-                type="button"
-                disabled={quickSignalSaving}
-                onClick={() => void handleQuickPublishSignal("draft")}
-                className="min-h-[42px] px-3.5 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold text-neutral-900 dark:text-white cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Save Draft
-              </button>
-              <button
-                type="button"
-                onClick={() => applyDraftToSignalsCms(quickSignalDraft)}
-                className="min-h-[42px] px-3 rounded-xl text-xs font-semibold text-dpx-teal hover:underline cursor-pointer ml-auto whitespace-nowrap shrink-0"
-              >
-                Edit in Signals CMS
-              </button>
-            </div>
+            {(() => {
+              const draftCanApproved =
+                quickSignalDraft.publicationEligibility?.canPublishApprovedSignal ??
+                (!quickSignalDraft.wasWaitOrNoTrade &&
+                  (!quickSignalDraft.finalStatus || quickSignalDraft.finalStatus === "QUALIFIED"));
+              const draftCanEdu =
+                quickSignalDraft.publicationEligibility?.canPublishEducationalBreakdown ??
+                quickSignalDraft.finalStatus !== "DATA_ERROR";
+              return (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-200 dark:border-dpx-border">
+                  <button
+                    type="button"
+                    disabled={quickSignalSaving || !draftCanApproved}
+                    onClick={() => void handleQuickPublishSignal("published", "premium", "approved_signal")}
+                    className="min-h-[42px] px-4 rounded-xl bg-dpx-teal text-black text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    {quickSignalSaving
+                      ? "Publishing..."
+                      : draftCanApproved
+                        ? "Publish Approved (VIP)"
+                        : "Approved Signal Blocked"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={quickSignalSaving || !draftCanApproved}
+                    onClick={() => void handleQuickPublishSignal("published", "free", "approved_signal")}
+                    className="min-h-[42px] px-4 rounded-xl bg-dpx-teal text-black text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    Publish Approved (Free)
+                  </button>
+                  {draftCanEdu && (
+                    <button
+                      type="button"
+                      disabled={quickSignalSaving}
+                      onClick={() =>
+                        void handleQuickPublishSignal("published", "free", "educational_breakdown")
+                      }
+                      className="min-h-[42px] px-3.5 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold text-neutral-900 dark:text-white cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Publish Educational Breakdown
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={quickSignalSaving}
+                    onClick={() => void handleQuickPublishSignal("draft", undefined, "private_review")}
+                    className="min-h-[42px] px-3.5 rounded-xl border border-neutral-300 dark:border-dpx-border text-xs font-semibold text-neutral-900 dark:text-white cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Save Private Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyDraftToSignalsCms(quickSignalDraft)}
+                    className="min-h-[42px] px-3 rounded-xl text-xs font-semibold text-dpx-teal hover:underline cursor-pointer ml-auto whitespace-nowrap shrink-0"
+                  >
+                    Edit in Signals CMS
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

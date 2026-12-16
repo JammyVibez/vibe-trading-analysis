@@ -131,7 +131,12 @@ import { AssetWatchlistCategory, scanMarketWatchlist } from "./server/marketScan
 import { marketStreamManager } from "./server/marketStream.js";
 import { checkAllOpenJournalSetups } from "./server/outcomeTracker.js";
 import { initMarketIntelligenceStore } from "./server/marketIntelligence.js";
-import { createOrDraftAdminSignal, initPlatformStore } from "./server/platformStore.js";
+import {
+  PublicationRestrictionError,
+  createOrDraftAdminSignal,
+  initPlatformStore,
+} from "./server/platformStore.js";
+import type { PublicationTrack } from "./server/analysisQualification.js";
 import {
   ALL_USER_ROLES,
   canAccessPremiumContent,
@@ -148,8 +153,6 @@ import {
 import {
   DEFAULT_SIGNAL_EXECUTION_NOTE,
   buildDefaultBreakevenRule,
-  getDefaultCapitalPctForCategory,
-  inferRecommendedLeverage,
   isCryptoSignalCategory,
   resolveSignalCategory,
 } from "./shared/cryptoSignalFormat.js";
@@ -194,6 +197,9 @@ function parsePreferredExchange(raw: unknown): PreferredExchange {
 }
 
 function mapApiError(err: unknown): { status: number; detail: string } {
+  if (err instanceof PublicationRestrictionError) {
+    return { status: err.statusCode, detail: err.message };
+  }
   const rawMsg = err instanceof Error ? err.message : String(err);
   const cleanMsg = formatProviderErrorMessage(err);
   if (rawMsg.includes("No enabled AI provider") || rawMsg.includes("GEMINI_API_KEY is not configured")) {
@@ -2496,6 +2502,43 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
 
       const body = req.body ?? {};
       const snap = existing.radarAnalysisSnapshot;
+      const publicationTrack: PublicationTrack =
+        body.publicationTrack === "private_review" ||
+        body.publicationTrack === "educational_breakdown" ||
+        body.publicationTrack === "approved_signal"
+          ? body.publicationTrack
+          : "approved_signal";
+      const signalStatus: "draft" | "published" =
+        publicationTrack === "private_review" ? "draft" : "published";
+
+      // Block AI/admin override on rejected or unqualified radar analyses when publishing an Approved Signal
+      if (publicationTrack === "approved_signal") {
+        if (snap?.finalStatus && snap.finalStatus !== "QUALIFIED") {
+          res.status(422).json({
+            detail: `Rejected/unqualified radar analysis (${snap.finalStatus}) cannot be published as an Approved Signal. Save as Private Review or Educational Breakdown instead.`,
+          });
+          return;
+        }
+        if (snap?.institutionalGate && !snap.institutionalGate.passed) {
+          res.status(422).json({
+            detail: `Publication blocked by institutional gate: ${snap.institutionalGate.mandatoryFailures[0] || snap.institutionalGate.failedCriteria[0] || "Mandatory rule failed."}`,
+          });
+          return;
+        }
+        if (snap?.dataQuality && !snap.dataQuality.isTradableData) {
+          res.status(422).json({
+            detail: `Publication blocked by data-quality gate: ${snap.dataQuality.errors[0] || "DATA_ERROR"}.`,
+          });
+          return;
+        }
+        if (snap?.action === "WAIT" || existing.action === "WAIT") {
+          res.status(422).json({
+            detail: "WAIT / NO TRADE radar alerts cannot be published as Approved Signals. Preserve for Private Review or publish as an Educational Breakdown.",
+          });
+          return;
+        }
+      }
+
       const rawDirection = String(
         body.direction ||
           (snap?.action === "BUY" || snap?.action === "SELL"
@@ -2512,7 +2555,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         .toUpperCase();
 
       if (rawDirection !== "BUY" && rawDirection !== "SELL") {
-        res.status(400).json({ detail: "Select a clear BUY or SELL direction before publishing to students." });
+        res.status(400).json({ detail: "Select a clear BUY or SELL direction before publishing." });
         return;
       }
 
@@ -2550,7 +2593,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       const marketContext = String(
         body.marketContext ||
           (snap
-            ? `${snap.setupType} · HTF (${snap.htfTimeframe}) ${snap.htfBias} · ${snap.currentZone} zone · ${snap.latestStructureEvent}`
+            ? `${snap.setupType} · HTF (${snap.htfTimeframe}) ${snap.htfBias} · Proposed Zone: ${snap.dealingZone?.proposedZoneLocation || snap.currentZone} (Spot: ${snap.dealingZone?.currentPriceLocation || snap.currentZone}) · ${snap.latestStructureEvent}`
             : existing.message)
       ).trim();
       const educationalExplanation = String(
@@ -2568,12 +2611,8 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
             ].filter(Boolean)
           : [];
       const isCrypto = isCryptoSignalCategory(category, symbol);
-      const leverage = isCrypto
-        ? typeof body.leverage === "string" && body.leverage.trim()
-          ? body.leverage.trim()
-          : snap?.leverage ||
-            existing.leverage ||
-            inferRecommendedLeverage({ category, symbol, entry: entryZone, stopLoss })
+      const leverage = isCrypto && typeof body.leverage === "string" && body.leverage.trim()
+        ? body.leverage.trim()
         : undefined;
       const breakevenRule = !isCrypto
         ? typeof body.breakevenRule === "string" && body.breakevenRule.trim()
@@ -2585,9 +2624,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       const capitalAllocationPct =
         typeof body.capitalAllocationPct === "string" && body.capitalAllocationPct.trim()
           ? body.capitalAllocationPct.trim()
-          : snap?.capitalAllocationPct ||
-            existing.capitalAllocationPct ||
-            getDefaultCapitalPctForCategory(category, symbol);
+          : undefined;
       const executionNote =
         typeof body.executionNote === "string" && body.executionNote.trim()
           ? body.executionNote.trim()
@@ -2605,8 +2642,18 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         direction: rawDirection,
         timeframe,
         tier,
-        status: "published",
-        confidenceScore: Number(body.confidenceScore ?? snap?.confidenceScore ?? existing.confidenceScore) || 80,
+        status: signalStatus,
+        publicationTrack,
+        analysisStatus: snap?.finalStatus,
+        confidenceScore: Number(body.confidenceScore ?? snap?.directionalConfidence ?? snap?.confidenceScore ?? existing.confidenceScore) || 80,
+        directionalConfidence: snap?.directionalConfidence ?? snap?.confidenceScore,
+        setupQuality: snap?.setupQuality,
+        institutionalGate: snap?.institutionalGate,
+        dataQuality: snap?.dataQuality,
+        dealingZone: snap?.dealingZone,
+        publicationEligibility: snap?.publicationEligibility,
+        scoringMethodology: snap?.scoringMethodology,
+        triggerPrice: snap?.triggerPrice ?? null,
         previewSummary,
         entryZone,
         stopLoss,

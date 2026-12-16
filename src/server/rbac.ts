@@ -1,4 +1,13 @@
 import { SignalCategory } from "../shared/cryptoSignalFormat.js";
+import type {
+  AnalysisDecisionStatus,
+  DataQualityReport,
+  DealingZoneReport,
+  InstitutionalGateResult,
+  PublicationEligibility,
+  PublicationTrack,
+  ScoringMethodologyDoc,
+} from "./analysisQualification.js";
 
 export type UserRole =
   | "super_admin"
@@ -140,7 +149,16 @@ export interface PublishedSignalRecord {
   tier: "free" | "premium";
   status: "draft" | "approved" | "published" | "archived";
   outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  publicationTrack?: PublicationTrack;
+  analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number;
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
   previewSummary: string;
   entryZone: string;
   stopLoss: string;
@@ -185,7 +203,15 @@ export interface PublicSignalView {
   tier: "free" | "premium";
   status: PublishedSignalRecord["status"];
   outcomeStatus: PublishedSignalRecord["outcomeStatus"];
+  publicationTrack?: PublicationTrack;
+  analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number | null;
+  directionalConfidence: number | null;
+  setupQuality: number | null;
+  institutionalGate: InstitutionalGateResult | null;
+  dataQuality: DataQualityReport | null;
+  dealingZone: DealingZoneReport | null;
+  publicationEligibility: PublicationEligibility | null;
   previewSummary: string;
   locked: boolean;
   entryZone: string | null;
@@ -231,7 +257,15 @@ export function sanitizeSignalForUser(
       tier: signal.tier,
       status: signal.status,
       outcomeStatus: signal.outcomeStatus,
+      publicationTrack: signal.publicationTrack ?? "approved_signal",
+      analysisStatus: signal.analysisStatus,
       confidenceScore: null,
+      directionalConfidence: null,
+      setupQuality: null,
+      institutionalGate: null,
+      dataQuality: null,
+      dealingZone: null,
+      publicationEligibility: null,
       previewSummary: signal.previewSummary,
       locked: true,
       entryZone: null,
@@ -268,7 +302,15 @@ export function sanitizeSignalForUser(
     tier: signal.tier,
     status: signal.status,
     outcomeStatus: signal.outcomeStatus,
+    publicationTrack: signal.publicationTrack ?? "approved_signal",
+    analysisStatus: signal.analysisStatus,
     confidenceScore: signal.confidenceScore,
+    directionalConfidence: signal.directionalConfidence ?? signal.confidenceScore,
+    setupQuality: signal.setupQuality ?? null,
+    institutionalGate: signal.institutionalGate ?? null,
+    dataQuality: signal.dataQuality ?? null,
+    dealingZone: signal.dealingZone ?? null,
+    publicationEligibility: signal.publicationEligibility ?? null,
     previewSummary: signal.previewSummary,
     locked: false,
     entryZone: signal.entryZone,

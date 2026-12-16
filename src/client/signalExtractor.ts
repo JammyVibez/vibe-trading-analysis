@@ -1,17 +1,20 @@
 import {
   DEFAULT_SIGNAL_EXECUTION_NOTE,
   buildDefaultBreakevenRule,
-  getDefaultCapitalPctForCategory,
-  inferRecommendedLeverage,
   isCryptoSignalCategory,
   resolveSignalCategory,
 } from "../shared/cryptoSignalFormat";
 import {
   AdminSignalRecord,
+  AnalysisDecisionStatus,
   ConfluenceReport,
+  DataQualityReport,
+  DealingZoneReport,
   HybridBrief,
   IctAnalysisReport,
   IctTradeSetup,
+  InstitutionalGateResult,
+  PublicationEligibility,
   ScreenshotAnalysisReport,
 } from "./types";
 
@@ -22,6 +25,13 @@ export interface AdminSignalDraft {
   timeframe: string;
   tier: "free" | "premium";
   confidenceScore: number;
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
   entryZone: string;
   stopLoss: string;
   takeProfit1: string;
@@ -67,7 +77,9 @@ export function buildSignalDraftFromBrief(
   const parts = brief.symbolAndTimeframe.split(/[\s—·-]+/).filter(Boolean);
   const symbol = cleanSymbol(quant?.symbol || parts[0] || "BTCUSDT");
   const timeframe = (quant?.timeframe || parts[1] || "1h").toLowerCase();
-  const isWait = brief.suggestedAction === "Wait";
+  const isWait =
+    brief.suggestedAction === "Wait" ||
+    (brief.qualification !== undefined && brief.qualification.finalStatus !== "QUALIFIED");
   const direction: "BUY" | "SELL" =
     brief.suggestedAction === "Sell"
       ? "SELL"
@@ -77,8 +89,10 @@ export function buildSignalDraftFromBrief(
           ? "SELL"
           : "BUY";
 
+  const qual = brief.qualification;
   const confidenceScore =
-    brief.confidence === "High" ? 86 : brief.confidence === "Medium" ? 74 : 58;
+    qual?.directionalConfidence ??
+    (brief.confidence === "High" ? 86 : brief.confidence === "Medium" ? 74 : 58);
   const category = inferSignalCategory(symbol);
   const isCrypto = isCryptoSignalCategory(category, symbol);
   const entryZone =
@@ -96,6 +110,13 @@ export function buildSignalDraftFromBrief(
     timeframe,
     tier: "premium",
     confidenceScore,
+    directionalConfidence: qual?.directionalConfidence,
+    setupQuality: qual?.setupQuality,
+    institutionalGate: qual?.institutionalGate,
+    dataQuality: qual?.dataQuality,
+    dealingZone: qual?.dealingZone,
+    finalStatus: qual?.finalStatus,
+    publicationEligibility: qual?.publicationEligibility,
     entryZone,
     stopLoss: brief.howToPlaceTrade.stopLossOrder || brief.keyLevels.invalidation || "Invalidation level",
     takeProfit1,
@@ -107,18 +128,11 @@ export function buildSignalDraftFromBrief(
         .filter((s) => s && s !== brief.howToPlaceTrade.takeProfitOrder)[0] ||
       "",
     takeProfit3: brief.howToPlaceTrade.takeProfit3 || "",
-    leverage: isCrypto
-      ? inferRecommendedLeverage({
-          category,
-          symbol,
-          entry: entryZone,
-          stopLoss: brief.howToPlaceTrade.stopLossOrder || brief.keyLevels.invalidation,
-        })
-      : undefined,
+    leverage: undefined,
     breakevenRule: !isCrypto
       ? buildDefaultBreakevenRule(entryZone, takeProfit1)
       : undefined,
-    capitalAllocationPct: getDefaultCapitalPctForCategory(category, symbol),
+    capitalAllocationPct: undefined,
     executionNote: DEFAULT_SIGNAL_EXECUTION_NOTE,
     estimatedDuration: brief.holdingPeriod?.approximateDuration || "",
     isLongTermSetup: Boolean(brief.holdingPeriod?.isLongTermSetup || brief.holdingPeriod?.type === "Long-Term Setup"),
@@ -132,7 +146,7 @@ export function buildSignalDraftFromBrief(
     educationalExplanation:
       brief.teachingNote ||
       brief.whyPriceMayMoveThisWay ||
-      "Wait for candle confirmation inside the marked entry zone before executing with 1% max risk.",
+      "Wait for candle confirmation inside the marked entry zone and evaluate personal risk tolerances before execution.",
     ictSmcEvidence: [
       brief.structureAndInstitutionalMap.liquidityAndZones,
       brief.structureAndInstitutionalMap.volumeAndTrendStrength,
@@ -153,7 +167,10 @@ export function buildSignalDraftFromIctSetup(
 ): AdminSignalDraft {
   const symbol = cleanSymbol(setup.instrument || report?.symbol || "BTCUSDT");
   const timeframe = (setup.timeframe || report?.timeframe || "1h").toLowerCase();
-  const isWait = setup.action === "NO TRADE";
+  const finalStatus = setup.finalStatus ?? report?.finalStatus;
+  const isWait =
+    setup.action === "NO TRADE" ||
+    (finalStatus !== undefined && finalStatus !== "QUALIFIED");
   const direction: "BUY" | "SELL" =
     setup.action === "SELL"
       ? "SELL"
@@ -173,9 +190,12 @@ export function buildSignalDraftFromIctSetup(
   const rrString =
     setup.riskRewardRatio !== null && Number.isFinite(setup.riskRewardRatio)
       ? `1:${Number(setup.riskRewardRatio).toFixed(1)}`
-      : "1:2.0";
+      : "—";
 
-  const confidenceScore = Math.max(40, Math.min(99, Math.round(setup.confidenceScore || 78)));
+  const confidenceScore = Math.max(
+    0,
+    Math.min(100, Math.round(setup.directionalConfidence ?? setup.confidenceScore ?? 0))
+  );
   const category = inferSignalCategory(symbol);
   const isCrypto = isCryptoSignalCategory(category, symbol);
   const entryZone = formatRange(entryLow, entryHigh);
@@ -187,23 +207,23 @@ export function buildSignalDraftFromIctSetup(
     timeframe,
     tier: "premium",
     confidenceScore,
+    directionalConfidence: setup.directionalConfidence ?? report?.directionalConfidence,
+    setupQuality: setup.setupQuality ?? report?.setupQuality,
+    institutionalGate: setup.institutionalGate ?? report?.institutionalGate,
+    dataQuality: setup.dataQuality ?? report?.dataQuality,
+    dealingZone: setup.dealingZone ?? report?.dealingZone,
+    finalStatus,
+    publicationEligibility: setup.publicationEligibility ?? report?.publicationEligibility,
     entryZone,
     stopLoss: sl || String(setup.keyInvalidationLevel ?? ""),
     takeProfit1: tp1 || "Liquidity Target 1",
     takeProfit2: tp2,
     takeProfit3: tp3,
-    leverage: isCrypto
-      ? inferRecommendedLeverage({
-          category,
-          symbol,
-          entry: entryZone,
-          stopLoss: sl || setup.keyInvalidationLevel,
-        })
-      : undefined,
+    leverage: undefined,
     breakevenRule: !isCrypto
       ? buildDefaultBreakevenRule(entryZone, tp1 || "Liquidity Target 1")
       : undefined,
-    capitalAllocationPct: getDefaultCapitalPctForCategory(category, symbol),
+    capitalAllocationPct: undefined,
     executionNote: DEFAULT_SIGNAL_EXECUTION_NOTE,
     estimatedDuration: setup.estimatedDuration || "",
     isLongTermSetup: Boolean(setup.isLongTermSetup),
@@ -221,7 +241,7 @@ export function buildSignalDraftFromIctSetup(
       report?.beginnerSummary?.actionGuidance ||
       report?.beginnerSummary?.marketStory ||
       setup.entryConfirmationConditions.slice(0, 3).join(" • ") ||
-      "Wait for structure confirmation at the zone and protect capital at invalidation.",
+      "Wait for structure confirmation at the zone and respect the invalidation level.",
     ictSmcEvidence: [
       ...(setup.supportingConcepts || []),
       ...(setup.reasonsFor || []),
@@ -240,6 +260,13 @@ export function buildSignalDraftFromScreenshot(
   const base = buildSignalDraftFromIctSetup(report.setup, {
     symbol: report.instrument,
     timeframe: report.timeframe,
+    directionalConfidence: report.directionalConfidence,
+    setupQuality: report.setupQuality,
+    institutionalGate: report.institutionalGate,
+    dataQuality: report.dataQuality,
+    dealingZone: report.dealingZone,
+    finalStatus: report.finalStatus,
+    publicationEligibility: report.publicationEligibility,
   });
   return {
     ...base,

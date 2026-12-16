@@ -39,14 +39,14 @@ import {
   formatRiskAllocationLine,
   formatSignalDirectionLabel,
   formatSignalSymbolDisplay,
-  getDefaultCapitalPctForCategory,
-  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
   normalizeLeverageLabel,
 } from "../../shared/cryptoSignalFormat";
 import {
+  AnalysisDecisionStatus,
   AutoAlertPreferences,
   NotificationKind,
+  PublicationTrack,
   RadarScanSummary,
   RadarScannedAnalysisSnapshot,
   RadarStatusSnapshot,
@@ -81,13 +81,34 @@ interface NotificationCenterProps {
   ) => Promise<{ notification: TradeNotification; overview: RadarScannedAnalysisSnapshot }>;
   onPublishRadarSignal?: (
     notifId: string,
-    payload?: { tier?: "free" | "premium"; direction?: "BUY" | "SELL" }
+    payload?: {
+      tier?: "free" | "premium";
+      direction?: "BUY" | "SELL";
+      publicationTrack?: PublicationTrack;
+    }
   ) => Promise<{ signalId: string; tier: "free" | "premium" }>;
   onCustomizeRadarSignal?: (
     notif: TradeNotification,
     overview?: RadarScannedAnalysisSnapshot | null
   ) => void;
   onClosePositionFromAlert?: (notif: TradeNotification) => Promise<void>;
+}
+
+function decisionStatusBadgeClass(status?: AnalysisDecisionStatus): string {
+  switch (status) {
+    case "QUALIFIED":
+      return "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
+    case "AWAITING_CONFIRMATION":
+    case "ANALYSING":
+      return "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+    case "REJECTED":
+    case "INVALIDATED":
+    case "EXPIRED":
+    case "DATA_ERROR":
+      return "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400";
+    default:
+      return "border-dpx-border bg-dpx-bg text-neutral-600 dark:text-neutral-300";
+  }
 }
 
 function formatRelativeTime(iso: string): string {
@@ -523,13 +544,14 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const handleSendSignalFromRadar = async (
     n: TradeNotification,
     tier: "free" | "premium",
-    direction?: "BUY" | "SELL"
+    direction?: "BUY" | "SELL",
+    publicationTrack: PublicationTrack = "approved_signal"
   ) => {
     if (!onPublishRadarSignal) return;
     setActionError(null);
     setPublishingId(n.id);
     try {
-      const result = await onPublishRadarSignal(n.id, { tier, direction });
+      const result = await onPublishRadarSignal(n.id, { tier, direction, publicationTrack });
       setPublishFeedback({ notifId: n.id, tier: result.tier });
       setOverviewData((prev) =>
         prev
@@ -559,6 +581,15 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   ];
 
   const activeOverview = overviewData || inspectedNotif?.radarAnalysisSnapshot || null;
+  const resolvedOverviewStatus: AnalysisDecisionStatus =
+    activeOverview?.finalStatus ??
+    (activeOverview?.action === "WAIT" ? "AWAITING_CONFIRMATION" : "QUALIFIED");
+  const canPublishApprovedSignal =
+    activeOverview?.publicationEligibility?.canPublishApprovedSignal ??
+    (resolvedOverviewStatus === "QUALIFIED" && activeOverview?.action !== "WAIT");
+  const canPublishEduBreakdown =
+    activeOverview?.publicationEligibility?.canPublishEducationalBreakdown ??
+    resolvedOverviewStatus !== "DATA_ERROR";
   const resolvedOverviewDirection: "BUY" | "SELL" =
     directionOverride ||
     (activeOverview?.action === "BUY" || activeOverview?.action === "SELL"
@@ -746,10 +777,141 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
               {activeOverview && !overviewLoading && (
                 <>
-                  {/* Multi-Timeframe & Market Structure Matrix */}
+                  {/* Decision Status, Separated Scores & Publication Eligibility */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-dpx-muted">
+                        Qualification &amp; Gate Audit
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[11px] font-mono font-bold uppercase ${decisionStatusBadgeClass(
+                          resolvedOverviewStatus
+                        )}`}
+                      >
+                        {resolvedOverviewStatus}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 divide-x divide-dpx-border rounded-md border border-dpx-border bg-dpx-bg text-xs">
+                      <div className="p-2.5">
+                        <div className="text-[10px] text-neutral-500 uppercase">Directional</div>
+                        <div className="font-mono font-bold tabular-nums text-neutral-950 dark:text-white mt-0.5">
+                          {activeOverview.directionalConfidence ?? activeOverview.confidenceScore}%
+                        </div>
+                      </div>
+                      <div className="p-2.5">
+                        <div className="text-[10px] text-neutral-500 uppercase">Setup Quality</div>
+                        <div
+                          className={`font-mono font-bold tabular-nums mt-0.5 ${
+                            typeof activeOverview.setupQuality === "number" &&
+                            activeOverview.setupQuality >= 75
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {typeof activeOverview.setupQuality === "number"
+                            ? `${activeOverview.setupQuality}%`
+                            : "—"}
+                        </div>
+                      </div>
+                      <div className="p-2.5">
+                        <div className="text-[10px] text-neutral-500 uppercase">Gate</div>
+                        <div
+                          className={`font-mono font-semibold mt-0.5 ${
+                            activeOverview.institutionalGate?.passed
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {activeOverview.institutionalGate
+                            ? activeOverview.institutionalGate.passed
+                              ? "PASSED"
+                              : "BLOCKED"
+                            : resolvedOverviewStatus === "QUALIFIED"
+                              ? "PASSED"
+                              : "BLOCKED"}
+                        </div>
+                      </div>
+                      <div className="p-2.5">
+                        <div className="text-[10px] text-neutral-500 uppercase">Data Feed</div>
+                        <div
+                          className={`font-mono font-semibold mt-0.5 ${
+                            activeOverview.dataQuality?.status === "DATA_ERROR"
+                              ? "text-rose-600 dark:text-rose-400"
+                              : activeOverview.dataQuality?.status === "DEGRADED"
+                                ? "text-amber-600 dark:text-amber-300"
+                                : "text-emerald-600 dark:text-emerald-400"
+                          }`}
+                        >
+                          {activeOverview.dataQuality?.status || "OK"}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug">
+                      {activeOverview.scoringMethodology?.disclaimer ||
+                        "Scores are deterministic multi-factor heuristics (0–100), not statistically calibrated probabilities."}
+                    </div>
+
+                    {activeOverview.dataQuality &&
+                      (activeOverview.dataQuality.errors.length > 0 ||
+                        activeOverview.dataQuality.warnings.length > 0) && (
+                        <div className="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] space-y-1 text-amber-800 dark:text-amber-200">
+                          <div className="font-semibold uppercase tracking-wider text-[10px]">
+                            Data Quality Audit ({activeOverview.dataQuality.barCount} bars ·{" "}
+                            {activeOverview.dataQuality.freshness})
+                          </div>
+                          {activeOverview.dataQuality.errors.map((err, idx) => (
+                            <div key={`dqe-${idx}`} className="text-rose-600 dark:text-rose-400 font-medium">
+                              • {err}
+                            </div>
+                          ))}
+                          {activeOverview.dataQuality.warnings.map((w, idx) => (
+                            <div key={`dqw-${idx}`}>• {w}</div>
+                          ))}
+                        </div>
+                      )}
+
+                    {activeOverview.institutionalGate && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                        <div className="rounded-md border border-dpx-border bg-dpx-card p-2.5 space-y-1">
+                          <div className="font-semibold text-emerald-700 dark:text-emerald-400 uppercase text-[10px]">
+                            Passed Criteria ({activeOverview.institutionalGate.passedCriteria.length})
+                          </div>
+                          {activeOverview.institutionalGate.passedCriteria.length === 0 ? (
+                            <div className="text-neutral-500">None logged</div>
+                          ) : (
+                            <ul className="space-y-0.5 text-neutral-700 dark:text-neutral-300">
+                              {activeOverview.institutionalGate.passedCriteria.slice(0, 6).map((c, idx) => (
+                                <li key={idx}>✓ {c}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                        <div className="rounded-md border border-dpx-border bg-dpx-card p-2.5 space-y-1">
+                          <div className="font-semibold text-rose-700 dark:text-rose-400 uppercase text-[10px]">
+                            Failed / Blocking ({activeOverview.institutionalGate.failedCriteria.length})
+                          </div>
+                          {activeOverview.institutionalGate.failedCriteria.length === 0 ? (
+                            <div className="text-emerald-600 dark:text-emerald-400">
+                              All mandatory criteria passed
+                            </div>
+                          ) : (
+                            <ul className="space-y-0.5 text-rose-700 dark:text-rose-300">
+                              {activeOverview.institutionalGate.failedCriteria.map((c, idx) => (
+                                <li key={idx}>✕ {c}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Multi-Timeframe & Market Structure + Dealing Range Separation */}
                   <div className="space-y-2">
                     <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-dpx-muted">
-                      Structure &amp; Multi-Timeframe Context
+                      Structure, MTF Context &amp; Dealing Range
                     </div>
                     <div className="grid grid-cols-3 divide-x divide-dpx-border rounded-md border border-dpx-border bg-dpx-bg text-xs">
                       <div className="p-2.5">
@@ -775,13 +937,43 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         </div>
                       </div>
                       <div className="p-2.5">
-                        <div className="text-[10px] text-neutral-500 uppercase">Dealing Zone</div>
+                        <div className="text-[10px] text-neutral-500 uppercase">
+                          Spot vs Proposed Zone
+                        </div>
                         <div className="font-medium mt-0.5 text-neutral-900 dark:text-neutral-200 truncate">
-                          {activeOverview.currentZone}
-                          {activeOverview.inOteZone ? " · OTE" : ""}
+                          {activeOverview.dealingZone
+                            ? `${activeOverview.dealingZone.currentPriceLocation} / ${
+                                activeOverview.dealingZone.proposedZoneLocation || "N/A"
+                              }`
+                            : `${activeOverview.currentZone}${
+                                activeOverview.inOteZone ? " · OTE" : ""
+                              }`}
                         </div>
                       </div>
                     </div>
+
+                    {activeOverview.dealingZone && (
+                      <div className="grid grid-cols-3 divide-x divide-dpx-border rounded-md border border-dpx-border bg-dpx-card text-[11px] font-mono tabular-nums">
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-[10px] font-sans text-neutral-500 block">Swing High</span>
+                          <span className="text-neutral-900 dark:text-white font-semibold">
+                            {formatPriceClean(activeOverview.dealingZone.relevantSwingHigh)}
+                          </span>
+                        </div>
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-[10px] font-sans text-neutral-500 block">Equilibrium (50%)</span>
+                          <span className="text-neutral-900 dark:text-white font-semibold">
+                            {formatPriceClean(activeOverview.dealingZone.equilibrium)}
+                          </span>
+                        </div>
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-[10px] font-sans text-neutral-500 block">Swing Low</span>
+                          <span className="text-neutral-900 dark:text-white font-semibold">
+                            {formatPriceClean(activeOverview.dealingZone.relevantSwingLow)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="rounded-md border border-dpx-border bg-dpx-card px-3 py-2.5 text-xs space-y-1">
                       <div className="flex items-center justify-between gap-2">
@@ -827,10 +1019,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         activeOverview.entryZone,
                         overviewIsCrypto
                       );
-                      const overviewDefaultCap = getDefaultCapitalPctForCategory(
-                        activeOverview.category,
-                        activeOverview.symbol
-                      );
+                      const levLabel = normalizeLeverageLabel(activeOverview.leverage, "");
+                      const capLine = overviewIsCrypto
+                        ? formatCapitalAllocationLine(activeOverview.capitalAllocationPct, "")
+                        : formatRiskAllocationLine(activeOverview.capitalAllocationPct, "");
                       return (
                         <div className="rounded-md border border-dpx-border divide-y divide-dpx-border bg-dpx-card text-xs font-mono tabular-nums">
                           <div className="grid grid-cols-2 divide-x divide-dpx-border">
@@ -902,59 +1094,40 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                             </div>
                           </div>
 
-                          {overviewIsCrypto ? (
-                            <div className="grid grid-cols-3 divide-x divide-dpx-border bg-dpx-bg">
-                              <div className="p-2.5">
-                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
-                                  Leverage
-                                </div>
-                                <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
-                                  {normalizeLeverageLabel(
-                                    activeOverview.leverage,
-                                    getDefaultLeverageForCategory(
-                                      activeOverview.category,
-                                      activeOverview.symbol
-                                    )
-                                  )}
-                                </div>
-                              </div>
-                              <div className="p-2.5 col-span-2">
-                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
-                                  Capital &amp; Risk
-                                </div>
-                                <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
-                                  {formatCapitalAllocationLine(
-                                    activeOverview.capitalAllocationPct,
-                                    overviewDefaultCap
-                                  )}
-                                </div>
-                              </div>
+                          {!overviewIsCrypto && (
+                            <div className="px-2.5 py-2 bg-dpx-bg text-[11px] font-sans">
+                              <span className="text-neutral-500 uppercase text-[10px] mr-1.5">
+                                Break-Even (BE):
+                              </span>
+                              <span className="font-semibold text-[#0A7E74] dark:text-[#17C6B8]">
+                                {activeOverview.breakevenRule ||
+                                  buildDefaultBreakevenRule(overviewEntry, activeOverview.takeProfit1)}
+                              </span>
                             </div>
-                          ) : (
+                          )}
+
+                          {(levLabel || capLine) && (
                             <div className="grid grid-cols-3 divide-x divide-dpx-border bg-dpx-bg">
-                              <div className="p-2.5 col-span-2">
-                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
-                                  Break-Even (BE) Logic
+                              {levLabel && (
+                                <div className="p-2.5">
+                                  <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                    Leverage (Manual)
+                                  </div>
+                                  <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5">
+                                    {levLabel}
+                                  </div>
                                 </div>
-                                <div className="font-semibold text-[#0A7E74] dark:text-[#17C6B8] mt-0.5 font-sans">
-                                  {activeOverview.breakevenRule ||
-                                    buildDefaultBreakevenRule(
-                                      overviewEntry,
-                                      activeOverview.takeProfit1
-                                    )}
+                              )}
+                              {capLine && (
+                                <div className={`p-2.5 ${levLabel ? "col-span-2" : "col-span-3"}`}>
+                                  <div className="text-[10px] font-sans text-neutral-500 uppercase">
+                                    Allocation (Manual)
+                                  </div>
+                                  <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
+                                    {capLine}
+                                  </div>
                                 </div>
-                              </div>
-                              <div className="p-2.5">
-                                <div className="text-[10px] font-sans text-neutral-500 uppercase">
-                                  Risk Per Trade
-                                </div>
-                                <div className="font-semibold text-neutral-900 dark:text-neutral-200 mt-0.5 font-sans">
-                                  {formatRiskAllocationLine(
-                                    activeOverview.capitalAllocationPct,
-                                    overviewDefaultCap
-                                  )}
-                                </div>
-                              </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -972,7 +1145,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                   {(activeOverview.aiReasoning || activeOverview.reasonsFor.length > 0) && (
                     <div className="space-y-2">
                       <div className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-dpx-muted">
-                        Scan Reasoning &amp; Evidence
+                        Market Observations &amp; Evidence
                       </div>
                       {activeOverview.aiReasoning && (
                         <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
@@ -1031,10 +1204,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                     </div>
                   )}
 
-                  {/* Direction Selector when Setup was WAIT */}
-                  {activeOverview.action === "WAIT" && (
+                  {/* Direction Selector only when user customizes / publishes Educational Breakdown */}
+                  {activeOverview.action === "WAIT" && canPublishApprovedSignal && (
                     <div className="pt-2 border-t border-dpx-border flex items-center justify-between gap-2 text-xs">
-                      <span className="text-neutral-500">Direction if publishing now:</span>
+                      <span className="text-neutral-500">Direction if publishing:</span>
                       <div className="inline-flex rounded-md border border-dpx-border overflow-hidden">
                         {(["BUY", "SELL"] as const).map((dir) => (
                           <button
@@ -1065,8 +1238,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               )}
             </div>
 
-            {/* Sticky Footer Action Bar: Drive Signal to Premium Students */}
+            {/* Sticky Footer Action Bar: Publication Eligibility & 3-Track Separation */}
             <div className="px-4 sm:px-5 py-3 border-t border-dpx-border bg-dpx-surface space-y-2 shrink-0">
+              {!isAlreadyPublished && !canPublishApprovedSignal && activeOverview && (
+                <div className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                  Approved Signal blocked:{" "}
+                  {activeOverview.publicationEligibility?.blockedReason ||
+                    `Status is ${resolvedOverviewStatus}. Only QUALIFIED setups may publish as Approved Signals.`}
+                </div>
+              )}
+
               {isAlreadyPublished ? (
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
@@ -1092,15 +1273,22 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                   {onPublishRadarSignal && (
                     <button
                       type="button"
-                      disabled={publishingId === inspectedNotif.id}
+                      disabled={publishingId === inspectedNotif.id || !canPublishApprovedSignal}
+                      title={
+                        canPublishApprovedSignal
+                          ? "Publish Qualified Approved Signal to Premium Students"
+                          : activeOverview?.publicationEligibility?.blockedReason ||
+                            "Blocked: setup not QUALIFIED"
+                      }
                       onClick={() =>
                         void handleSendSignalFromRadar(
                           inspectedNotif,
                           "premium",
-                          resolvedOverviewDirection
+                          resolvedOverviewDirection,
+                          "approved_signal"
                         )
                       }
-                      className="flex-1 min-h-[38px] px-3.5 rounded-md bg-dpx-teal text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      className="flex-1 min-h-[38px] px-3.5 rounded-md bg-dpx-teal text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                     >
                       {publishingId === inspectedNotif.id ? (
                         <>
@@ -1110,13 +1298,17 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                       ) : (
                         <>
                           <Send className="w-3.5 h-3.5" />
-                          <span>Send to Premium Students</span>
+                          <span>
+                            {canPublishApprovedSignal
+                              ? "Publish Approved Signal (VIP)"
+                              : "Approved Signal Blocked"}
+                          </span>
                         </>
                       )}
                     </button>
                   )}
 
-                  {onPublishRadarSignal && (
+                  {onPublishRadarSignal && canPublishEduBreakdown && (
                     <button
                       type="button"
                       disabled={publishingId === inspectedNotif.id}
@@ -1124,12 +1316,13 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         void handleSendSignalFromRadar(
                           inspectedNotif,
                           "free",
-                          resolvedOverviewDirection
+                          resolvedOverviewDirection,
+                          "educational_breakdown"
                         )
                       }
                       className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal cursor-pointer"
                     >
-                      Send Free
+                      Publish Educational Breakdown
                     </button>
                   )}
 
@@ -1140,7 +1333,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                       className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
-                      <span>Customize</span>
+                      <span>Private Review / Edit</span>
                     </button>
                   )}
 
@@ -1570,10 +1763,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
                       {isTrade && !isLockedPremium && (n.entryZone || n.stopLoss || n.takeProfit) && (() => {
                         const notifIsCrypto = isCryptoTradeNotification(n);
-                        const notifDefaultCap = getDefaultCapitalPctForCategory(
-                          n.radarAnalysisSnapshot?.category,
-                          n.symbol
-                        );
+                        const notifLev = normalizeLeverageLabel(n.leverage, "");
+                        const notifAlloc = notifIsCrypto
+                          ? formatCapitalAllocationLine(n.capitalAllocationPct, "")
+                          : formatRiskAllocationLine(n.capitalAllocationPct, "");
+                        const beText =
+                          !notifIsCrypto && (n.breakevenRule || n.radarAnalysisSnapshot?.breakevenRule)
+                            ? n.breakevenRule ||
+                              n.radarAnalysisSnapshot?.breakevenRule ||
+                              buildDefaultBreakevenRule(n.entryZone, n.takeProfit)
+                            : "";
                         return (
                           <div className="rounded-md border border-dpx-border bg-dpx-bg overflow-hidden text-[11px] font-mono tabular-nums divide-y divide-dpx-border">
                             <div className="grid grid-cols-3 divide-x divide-dpx-border">
@@ -1603,43 +1802,33 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                               </div>
                             </div>
                             {notifIsCrypto ? (
-                              <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
-                                <span>
-                                  Leverage:{" "}
-                                  <strong className="text-neutral-900 dark:text-neutral-200">
-                                    {normalizeLeverageLabel(
-                                      n.leverage,
-                                      getDefaultLeverageForCategory(
-                                        n.radarAnalysisSnapshot?.category,
-                                        n.symbol
-                                      )
-                                    )}
-                                  </strong>
-                                </span>
-                                <span className="font-sans">
-                                  {formatCapitalAllocationLine(
-                                    n.capitalAllocationPct,
-                                    notifDefaultCap
+                              (notifLev || notifAlloc) && (
+                                <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
+                                  {notifLev && (
+                                    <span>
+                                      Leverage:{" "}
+                                      <strong className="text-neutral-900 dark:text-neutral-200">
+                                        {notifLev}
+                                      </strong>
+                                    </span>
                                   )}
-                                </span>
-                              </div>
+                                  {notifAlloc && <span className="font-sans">{notifAlloc}</span>}
+                                </div>
+                              )
                             ) : (
-                              <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
-                                <span className="truncate font-sans">
-                                  BE:{" "}
-                                  <strong className="text-[#0A7E74] dark:text-[#17C6B8]">
-                                    {n.breakevenRule ||
-                                      n.radarAnalysisSnapshot?.breakevenRule ||
-                                      buildDefaultBreakevenRule(n.entryZone, n.takeProfit)}
-                                  </strong>
-                                </span>
-                                <span className="font-sans shrink-0">
-                                  {formatRiskAllocationLine(
-                                    n.capitalAllocationPct,
-                                    notifDefaultCap
+                              (beText || notifAlloc) && (
+                                <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-600 dark:text-neutral-400">
+                                  {beText && (
+                                    <span className="truncate font-sans">
+                                      BE:{" "}
+                                      <strong className="text-[#0A7E74] dark:text-[#17C6B8]">
+                                        {beText}
+                                      </strong>
+                                    </span>
                                   )}
-                                </span>
-                              </div>
+                                  {notifAlloc && <span className="font-sans shrink-0">{notifAlloc}</span>}
+                                </div>
+                              )
                             )}
                           </div>
                         );
@@ -1669,24 +1858,34 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-dpx-border text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:border-dpx-teal cursor-pointer"
                               >
                                 <Compass className="w-3 h-3 text-dpx-teal" />
-                                <span>Scan Overview</span>
+                                <span>Audit Setup</span>
                               </button>
 
-                              {onPublishRadarSignal && !publishedId && (
-                                <button
-                                  type="button"
-                                  disabled={publishingId === n.id}
-                                  onClick={() => void handleSendSignalFromRadar(n, "premium")}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dpx-teal text-black text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                                >
-                                  {publishingId === n.id ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Send className="w-3 h-3" />
-                                  )}
-                                  <span>Send to Premium</span>
-                                </button>
-                              )}
+                              {onPublishRadarSignal &&
+                                !publishedId &&
+                                (n.radarAnalysisSnapshot?.publicationEligibility?.canPublishApprovedSignal ??
+                                  n.action !== "WAIT") && (
+                                  <button
+                                    type="button"
+                                    disabled={publishingId === n.id}
+                                    onClick={() =>
+                                      void handleSendSignalFromRadar(
+                                        n,
+                                        "premium",
+                                        undefined,
+                                        "approved_signal"
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dpx-teal text-black text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {publishingId === n.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Send className="w-3 h-3" />
+                                    )}
+                                    <span>Send to Premium</span>
+                                  </button>
+                                )}
 
                               {publishedId && (
                                 <button

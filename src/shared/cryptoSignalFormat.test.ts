@@ -80,34 +80,36 @@ test("resolves categories, direction labels, and defaults for Crypto vs Traditio
   assert.equal(isStructuredSignalCategory("Bonds", "TLT"), true);
   assert.equal(isStructuredSignalCategory("Commodities", "USOIL"), true);
 
-  assert.equal(getDefaultLeverageForCategory("Crypto", "BTCUSDT"), "10X");
+  assert.equal(getDefaultLeverageForCategory("Crypto", "BTCUSDT"), "");
   assert.equal(getDefaultLeverageForCategory("Forex", "EURUSD"), "");
   assert.equal(getDefaultLeverageForCategory("Indices", "NAS100"), "");
   assert.equal(getDefaultLeverageForCategory("Bonds", "US10Y"), "");
   assert.equal(getDefaultLeverageForCategory("Commodities", "USOIL"), "");
-  assert.equal(getDefaultCapitalPctForCategory("Crypto", "BTCUSDT"), "5%");
-  assert.equal(getDefaultCapitalPctForCategory("Forex", "EURUSD"), "1%");
-  assert.equal(getDefaultCapitalPctForCategory("Bonds", "US10Y"), "1%");
-  assert.equal(getDefaultCapitalPctForCategory("Commodities", "USOIL"), "1%");
+  assert.equal(getDefaultCapitalPctForCategory("Crypto", "BTCUSDT"), "");
+  assert.equal(getDefaultCapitalPctForCategory("Forex", "EURUSD"), "");
+  assert.equal(getDefaultCapitalPctForCategory("Bonds", "US10Y"), "");
+  assert.equal(getDefaultCapitalPctForCategory("Commodities", "USOIL"), "");
 });
 
 test("normalizes leverage, risk, entry point, and break-even rules cleanly", () => {
   assert.equal(normalizeLeverageLabel("10"), "10X");
   assert.equal(normalizeLeverageLabel("10x"), "10X");
-  assert.equal(normalizeLeverageLabel(""), "10X");
+  assert.equal(normalizeLeverageLabel(""), "");
   assert.equal(normalizeCapitalPctLabel("5"), "5%");
   assert.equal(normalizeCapitalPctLabel("Use 5% of capital"), "5%");
   assert.equal(normalizeCapitalPctLabel("Risk 1% per trade"), "1%");
   assert.equal(formatCapitalAllocationLine("5"), "Use 5% of capital");
   assert.equal(formatRiskAllocationLine("1"), "Risk 1% per trade");
+  assert.equal(formatCapitalAllocationLine(""), "");
+  assert.equal(formatRiskAllocationLine(""), "");
   assert.equal(formatEntryPointLabel("Market Price", true), "Market Price");
   assert.equal(formatEntryPointLabel("Market Price", false), "Market Execution");
   assert.equal(formatEntryPointLabel("Entry Point: 1.0850", false), "1.0850");
   assert.equal(buildDefaultBreakevenRule("1.0850", "1.0920"), "Move SL to BE @ 1.0850 once TP1 hits");
   assert.equal(buildDefaultBreakevenRule("Market Execution", "21,850"), DEFAULT_BREAKEVEN_RULE);
   assert.equal(formatBreakevenLine("", "1.0850", "1.0920"), "BE: Move SL to BE @ 1.0850 once TP1 hits");
-  assert.equal(inferRecommendedLeverage({ entry: 46441.9, stopLoss: 45354.6, category: "Crypto", symbol: "BTCUSDT" }), "10X");
-  assert.equal(inferRecommendedLeverage({ entry: 50000, stopLoss: 46000, category: "Crypto", symbol: "BTCUSDT" }), "3X");
+  assert.equal(inferRecommendedLeverage({ entry: 46441.9, stopLoss: 45354.6, category: "Crypto", symbol: "BTCUSDT" }), "");
+  assert.equal(inferRecommendedLeverage({ entry: 50000, stopLoss: 46000, category: "Crypto", symbol: "BTCUSDT" }), "");
   assert.equal(inferRecommendedLeverage({ entry: 1.085, stopLoss: 1.081, category: "Forex", symbol: "EURUSD" }), "");
 });
 
@@ -176,12 +178,12 @@ test("formatSignalCallText and formatSignalNotificationContent use BUY/SELL, Ent
       "TP2: 1.0965",
       "SL: 1.0815",
       "BE: Move SL to BE @ 1.0850 once TP1 hits",
-      "Risk 1% per trade",
       "Always use proper risk management.",
     ].join("\n\n")
   );
   assert.equal(fxCall.includes("Leverage"), false);
   assert.equal(fxCall.includes("LONG"), false);
+  assert.equal(fxCall.includes("Risk 1%"), false);
 
   const indexNotif = formatSignalNotificationContent({
     symbol: "NAS100",
@@ -197,7 +199,7 @@ test("formatSignalCallText and formatSignalNotificationContent use BUY/SELL, Ent
   assert.equal(indexNotif.message.includes("SHORT"), false);
   assert.match(indexNotif.message, /^SELL NAS100\n\nEntry Point: 21,500\n\nTP: 21,200\n\nSL: 21,680/);
   assert.match(indexNotif.message, /BE: Move SL to BE @ 21,500 once TP1 hits/);
-  assert.match(indexNotif.message, /Risk 1% per trade/);
+  assert.equal(indexNotif.message.includes("Risk 1%"), false);
 
   const bondNotif = formatSignalNotificationContent({
     symbol: "TLT",
@@ -226,7 +228,7 @@ test("formatSignalCallText and formatSignalNotificationContent use BUY/SELL, Ent
   });
   assert.match(oilCall, /^BUY USOIL\n\nEntry Point: Market Execution\n\nTP: 73\.40/);
   assert.match(oilCall, /BE: Move SL to BE once TP1 hits/);
-  assert.match(oilCall, /Risk 1% per trade/);
+  assert.equal(oilCall.includes("Risk 1%"), false);
   assert.equal(oilCall.includes("Leverage"), false);
 
   const goldCall = formatSignalCallText({

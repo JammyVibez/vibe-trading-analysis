@@ -40,6 +40,7 @@ import {
   createAnnouncement,
   createCommunitySpace,
   createContentReport,
+  PublicationRestrictionError,
   createOrDraftAdminSignal,
   createPendingPaystackTransaction,
   createStudentAiSession,
@@ -1302,7 +1303,8 @@ platformRouter.post("/api/admin/signals", async (req: Request, res: Response) =>
     await flushIfServerless();
     res.status(201).json({ signal });
   } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    const status = err instanceof PublicationRestrictionError ? err.statusCode : 400;
+    res.status(status).json({ detail: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -1404,7 +1406,8 @@ platformRouter.patch("/api/admin/signals/:id", async (req: Request, res: Respons
     await flushIfServerless();
     res.json({ signal, memoryCreated });
   } catch (err) {
-    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    const status = err instanceof PublicationRestrictionError ? err.statusCode : 400;
+    res.status(status).json({ detail: err instanceof Error ? err.message : String(err) });
   }
 });
 

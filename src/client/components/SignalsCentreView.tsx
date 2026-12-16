@@ -24,8 +24,6 @@ import {
   formatSignalCallText,
   formatSignalDirectionLabel,
   formatSignalSymbolDisplay,
-  getDefaultCapitalPctForCategory,
-  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
   isStructuredSignalCategory,
   normalizeLeverageLabel,
@@ -320,8 +318,12 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                 sig.category,
                 sig.symbol
               );
-              const defaultLev = getDefaultLeverageForCategory(sig.category, sig.symbol);
-              const defaultCap = getDefaultCapitalPctForCategory(sig.category, sig.symbol);
+              const explicitLeverage = isCrypto ? normalizeLeverageLabel(sig.leverage, "") : "";
+              const explicitAllocation = sig.capitalAllocationPct
+                ? isCrypto
+                  ? formatCapitalAllocationLine(sig.capitalAllocationPct, "")
+                  : formatRiskAllocationLine(sig.capitalAllocationPct, "")
+                : "";
               const entryDisplay = formatEntryPointLabel(sig.entryZone, isCrypto);
               const breakevenDisplay = !isCrypto
                 ? formatBreakevenLine(sig.breakevenRule, entryDisplay, sig.takeProfit1).replace(
@@ -368,6 +370,32 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                         <span className={`font-semibold ${outcomeTextClass(sig.outcomeStatus)}`}>
                           {sig.outcomeStatus.replace("_", " ")}
                         </span>
+                        {sig.publicationTrack === "educational_breakdown" && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-[#6B7280] dark:text-[#9CA3AF]">
+                              Educational Breakdown
+                            </span>
+                          </>
+                        )}
+                        {sig.analysisStatus && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={`font-semibold ${
+                                sig.analysisStatus === "QUALIFIED"
+                                  ? "text-[#16A34A] dark:text-[#22C55E]"
+                                  : sig.analysisStatus === "REJECTED" ||
+                                      sig.analysisStatus === "INVALIDATED" ||
+                                      sig.analysisStatus === "DATA_ERROR"
+                                    ? "text-[#DC2626] dark:text-[#EF4444]"
+                                    : "text-[#D97706] dark:text-[#F59E0B]"
+                              }`}
+                            >
+                              {sig.analysisStatus}
+                            </span>
+                          </>
+                        )}
                         {sig.isLongTermSetup && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -460,9 +488,9 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                         <div className="rounded-md border border-[#E4E7EC] dark:border-[#1E242E] overflow-hidden">
                           <div className="px-3 py-2 bg-[#F7F8FA] dark:bg-[#11151B] border-b border-[#E4E7EC] dark:border-[#1E242E] flex items-center justify-between gap-2">
                             <span className="text-[11px] font-mono font-semibold text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
-                              {isCrypto
-                                ? `${displayDirection} · Leverage: ${normalizeLeverageLabel(sig.leverage, defaultLev)}`
-                                : `${displayDirection} · ${formatRiskAllocationLine(sig.capitalAllocationPct, defaultCap)}`}
+                              {displayDirection}
+                              {isCrypto && explicitLeverage ? ` · Leverage: ${explicitLeverage}` : ""}
+                              {!isCrypto && explicitAllocation ? ` · ${explicitAllocation}` : ""}
                               {sig.riskRewardRatio ? ` · ${sig.riskRewardRatio} R:R` : ""}
                             </span>
                             <button
@@ -507,13 +535,13 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                               </div>
                             </div>
 
-                            {isCrypto && (
+                            {isCrypto && explicitLeverage && (
                               <div className="px-3 py-2 flex items-center justify-between gap-2">
                                 <span className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4]">
                                   Leverage
                                 </span>
                                 <span className="font-bold text-[#111318] dark:text-white">
-                                  {normalizeLeverageLabel(sig.leverage, defaultLev)}
+                                  {explicitLeverage}
                                 </span>
                               </div>
                             )}
@@ -600,11 +628,15 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                             )}
 
                             <div className="px-3 py-2 bg-[#F7F8FA]/70 dark:bg-[#11151B]/70 font-sans text-[11px] flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-semibold text-[#111318] dark:text-white">
-                                {isCrypto
-                                  ? formatCapitalAllocationLine(sig.capitalAllocationPct, defaultCap)
-                                  : formatRiskAllocationLine(sig.capitalAllocationPct, defaultCap)}
-                              </span>
+                              {explicitAllocation ? (
+                                <span className="font-semibold text-[#111318] dark:text-white">
+                                  {explicitAllocation}
+                                </span>
+                              ) : (
+                                <span className="font-semibold text-[#5A6270] dark:text-[#8E96A4]">
+                                  Size per your own risk plan
+                                </span>
+                              )}
                               <span className="text-[#5A6270] dark:text-[#8E96A4]">
                                 {sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE}
                               </span>
@@ -745,9 +777,18 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                           <span className="uppercase tracking-wider font-semibold text-[#0B847A] dark:text-[#17C6B8]">
                             Structure &amp; Reasoning
                           </span>
-                          {sig.confidenceScore !== null && (
+                          {(typeof sig.directionalConfidence === "number" ||
+                            typeof sig.setupQuality === "number" ||
+                            typeof sig.confidenceScore === "number") && (
                             <span className="text-[#5A6270] dark:text-[#8E96A4] tabular-nums">
-                              {sig.confidenceScore}% confidence
+                              {typeof sig.directionalConfidence === "number" &&
+                              typeof sig.setupQuality === "number"
+                                ? `Dir ${sig.directionalConfidence}% · Setup ${sig.setupQuality}%`
+                                : typeof sig.directionalConfidence === "number"
+                                  ? `Dir ${sig.directionalConfidence}%`
+                                  : typeof sig.setupQuality === "number"
+                                    ? `Setup ${sig.setupQuality}%`
+                                    : `Score ${sig.confidenceScore}%`}
                             </span>
                           )}
                         </div>
@@ -832,10 +873,14 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                       activeSignal.entryZone,
                       activeIsCrypto
                     );
-                    const activeDefaultCap = getDefaultCapitalPctForCategory(
-                      activeSignal.category,
-                      activeSignal.symbol
-                    );
+                    const activeExplicitLev = activeIsCrypto
+                      ? normalizeLeverageLabel(activeSignal.leverage, "")
+                      : "";
+                    const activeExplicitAlloc = activeSignal.capitalAllocationPct
+                      ? activeIsCrypto
+                        ? formatCapitalAllocationLine(activeSignal.capitalAllocationPct, "")
+                        : formatRiskAllocationLine(activeSignal.capitalAllocationPct, "")
+                      : "";
                     return (
                       <>
                         <div className="truncate">
@@ -845,18 +890,12 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                           <strong className="text-[#111318] dark:text-white">
                             {activeEntryDisplay}
                           </strong>
-                          {activeIsCrypto && (
+                          {activeIsCrypto && activeExplicitLev && (
                             <>
                               {" "}·{" "}
                               <span className="text-[#5A6270] dark:text-[#8E96A4]">Leverage:</span>{" "}
                               <strong className="text-[#111318] dark:text-white">
-                                {normalizeLeverageLabel(
-                                  activeSignal.leverage,
-                                  getDefaultLeverageForCategory(
-                                    activeSignal.category,
-                                    activeSignal.symbol
-                                  )
-                                )}
+                                {activeExplicitLev}
                               </strong>
                             </>
                           )}
@@ -883,16 +922,8 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                           </div>
                         )}
                         <div className="font-sans text-[11px] text-[#5A6270] dark:text-[#8E96A4] leading-snug">
-                          {activeIsCrypto
-                            ? formatCapitalAllocationLine(
-                                activeSignal.capitalAllocationPct,
-                                activeDefaultCap
-                              )
-                            : formatRiskAllocationLine(
-                                activeSignal.capitalAllocationPct,
-                                activeDefaultCap
-                              )}{" "}
-                          · {activeSignal.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE}
+                          {activeExplicitAlloc ? `${activeExplicitAlloc} · ` : ""}
+                          {activeSignal.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE}
                         </div>
                       </>
                     );

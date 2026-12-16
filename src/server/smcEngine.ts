@@ -92,8 +92,8 @@ function findPivots(
     let isHigh = true;
     let isLow = true;
     for (let k = 1; k <= lookback; k++) {
-      if (bars[i].high <= bars[i - k].high || bars[i].high < bars[i + k].high) isHigh = false;
-      if (bars[i].low >= bars[i - k].low || bars[i].low > bars[i + k].low) isLow = false;
+      if (bars[i].high < bars[i - k].high || bars[i].high <= bars[i + k].high) isHigh = false;
+      if (bars[i].low > bars[i - k].low || bars[i].low >= bars[i + k].low) isLow = false;
     }
     if (isHigh) {
       nodes.push({
@@ -155,7 +155,10 @@ function detectBreaksForScope(
     const prevLow = [...lows].reverse().find((l) => l.idx < i);
     const close = bars[i].close;
 
-    if (prevHigh && prevHigh.idx > lastBrokenHighIdx && close > prevHigh.price) {
+    const bullBreak = Boolean(prevHigh && prevHigh.idx > lastBrokenHighIdx && close > prevHigh.price);
+    const bearBreak = Boolean(prevLow && prevLow.idx > lastBrokenLowIdx && close < prevLow.price);
+
+    if (bullBreak && prevHigh) {
       const kind: "BOS" | "CHOCH" = activeTrend === "Bearish" ? "CHOCH" : "BOS";
       events.push({
         idx: i,
@@ -174,7 +177,8 @@ function detectBreaksForScope(
       });
       activeTrend = "Bullish";
       lastBrokenHighIdx = prevHigh.idx;
-    } else if (prevLow && prevLow.idx > lastBrokenLowIdx && close < prevLow.price) {
+    }
+    if (bearBreak && prevLow) {
       const kind: "BOS" | "CHOCH" = activeTrend === "Bullish" ? "CHOCH" : "BOS";
       events.push({
         idx: i,

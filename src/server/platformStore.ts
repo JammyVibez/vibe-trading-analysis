@@ -29,15 +29,32 @@ import {
   DEFAULT_SIGNAL_EXECUTION_NOTE,
   buildDefaultBreakevenRule,
   formatSignalNotificationContent,
-  getDefaultCapitalPctForCategory,
-  getDefaultLeverageForCategory,
   isCryptoSignalCategory,
   normalizeCapitalPctLabel,
   normalizeLeverageLabel,
   resolveSignalCategory,
 } from "../shared/cryptoSignalFormat.js";
+import {
+  SCORING_METHODOLOGY,
+  validateRiskRewardAndGeometry,
+  type AnalysisDecisionStatus,
+  type DataQualityReport,
+  type DealingZoneReport,
+  type InstitutionalGateResult,
+  type PublicationEligibility,
+  type PublicationTrack,
+  type ScoringMethodologyDoc,
+} from "./analysisQualification.js";
 
 export type { PublishedSignalRecord, PublicSignalView };
+
+export class PublicationRestrictionError extends Error {
+  statusCode = 422;
+  constructor(message: string) {
+    super(message);
+    this.name = "PublicationRestrictionError";
+  }
+}
 
 export type CommunityPostPermission = "all" | "premium" | "free" | "staff";
 
@@ -1771,10 +1788,140 @@ export function listActivePublishedSignals(): PublishedSignalRecord[] {
     .slice();
 }
 
+function parseEntryPriceForGate(raw?: string | null): number | null {
+  if (!raw) return null;
+  const matches = String(raw).replace(/,/g, "").match(/-?\d+(?:\.\d+)?/g);
+  if (!matches || matches.length === 0) return null;
+  const nums = matches
+    .slice(0, 2)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (nums.length === 0) return null;
+  return nums.length === 2 ? (nums[0] + nums[1]) / 2 : nums[0];
+}
+
+function parseSinglePriceForGate(raw?: string | null): number | null {
+  if (!raw) return null;
+  const m = String(raw).replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function validateSignalPublicationTrack(params: {
+  status: PublishedSignalRecord["status"];
+  publicationTrack: PublicationTrack;
+  direction: "BUY" | "SELL";
+  analysisStatus?: AnalysisDecisionStatus;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  publicationEligibility?: PublicationEligibility;
+  wasWaitOrNoTrade?: boolean;
+  entryZone?: string;
+  stopLoss?: string;
+  takeProfit1?: string;
+  takeProfit2?: string;
+  takeProfit3?: string;
+  invalidationLevel?: string;
+  triggerPrice?: number | null;
+}): void {
+  const {
+    status,
+    publicationTrack,
+    direction,
+    analysisStatus,
+    institutionalGate,
+    dataQuality,
+    publicationEligibility,
+    wasWaitOrNoTrade,
+  } = params;
+
+  if (status === "draft" || status === "archived" || publicationTrack === "private_review") {
+    if (status === "published" && publicationTrack === "private_review") {
+      throw new PublicationRestrictionError(
+        "Private review analyses must remain drafts and cannot be published publicly."
+      );
+    }
+    return;
+  }
+
+  if (publicationTrack === "educational_breakdown") {
+    if (dataQuality && dataQuality.status === "DATA_ERROR") {
+      throw new PublicationRestrictionError(
+        `Cannot publish an Educational Breakdown when market data has DATA_ERROR (${dataQuality.errors[0] || "corrupt feed"}). Save as Private Review instead.`
+      );
+    }
+    return;
+  }
+
+  // Strict server-side gate for Approved Signal publication
+  if (wasWaitOrNoTrade) {
+    throw new PublicationRestrictionError(
+      "Cannot publish a NO TRADE / WAIT analysis as an Approved Signal. Save as Private Review or Educational Breakdown instead."
+    );
+  }
+  if (dataQuality && (!dataQuality.isTradableData || dataQuality.status === "DATA_ERROR")) {
+    throw new PublicationRestrictionError(
+      `Publication blocked by data-quality gate: ${dataQuality.errors[0] || "DATA_ERROR"}.`
+    );
+  }
+  if (analysisStatus && analysisStatus !== "QUALIFIED") {
+    throw new PublicationRestrictionError(
+      `Rejected/unqualified analysis (${analysisStatus}) cannot be published as an Approved Signal. Preserve it for Private Review or publish as an Educational Breakdown.`
+    );
+  }
+  if (institutionalGate && !institutionalGate.passed) {
+    throw new PublicationRestrictionError(
+      `Approved Signal blocked by institutional gate: ${institutionalGate.mandatoryFailures[0] || institutionalGate.failedCriteria[0] || "Mandatory qualification rule failed."}`
+    );
+  }
+  if (publicationEligibility && !publicationEligibility.canPublishApprovedSignal) {
+    throw new PublicationRestrictionError(
+      publicationEligibility.blockedReason || "Analysis is not eligible for Approved Signal publication."
+    );
+  }
+
+  const entryPrice =
+    params.triggerPrice && Number.isFinite(params.triggerPrice) && params.triggerPrice > 0
+      ? params.triggerPrice
+      : parseEntryPriceForGate(params.entryZone);
+  const slPrice = parseSinglePriceForGate(params.stopLoss);
+  const tp1Price = parseSinglePriceForGate(params.takeProfit1);
+  const tp2Price = parseSinglePriceForGate(params.takeProfit2);
+  const tp3Price = parseSinglePriceForGate(params.takeProfit3);
+  const invPrice = parseSinglePriceForGate(params.invalidationLevel);
+
+  if (slPrice === null || tp1Price === null) {
+    throw new PublicationRestrictionError(
+      "Approved Signals require valid numeric Stop Loss and TP1 levels validated on the server."
+    );
+  }
+  if (entryPrice !== null) {
+    const rrCheck = validateRiskRewardAndGeometry({
+      direction,
+      entryPrice,
+      stopLoss: slPrice,
+      takeProfit1: tp1Price,
+      takeProfit2: tp2Price,
+      takeProfit3: tp3Price,
+      invalidationLevel: invPrice ?? slPrice,
+    });
+    if (!rrCheck.validGeometry || !rrCheck.meetsMinimumRr) {
+      throw new PublicationRestrictionError(
+        `Approved Signal blocked by server Risk/Reward & geometry validation: ${rrCheck.errors.join(" ")}`
+      );
+    }
+  }
+}
+
 function notifyPublishedSignal(
   sig: PublishedSignalRecord,
   eventKind: "new_signal" | "outcome_update"
 ): void {
+  // Never blast active trade-signal drop notifications for educational breakdowns of non-approved setups
+  if (sig.publicationTrack === "educational_breakdown" || sig.publicationTrack === "private_review") {
+    return;
+  }
   const rrNumeric = Number.parseFloat(String(sig.riskRewardRatio || "").replace(/^1:/, ""));
   const cleanRr = Number.isFinite(rrNumeric) && rrNumeric > 0 ? rrNumeric : undefined;
   const signalBias = sig.direction === "SELL" ? "Bearish" : "Bullish";
@@ -1791,9 +1938,7 @@ function notifyPublishedSignal(
 
       if (eventKind === "new_signal") {
         const isCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
-        const defaultLev = getDefaultLeverageForCategory(sig.category, sig.symbol);
-        const defaultCap = getDefaultCapitalPctForCategory(sig.category, sig.symbol);
-        const resolvedLev = isCrypto ? sig.leverage || defaultLev : undefined;
+        const resolvedLev = isCrypto && sig.leverage ? normalizeLeverageLabel(sig.leverage, "") : undefined;
         const resolvedBe = !isCrypto
           ? sig.breakevenRule || buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1)
           : undefined;
@@ -1809,7 +1954,7 @@ function notifyPublishedSignal(
               takeProfit2: sig.takeProfit2,
               takeProfit3: sig.takeProfit3,
               stopLoss: sig.stopLoss,
-              capitalAllocationPct: sig.capitalAllocationPct || defaultCap,
+              capitalAllocationPct: sig.capitalAllocationPct || undefined,
               executionNote: sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
             })
           : null;
@@ -1837,7 +1982,7 @@ function notifyPublishedSignal(
           riskRewardRatio: locked ? undefined : cleanRr,
           leverage: locked ? undefined : resolvedLev,
           breakevenRule: locked ? undefined : resolvedBe,
-          capitalAllocationPct: locked ? undefined : sig.capitalAllocationPct || defaultCap,
+          capitalAllocationPct: locked ? undefined : sig.capitalAllocationPct || undefined,
           executionNote: locked ? undefined : sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE,
           chartImageUrl: locked ? undefined : sig.chartImageUrl,
           source: `DPX Signals Desk · ${sig.createdByName}`,
@@ -1880,7 +2025,18 @@ export function createOrDraftAdminSignal(
     timeframe: string;
     tier: "free" | "premium";
     status?: PublishedSignalRecord["status"];
+    publicationTrack?: PublicationTrack;
+    analysisStatus?: AnalysisDecisionStatus;
     confidenceScore: number;
+    directionalConfidence?: number;
+    setupQuality?: number;
+    institutionalGate?: InstitutionalGateResult;
+    dataQuality?: DataQualityReport;
+    dealingZone?: DealingZoneReport;
+    publicationEligibility?: PublicationEligibility;
+    scoringMethodology?: ScoringMethodologyDoc;
+    wasWaitOrNoTrade?: boolean;
+    triggerPrice?: number | null;
     previewSummary: string;
     entryZone: string;
     stopLoss: string;
@@ -1909,38 +2065,75 @@ export function createOrDraftAdminSignal(
   if (!symbol) throw new Error("Instrument symbol is required.");
   const now = new Date().toISOString();
   const status = input.status ?? "draft";
+  const direction: "BUY" | "SELL" = input.direction === "SELL" ? "SELL" : "BUY";
+  const publicationTrack: PublicationTrack =
+    input.publicationTrack ??
+    (status === "draft" ? "private_review" : "approved_signal");
   const category = resolveSignalCategory(input.category, symbol);
   const isCrypto = isCryptoSignalCategory(category, symbol);
-  const defaultLev = getDefaultLeverageForCategory(category, symbol);
-  const defaultCap = getDefaultCapitalPctForCategory(category, symbol);
   const entryZone =
     String(input.entryZone || "").trim() ||
     (isCrypto ? "Market Price" : "Market Execution");
   const takeProfit1 = String(input.takeProfit1 || "").trim() || "Target 1";
-  const leverage = isCrypto
-    ? input.leverage?.trim()
-      ? normalizeLeverageLabel(input.leverage, defaultLev)
-      : defaultLev
+  const leverage = isCrypto && input.leverage?.trim()
+    ? normalizeLeverageLabel(input.leverage, "")
     : undefined;
   const breakevenRule = !isCrypto
     ? input.breakevenRule?.trim() || buildDefaultBreakevenRule(entryZone, takeProfit1)
     : undefined;
   const capitalAllocationPct = input.capitalAllocationPct?.trim()
-    ? normalizeCapitalPctLabel(input.capitalAllocationPct, defaultCap)
-    : defaultCap;
+    ? normalizeCapitalPctLabel(input.capitalAllocationPct, "") || undefined
+    : undefined;
   const executionNote = input.executionNote?.trim() || DEFAULT_SIGNAL_EXECUTION_NOTE;
   const stopLoss = String(input.stopLoss || "").trim() || "Defined Invalidation";
+
+  validateSignalPublicationTrack({
+    status,
+    publicationTrack,
+    direction,
+    analysisStatus: input.analysisStatus,
+    institutionalGate: input.institutionalGate,
+    dataQuality: input.dataQuality,
+    publicationEligibility: input.publicationEligibility,
+    wasWaitOrNoTrade: input.wasWaitOrNoTrade,
+    entryZone,
+    stopLoss,
+    takeProfit1,
+    takeProfit2: input.takeProfit2,
+    takeProfit3: input.takeProfit3,
+    invalidationLevel: input.invalidationLevel,
+    triggerPrice: input.triggerPrice,
+  });
+
+  const resolvedDirConf = Math.max(
+    0,
+    Math.min(100, Math.round(Number(input.directionalConfidence ?? input.confidenceScore ?? 0)))
+  );
 
   const record: PublishedSignalRecord = {
     id: `sig_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     symbol,
     category,
-    direction: input.direction === "SELL" ? "SELL" : "BUY",
+    direction,
     timeframe: String(input.timeframe || "").trim() || "1h",
     tier: input.tier === "free" ? "free" : "premium",
     status,
     outcomeStatus: "ACTIVE",
-    confidenceScore: Math.max(1, Math.min(100, Math.round(Number(input.confidenceScore) || 75))),
+    publicationTrack,
+    analysisStatus:
+      input.analysisStatus ??
+      (publicationTrack === "approved_signal" && status === "published" ? "QUALIFIED" : undefined),
+    confidenceScore: resolvedDirConf,
+    directionalConfidence: resolvedDirConf,
+    setupQuality:
+      typeof input.setupQuality === "number" && Number.isFinite(input.setupQuality)
+        ? Math.max(0, Math.min(100, Math.round(input.setupQuality)))
+        : undefined,
+    institutionalGate: input.institutionalGate,
+    dataQuality: input.dataQuality,
+    dealingZone: input.dealingZone,
+    publicationEligibility: input.publicationEligibility,
+    scoringMethodology: input.scoringMethodology ?? SCORING_METHODOLOGY,
     previewSummary:
       String(input.previewSummary || "").trim() || `${symbol} ${input.timeframe || "1h"} setup review`,
     entryZone,
@@ -1994,7 +2187,15 @@ export function updateAdminSignal(
       | "tier"
       | "status"
       | "outcomeStatus"
+      | "publicationTrack"
+      | "analysisStatus"
       | "confidenceScore"
+      | "directionalConfidence"
+      | "setupQuality"
+      | "institutionalGate"
+      | "dataQuality"
+      | "dealingZone"
+      | "publicationEligibility"
       | "previewSummary"
       | "entryZone"
       | "stopLoss"
@@ -2023,6 +2224,34 @@ export function updateAdminSignal(
   const sig = state.signals.find((s) => s.id === signalId);
   if (!sig) throw new Error("Signal record not found.");
 
+  const nextStatus =
+    patch.status && ["draft", "approved", "published", "archived"].includes(patch.status)
+      ? patch.status
+      : sig.status;
+  const nextTrack: PublicationTrack =
+    patch.publicationTrack ??
+    sig.publicationTrack ??
+    (nextStatus === "draft" ? "private_review" : "approved_signal");
+  const nextDirection =
+    patch.direction === "BUY" || patch.direction === "SELL" ? patch.direction : sig.direction;
+
+  validateSignalPublicationTrack({
+    status: nextStatus,
+    publicationTrack: nextTrack,
+    direction: nextDirection,
+    analysisStatus: patch.analysisStatus ?? sig.analysisStatus,
+    institutionalGate: patch.institutionalGate ?? sig.institutionalGate,
+    dataQuality: patch.dataQuality ?? sig.dataQuality,
+    publicationEligibility: patch.publicationEligibility ?? sig.publicationEligibility,
+    entryZone: typeof patch.entryZone === "string" ? patch.entryZone.trim() : sig.entryZone,
+    stopLoss: typeof patch.stopLoss === "string" ? patch.stopLoss.trim() : sig.stopLoss,
+    takeProfit1: typeof patch.takeProfit1 === "string" ? patch.takeProfit1.trim() : sig.takeProfit1,
+    takeProfit2: typeof patch.takeProfit2 === "string" ? patch.takeProfit2.trim() : sig.takeProfit2,
+    takeProfit3: typeof patch.takeProfit3 === "string" ? patch.takeProfit3.trim() : sig.takeProfit3,
+    invalidationLevel:
+      typeof patch.invalidationLevel === "string" ? patch.invalidationLevel.trim() : sig.invalidationLevel,
+  });
+
   const prevStatus = sig.status;
   const prevOutcome = sig.outcomeStatus;
 
@@ -2033,8 +2262,20 @@ export function updateAdminSignal(
   if (typeof patch.timeframe === "string" && patch.timeframe.trim()) sig.timeframe = patch.timeframe.trim();
   if (patch.tier === "free" || patch.tier === "premium") sig.tier = patch.tier;
   if (patch.outcomeStatus) sig.outcomeStatus = patch.outcomeStatus;
+  sig.publicationTrack = nextTrack;
+  if (patch.analysisStatus) sig.analysisStatus = patch.analysisStatus;
+  if (patch.institutionalGate) sig.institutionalGate = patch.institutionalGate;
+  if (patch.dataQuality) sig.dataQuality = patch.dataQuality;
+  if (patch.dealingZone) sig.dealingZone = patch.dealingZone;
+  if (patch.publicationEligibility) sig.publicationEligibility = patch.publicationEligibility;
   if (typeof patch.confidenceScore === "number" && Number.isFinite(patch.confidenceScore)) {
-    sig.confidenceScore = Math.max(1, Math.min(100, Math.round(patch.confidenceScore)));
+    sig.confidenceScore = Math.max(0, Math.min(100, Math.round(patch.confidenceScore)));
+  }
+  if (typeof patch.directionalConfidence === "number" && Number.isFinite(patch.directionalConfidence)) {
+    sig.directionalConfidence = Math.max(0, Math.min(100, Math.round(patch.directionalConfidence)));
+  }
+  if (typeof patch.setupQuality === "number" && Number.isFinite(patch.setupQuality)) {
+    sig.setupQuality = Math.max(0, Math.min(100, Math.round(patch.setupQuality)));
   }
   if (typeof patch.previewSummary === "string") sig.previewSummary = patch.previewSummary.trim();
   if (typeof patch.entryZone === "string") sig.entryZone = patch.entryZone.trim();
@@ -2049,9 +2290,7 @@ export function updateAdminSignal(
   if (isCrypto) {
     sig.breakevenRule = undefined;
     if (typeof patch.leverage === "string") {
-      sig.leverage = patch.leverage.trim() ? normalizeLeverageLabel(patch.leverage) : getDefaultLeverageForCategory(sig.category, sig.symbol);
-    } else if (!sig.leverage) {
-      sig.leverage = getDefaultLeverageForCategory(sig.category, sig.symbol);
+      sig.leverage = patch.leverage.trim() ? normalizeLeverageLabel(patch.leverage, "") || undefined : undefined;
     }
   } else {
     sig.leverage = undefined;
@@ -2063,8 +2302,8 @@ export function updateAdminSignal(
   }
   if (typeof patch.capitalAllocationPct === "string") {
     sig.capitalAllocationPct = patch.capitalAllocationPct.trim()
-      ? normalizeCapitalPctLabel(patch.capitalAllocationPct, getDefaultCapitalPctForCategory(sig.category, sig.symbol))
-      : getDefaultCapitalPctForCategory(sig.category, sig.symbol);
+      ? normalizeCapitalPctLabel(patch.capitalAllocationPct, "") || undefined
+      : undefined;
   }
   if (typeof patch.executionNote === "string") {
     sig.executionNote = patch.executionNote.trim() || undefined;

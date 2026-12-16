@@ -1,6 +1,20 @@
+import {
+  type AnalysisDecisionStatus,
+  calculateDealingZone,
+  type DataQualityReport,
+  type DealingZoneClassification,
+  type DealingZoneReport,
+  type InstitutionalGateResult,
+  type PublicationEligibility,
+  qualifyTradingAnalysis,
+  SCORING_METHODOLOGY,
+  type ScoringMethodologyDoc,
+  validateMarketDataQuality,
+} from "./analysisQualification.js";
 import { calcATRSeries as calcATR } from "./backtester.js";
 import { analyzeConfluence, calcEMA, calcRSI, ConfluenceReport } from "./confluence.js";
 import {
+  dedupeSortBars,
   fetchLiveMarketMicrostructure,
   fetchMarketOHLCV,
   LiveMicrostructureSnapshot,
@@ -219,6 +233,13 @@ export interface IctTradeSetup {
   reasonsFor: string[];
   reasonsAgainst: string[];
   confidenceScore: number;
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
   timeframe: Timeframe;
   timestamp: string;
 }
@@ -276,6 +297,9 @@ export interface IctAnalysisReport {
     dealingRangeLow: number;
     equilibrium50: number;
     currentZone: "Premium" | "Discount" | "Equilibrium";
+    currentPriceLocation?: DealingZoneClassification;
+    proposedZoneLocation?: DealingZoneClassification | null;
+    rangeValid?: boolean;
     inOteZone: boolean;
     oteLow: number;
     oteHigh: number;
@@ -325,6 +349,14 @@ export interface IctAnalysisReport {
     keyZoneToWatch: string;
     riskRule: string;
   };
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
 }
 
 export interface MultiTimeframeRow {
@@ -402,7 +434,8 @@ export function detectMarketStructure(
 
     if (isPivotHigh) {
       rawSwings.push({ idx: i, time: bars[i].time, date: bars[i].date, type: "high", price: roundPrice(bars[i].high) });
-    } else if (isPivotLow) {
+    }
+    if (isPivotLow) {
       rawSwings.push({ idx: i, time: bars[i].time, date: bars[i].date, type: "low", price: roundPrice(bars[i].low) });
     }
   }
@@ -463,7 +496,11 @@ export function detectMarketStructure(
     const range = Math.max(1e-9, bar.high - bar.low);
     const hasDisp = body >= atr * 1.1 && body / range >= 0.55;
 
-    if (activeHigh && !brokenHighIds.has(activeHigh.idx) && bar.close > activeHigh.price) {
+    const bullBreak = Boolean(activeHigh && !brokenHighIds.has(activeHigh.idx) && bar.close > activeHigh.price);
+    const bearBreak = Boolean(activeLow && !brokenLowIds.has(activeLow.idx) && bar.close < activeLow.price);
+
+    const recordBullBreak = () => {
+      if (!activeHigh) return;
       brokenHighIds.add(activeHigh.idx);
       const isReversal = runningBias === "bearish";
       const kind: IctStructureEvent["kind"] = isReversal ? (hasDisp ? "MSS" : "CHOCH") : "BOS";
@@ -480,7 +517,10 @@ export function detectMarketStructure(
         reason: `Candle close (${roundPrice(bar.close)}) broke above swing high ${activeHigh.price}${hasDisp ? " with displacement" : ""}.`,
       });
       runningBias = "bullish";
-    } else if (activeLow && !brokenLowIds.has(activeLow.idx) && bar.close < activeLow.price) {
+    };
+
+    const recordBearBreak = () => {
+      if (!activeLow) return;
       brokenLowIds.add(activeLow.idx);
       const isReversal = runningBias === "bullish";
       const kind: IctStructureEvent["kind"] = isReversal ? (hasDisp ? "MSS" : "CHOCH") : "BOS";
@@ -497,6 +537,20 @@ export function detectMarketStructure(
         reason: `Candle close (${roundPrice(bar.close)}) broke below swing low ${activeLow.price}${hasDisp ? " with displacement" : ""}.`,
       });
       runningBias = "bearish";
+    };
+
+    if (bullBreak && bearBreak) {
+      if (bar.close >= bar.open) {
+        recordBearBreak();
+        recordBullBreak();
+      } else {
+        recordBullBreak();
+        recordBearBreak();
+      }
+    } else if (bullBreak) {
+      recordBullBreak();
+    } else if (bearBreak) {
+      recordBearBreak();
     }
   }
 
@@ -505,6 +559,7 @@ export function detectMarketStructure(
   let trend: "Bullish (HH/HL)" | "Bearish (LH/LL)" | "Consolidation / Transition" =
     "Consolidation / Transition";
 
+  const terminalBias = runningBias as "bullish" | "bearish" | "neutral";
   if (
     last2Highs.length === 2 &&
     last2Lows.length === 2 &&
@@ -519,9 +574,9 @@ export function detectMarketStructure(
     last2Lows[1].price < last2Lows[0].price
   ) {
     trend = "Bearish (LH/LL)";
-  } else if (runningBias === "bullish" && events.length > 0) {
+  } else if (terminalBias === "bullish" && events.length > 0) {
     trend = "Bullish (HH/HL)";
-  } else if (runningBias === "bearish" && events.length > 0) {
+  } else if (terminalBias === "bearish" && events.length > 0) {
     trend = "Bearish (LH/LL)";
   }
 
@@ -790,9 +845,11 @@ export function detectLiquidityPools(
           ? `SSL ${nearestSsl.kind} @ ${nearestSsl.price}`
           : "No unmitigated external liquidity mapped nearby";
 
+  const sortedSweeps = sweeps.slice().sort((a, b) => a.idx - b.idx);
+
   return {
     pools: pools.slice(-16),
-    sweeps: sweeps.slice(-6),
+    sweeps: sortedSweeps.slice(-6),
     nearestBsl,
     nearestSsl,
     nearestTarget,
@@ -1151,66 +1208,67 @@ export function detectInstitutionalBlocks(
 export function detectPremiumDiscountAndOte(
   bars: OHLCVBar[],
   swings: IctSwingPoint[],
-  trendBias: IctBias
+  trendBias: IctBias,
+  proposedEntry?: { low?: number | null; high?: number | null; triggerPrice?: number | null }
 ) {
   const slice = bars.slice(-60);
   const swingHighs = swings.filter((s) => s.type === "high");
   const swingLows = swings.filter((s) => s.type === "low");
 
-  const dealingRangeHigh = roundPrice(
+  const candidateHigh = roundPrice(
     swingHighs.length >= 2
       ? Math.max(...swingHighs.slice(-3).map((s) => s.price))
       : Math.max(...slice.map((b) => b.high))
   );
-  const dealingRangeLow = roundPrice(
+  const candidateLow = roundPrice(
     swingLows.length >= 2
       ? Math.min(...swingLows.slice(-3).map((s) => s.price))
       : Math.min(...slice.map((b) => b.low))
   );
+  // Ensure strict swing high > swing low range validity before computing ratios
+  const fallbackHigh = roundPrice(Math.max(...slice.map((b) => b.high)));
+  const fallbackLow = roundPrice(Math.min(...slice.map((b) => b.low)));
+  const dealingRangeHigh = candidateHigh > candidateLow ? candidateHigh : fallbackHigh;
+  const dealingRangeLow = candidateHigh > candidateLow ? candidateLow : fallbackLow;
+  const lastClose = bars[bars.length - 1]?.close ?? 0;
 
-  const span = Math.max(1e-9, dealingRangeHigh - dealingRangeLow);
-  const equilibrium50 = roundPrice(dealingRangeLow + 0.5 * span);
-  const lastClose = bars[bars.length - 1].close;
+  const zoneReport = calculateDealingZone({
+    swingHigh: dealingRangeHigh,
+    swingLow: dealingRangeLow,
+    currentPrice: lastClose,
+    directionBias: trendBias,
+    proposedEntryLow: proposedEntry?.low ?? null,
+    proposedEntryHigh: proposedEntry?.high ?? null,
+    proposedTriggerPrice: proposedEntry?.triggerPrice ?? null,
+  });
 
-  const eqBuffer = span * 0.03;
-  const currentZone: "Premium" | "Discount" | "Equilibrium" =
-    Math.abs(lastClose - equilibrium50) <= eqBuffer
-      ? "Equilibrium"
-      : lastClose > equilibrium50
-        ? "Premium"
-        : "Discount";
-
-  // OTE retracement depends on active impulse direction
-  // In bullish leg: discount 61.8% to 78.6% retracement from high down to low
-  // In bearish leg: premium 61.8% to 78.6% retracement from low up to high
-  const isBearishOte = trendBias === "Bearish";
-  const oteLow = roundPrice(
-    isBearishOte ? dealingRangeLow + 0.618 * span : dealingRangeHigh - 0.786 * span
-  );
-  const oteHigh = roundPrice(
-    isBearishOte ? dealingRangeLow + 0.786 * span : dealingRangeHigh - 0.618 * span
-  );
-  const oteSweetSpot705 = roundPrice(
-    isBearishOte ? dealingRangeLow + 0.705 * span : dealingRangeHigh - 0.705 * span
-  );
-  const inOteZone = lastClose >= oteLow && lastClose <= oteHigh;
+  const span = Math.max(1e-9, zoneReport.relevantSwingHigh - zoneReport.relevantSwingLow);
+  const equilibrium50 = zoneReport.equilibrium;
+  const currentZone = zoneReport.currentPriceLocation;
+  const oteLow = zoneReport.oteLow;
+  const oteHigh = zoneReport.oteHigh;
+  const oteSweetSpot705 = zoneReport.oteSweetSpot705;
+  const inOteZone = zoneReport.inOteCurrentPrice;
 
   const fibLevels = [
-    { ratio: "0.0%", price: dealingRangeHigh, label: "Range High (100%)" },
-    { ratio: "23.6%", price: roundPrice(dealingRangeHigh - 0.236 * span), label: "Fib 0.236" },
-    { ratio: "38.2%", price: roundPrice(dealingRangeHigh - 0.382 * span), label: "Fib 0.382" },
+    { ratio: "0.0%", price: zoneReport.relevantSwingHigh, label: "Range High (100%)" },
+    { ratio: "23.6%", price: roundPrice(zoneReport.relevantSwingHigh - 0.236 * span), label: "Fib 0.236" },
+    { ratio: "38.2%", price: roundPrice(zoneReport.relevantSwingHigh - 0.382 * span), label: "Fib 0.382" },
     { ratio: "50.0%", price: equilibrium50, label: "Equilibrium (50%)" },
-    { ratio: "61.8%", price: roundPrice(dealingRangeHigh - 0.618 * span), label: "OTE Start (61.8%)" },
-    { ratio: "70.5%", price: roundPrice(dealingRangeHigh - 0.705 * span), label: "OTE Sweet Spot (70.5%)" },
-    { ratio: "78.6%", price: roundPrice(dealingRangeHigh - 0.786 * span), label: "OTE Deep (78.6%)" },
-    { ratio: "100%", price: dealingRangeLow, label: "Range Low (0%)" },
+    { ratio: "61.8%", price: roundPrice(zoneReport.relevantSwingHigh - 0.618 * span), label: "OTE Start (61.8%)" },
+    { ratio: "70.5%", price: roundPrice(zoneReport.relevantSwingHigh - 0.705 * span), label: "OTE Sweet Spot (70.5%)" },
+    { ratio: "78.6%", price: roundPrice(zoneReport.relevantSwingHigh - 0.786 * span), label: "OTE Deep (78.6%)" },
+    { ratio: "100%", price: zoneReport.relevantSwingLow, label: "Range Low (0%)" },
   ];
 
   return {
-    dealingRangeHigh,
-    dealingRangeLow,
+    dealingRangeHigh: zoneReport.relevantSwingHigh,
+    dealingRangeLow: zoneReport.relevantSwingLow,
     equilibrium50,
     currentZone,
+    currentPriceLocation: zoneReport.currentPriceLocation,
+    proposedZoneLocation: zoneReport.proposedZoneLocation,
+    rangeValid: zoneReport.rangeValid,
     inOteZone,
     oteLow,
     oteHigh,
@@ -2165,12 +2223,14 @@ export function analyzeIctOnBars(params: {
   analysisMode?: AnalysisMode;
   feedStatus?: MarketFeedStatus;
   microstructure?: LiveMicrostructureSnapshot;
+  enforceLiveFreshness?: boolean;
+  referenceNowMs?: number;
 }): IctAnalysisReport {
   const {
     instrument,
     timeframe,
     source,
-    bars,
+    bars: rawInputBars,
     htfBars,
     htfTimeframe = timeframe === "1M" ? "1M" : timeframe === "1w" ? "1M" : timeframe === "1d" ? "1w" : "1d",
     accountBalance = 10000,
@@ -2180,7 +2240,25 @@ export function analyzeIctOnBars(params: {
     analysisMode = "ict_smc",
     feedStatus,
     microstructure,
+    enforceLiveFreshness = false,
+    referenceNowMs,
   } = params;
+
+  const dataQuality = validateMarketDataQuality({
+    bars: rawInputBars,
+    timeframe,
+    htfBars,
+    htfTimeframe,
+    source,
+    enforceLiveFreshness,
+    referenceNowMs,
+    incompleteAggregatedBars: feedStatus?.incompleteAggregatedBars ?? 0,
+    declaredFreshness: feedStatus?.dataFreshness,
+  });
+
+  // Dedupe corrupt bars before structural calculations so indicators cannot produce NaN
+  const cleanedBars = dedupeSortBars(rawInputBars);
+  const bars = cleanedBars.length > 0 ? cleanedBars : rawInputBars;
 
   const quant = analyzeConfluence({
     symbol: instrument.display,
@@ -2190,7 +2268,7 @@ export function analyzeIctOnBars(params: {
   });
 
   const atrArr = calcATR(bars, 14);
-  const atr14 = atrArr[atrArr.length - 1] || bars[bars.length - 1].close * 0.01;
+  const atr14 = atrArr[atrArr.length - 1] || (bars[bars.length - 1]?.close ?? 1) * 0.01;
   const lastBar = bars[bars.length - 1];
   const lastPrice = roundPrice(lastBar.close);
 
@@ -2491,50 +2569,24 @@ export function analyzeIctOnBars(params: {
       stopLoss = roundPrice(triggerPrice - slDist);
       keyInvalidation = stopLoss;
 
-      const rawTp1 = liquidity.nearestBsl?.price ?? roundPrice(triggerPrice + slDist * 2.0);
-      const rr1 = (rawTp1 - triggerPrice) / Math.max(1e-9, triggerPrice - stopLoss);
-      tp1 = rr1 >= 1.5 ? rawTp1 : roundPrice(triggerPrice + slDist * 2.0);
-      tp2 = roundPrice(Math.max(tp1 + slDist * 0.9, quant.institutional.pwh ?? triggerPrice + slDist * 2.8));
-      tp3 = roundPrice(Math.max(tp2 + slDist * 1.0, triggerPrice + slDist * 3.8));
-      riskRewardRatio = Number(((tp1 - triggerPrice) / Math.max(1e-9, triggerPrice - stopLoss)).toFixed(2));
+      // Use genuine structural / liquidity target without artificial 2.0R overrides
+      const fibExt127 = roundPrice(
+        premiumDiscount.dealingRangeHigh +
+          0.272 * Math.max(1e-9, premiumDiscount.dealingRangeHigh - premiumDiscount.dealingRangeLow)
+      );
+      const structuralTp1 =
+        liquidity.nearestBsl?.price && liquidity.nearestBsl.price > triggerPrice
+          ? liquidity.nearestBsl.price
+          : quant.institutional.pwh && quant.institutional.pwh > triggerPrice
+            ? quant.institutional.pwh
+            : fibExt127 > triggerPrice
+              ? fibExt127
+              : roundPrice(triggerPrice + slDist * 2.0);
 
-      const htfOpposesLong = htfBias !== "Neutral" && htfBias !== "Bullish";
-      if (
-        riskRewardRatio >= 2.0 &&
-        confidenceScore >= 80 &&
-        premiumDiscount.currentZone !== "Premium" &&
-        !htfOpposesLong
-      ) {
-        action = "BUY";
-        setupType = bullFvg
-          ? "ICT Liquidity Sweep / Discount FVG Continuation (80%+ Verified)"
-          : bullOb
-            ? "ICT Bullish Order Block + Structure Reversal (80%+ Verified)"
-            : "ICT OTE Discount Long (80%+ Verified)";
-        entryConfirmations.push(
-          `Wait for LTF tap into ${entryLow}–${entryHigh}`,
-          "Confirm lower-timeframe MSS/displacement candle close before entry",
-          `Avoid entry if ${stopLoss} invalidates before fill`
-        );
-      } else {
-        const blockReasons: string[] = [];
-        if (premiumDiscount.currentZone === "Premium") {
-          blockReasons.push("price is in Premium (>50% EQ) — longs are unsafe here");
-        }
-        if (htfOpposesLong) {
-          blockReasons.push(`higher timeframe (${htfTimeframe.toUpperCase()}) is ${htfBias}`);
-        }
-        if (confidenceScore < 80) {
-          blockReasons.push(`confidence is ${confidenceScore}% (below strict 80–100% gate)`);
-        }
-        if (riskRewardRatio < 2.0) {
-          blockReasons.push(`R:R is ${riskRewardRatio}:1 (below 2.0:1 minimum)`);
-        }
-        setupType = "DO NOT TRADE — Fails 80% Institutional Gate";
-        reasonsAgainst.push(
-          `FIRM NO TRADE: This setup is unlikely to play out cleanly because ${blockReasons.join("; ")}. Do NOT trade it. If you still choose to enter, you do so strictly at your own risk.`
-        );
-      }
+      tp1 = roundPrice(structuralTp1);
+      tp2 = roundPrice(Math.max(tp1 + slDist * 0.9, quant.institutional.pwh ?? tp1 + slDist * 0.9));
+      tp3 = roundPrice(Math.max(tp2 + slDist * 1.0, tp2 + slDist * 1.0));
+      riskRewardRatio = Number(((tp1 - triggerPrice) / Math.max(1e-9, triggerPrice - stopLoss)).toFixed(2));
     } else {
       reasonsAgainst.push("No clean unmitigated Bullish FVG, Order Block, or OTE entry pocket detected nearby.");
     }
@@ -2606,52 +2658,28 @@ export function analyzeIctOnBars(params: {
       stopLoss = roundPrice(triggerPrice + slDist);
       keyInvalidation = stopLoss;
 
-      const rawTp1 = liquidity.nearestSsl?.price ?? roundPrice(Math.max(0.0001, triggerPrice - slDist * 2.0));
-      const rr1 = (triggerPrice - rawTp1) / Math.max(1e-9, stopLoss - triggerPrice);
-      tp1 = rr1 >= 1.5 ? rawTp1 : roundPrice(Math.max(0.0001, triggerPrice - slDist * 2.0));
-      tp2 = roundPrice(
-        Math.max(0.0001, Math.min(tp1 - slDist * 0.9, quant.institutional.pwl ?? triggerPrice - slDist * 2.8))
+      const fibExtNeg = roundPrice(
+        Math.max(
+          0.0001,
+          premiumDiscount.dealingRangeLow -
+            0.272 * Math.max(1e-9, premiumDiscount.dealingRangeHigh - premiumDiscount.dealingRangeLow)
+        )
       );
-      tp3 = roundPrice(Math.max(0.0001, Math.min(tp2 - slDist * 1.0, triggerPrice - slDist * 3.8)));
-      riskRewardRatio = Number(((triggerPrice - tp1) / Math.max(1e-9, stopLoss - triggerPrice)).toFixed(2));
+      const structuralTp1 =
+        liquidity.nearestSsl?.price && liquidity.nearestSsl.price < triggerPrice
+          ? liquidity.nearestSsl.price
+          : quant.institutional.pwl && quant.institutional.pwl < triggerPrice
+            ? quant.institutional.pwl
+            : fibExtNeg < triggerPrice
+              ? fibExtNeg
+              : roundPrice(Math.max(0.0001, triggerPrice - slDist * 2.0));
 
-      const htfOpposesShort = htfBias !== "Neutral" && htfBias !== "Bearish";
-      if (
-        riskRewardRatio >= 2.0 &&
-        confidenceScore >= 80 &&
-        premiumDiscount.currentZone !== "Discount" &&
-        !htfOpposesShort
-      ) {
-        action = "SELL";
-        setupType = bearFvg
-          ? "ICT Liquidity Sweep / Premium FVG Short (80%+ Verified)"
-          : bearOb
-            ? "ICT Bearish Order Block Breakdown (80%+ Verified)"
-            : "ICT OTE Premium Short (80%+ Verified)";
-        entryConfirmations.push(
-          `Wait for rally into ${entryLow}–${entryHigh}`,
-          "Confirm LTF bearish MSS/displacement close below recent micro low",
-          `Cancel setup if price closes above ${stopLoss}`
-        );
-      } else {
-        const blockReasons: string[] = [];
-        if (premiumDiscount.currentZone === "Discount") {
-          blockReasons.push("price is in Discount (<50% EQ) — shorts are unsafe here");
-        }
-        if (htfOpposesShort) {
-          blockReasons.push(`higher timeframe (${htfTimeframe.toUpperCase()}) is ${htfBias}`);
-        }
-        if (confidenceScore < 80) {
-          blockReasons.push(`confidence is ${confidenceScore}% (below strict 80–100% gate)`);
-        }
-        if (riskRewardRatio < 2.0) {
-          blockReasons.push(`R:R is ${riskRewardRatio}:1 (below 2.0:1 minimum)`);
-        }
-        setupType = "DO NOT TRADE — Fails 80% Institutional Gate";
-        reasonsAgainst.push(
-          `FIRM NO TRADE: This setup is unlikely to play out cleanly because ${blockReasons.join("; ")}. Do NOT trade it. If you still choose to enter, you do so strictly at your own risk.`
-        );
-      }
+      tp1 = roundPrice(structuralTp1);
+      tp2 = roundPrice(
+        Math.max(0.0001, Math.min(tp1 - slDist * 0.9, quant.institutional.pwl ?? tp1 - slDist * 0.9))
+      );
+      tp3 = roundPrice(Math.max(0.0001, Math.min(tp2 - slDist * 1.0, tp2 - slDist * 1.0)));
+      riskRewardRatio = Number(((triggerPrice - tp1) / Math.max(1e-9, stopLoss - triggerPrice)).toFixed(2));
     } else {
       reasonsAgainst.push("No clean unmitigated Bearish FVG, Order Block, or OTE supply pocket detected nearby.");
     }
@@ -2661,6 +2689,102 @@ export function analyzeIctOnBars(params: {
       "Mixed or range-bound structure: higher-timeframe bias, BOS/MSS, and liquidity sweep are not decisively aligned.",
       "Patience preserves capital — wait for an external liquidity sweep followed by displacement + FVG."
     );
+  }
+
+  // Evaluate dealing zone independently for BOTH current spot price AND proposed entry zone
+  const dealingZone = calculateDealingZone({
+    swingHigh: premiumDiscount.dealingRangeHigh,
+    swingLow: premiumDiscount.dealingRangeLow,
+    currentPrice: lastPrice,
+    directionBias: marketDirection,
+    proposedEntryLow: triggerPrice !== null ? entryLow : null,
+    proposedEntryHigh: triggerPrice !== null ? entryHigh : null,
+    proposedTriggerPrice: triggerPrice,
+  });
+  premiumDiscount.currentPriceLocation = dealingZone.currentPriceLocation;
+  premiumDiscount.proposedZoneLocation = dealingZone.proposedZoneLocation;
+  premiumDiscount.rangeValid = dealingZone.rangeValid;
+
+  const hasStructureEvidence =
+    structure.events.length > 0 || (smcAnalysis.structureBreaks?.length ?? 0) > 0;
+  const hasFvgOrZoneEvidence =
+    supportingConcepts.some((c) => /FVG|Order Block|Breaker|Demand Zone|Supply Zone|OTE/i.test(c));
+  const hasLiquidityEvidence =
+    Boolean(latestSweep) || Boolean(liquidity.nearestBsl) || Boolean(liquidity.nearestSsl);
+
+  const proposedDir: "BUY" | "SELL" | "NO TRADE" =
+    marketDirection === "Bullish" && triggerPrice !== null
+      ? "BUY"
+      : marketDirection === "Bearish" && triggerPrice !== null
+        ? "SELL"
+        : "NO TRADE";
+
+  const qualification = qualifyTradingAnalysis({
+    directionBias: marketDirection,
+    proposedDirection: proposedDir,
+    directionalConfidence: confidenceScore,
+    htfBias,
+    timeframe,
+    htfTimeframe,
+    dataQuality,
+    dealingZone,
+    hasStructureEvidence,
+    structureDescription: structure.latestEvent,
+    hasFvgOrZoneEvidence,
+    hasLiquidityEvidence,
+    entryPrice: triggerPrice,
+    stopLoss,
+    takeProfit1: tp1,
+    takeProfit2: tp2,
+    takeProfit3: tp3,
+    invalidationLevel: keyInvalidation,
+    methodologyConflictBlocked,
+  });
+
+  if (qualification.finalStatus === "QUALIFIED" && (proposedDir === "BUY" || proposedDir === "SELL")) {
+    action = proposedDir;
+    setupType =
+      proposedDir === "BUY"
+        ? supportingConcepts.some((c) => c.includes("FVG"))
+          ? "ICT Liquidity Sweep / Discount FVG Continuation (80%+ Verified)"
+          : supportingConcepts.some((c) => c.includes("Order Block"))
+            ? "ICT Bullish Order Block + Structure Reversal (80%+ Verified)"
+            : "ICT OTE Discount Long (80%+ Verified)"
+        : supportingConcepts.some((c) => c.includes("FVG"))
+          ? "ICT Liquidity Sweep / Premium FVG Short (80%+ Verified)"
+          : supportingConcepts.some((c) => c.includes("Order Block"))
+            ? "ICT Bearish Order Block Breakdown (80%+ Verified)"
+            : "ICT OTE Premium Short (80%+ Verified)";
+    if (proposedDir === "BUY") {
+      entryConfirmations.push(
+        `Wait for LTF tap into ${entryLow}–${entryHigh}`,
+        "Confirm lower-timeframe MSS/displacement candle close before entry",
+        `Avoid entry if ${stopLoss} invalidates before fill`
+      );
+    } else {
+      entryConfirmations.push(
+        `Wait for rally into ${entryLow}–${entryHigh}`,
+        "Confirm LTF bearish MSS/displacement close below recent micro low",
+        `Cancel setup if price closes above ${stopLoss}`
+      );
+    }
+  } else {
+    action = "NO TRADE";
+    if (qualification.finalStatus === "DATA_ERROR") {
+      setupType = "DATA ERROR — Unreliable Market Data";
+      reasonsAgainst.push(...qualification.dataQuality.errors);
+    } else if (qualification.finalStatus === "INVALIDATED") {
+      setupType = "INVALIDATED — Pre-Entry Invalidation Breached";
+      reasonsAgainst.push(...qualification.institutionalGate.failedCriteria);
+    } else if (!methodologyConflictBlocked) {
+      setupType = "REJECTED — Fails Institutional Qualification Gate";
+      const failures = qualification.institutionalGate.failedCriteria;
+      if (failures.length > 0) {
+        reasonsAgainst.push(
+          `REJECTED (${qualification.finalStatus}): Directional ${qualification.directionalConfidence}/100 · Setup Quality ${qualification.setupQuality}/100 — ${failures.join("; ")}.`
+        );
+      }
+    }
   }
 
   if (reasonsAgainst.length === 0) {
@@ -2759,7 +2883,14 @@ export function analyzeIctOnBars(params: {
         ? reasonsFor
         : [`Quant bias: ${quant.quantBias}, Structure: ${structure.trend}, Zone: ${premiumDiscount.currentZone}.`],
     reasonsAgainst,
-    confidenceScore: Math.min(95, Math.max(15, confidenceScore)),
+    confidenceScore: qualification.directionalConfidence,
+    directionalConfidence: qualification.directionalConfidence,
+    setupQuality: qualification.setupQuality,
+    institutionalGate: qualification.institutionalGate,
+    dataQuality: qualification.dataQuality,
+    dealingZone: qualification.dealingZone,
+    finalStatus: qualification.finalStatus,
+    publicationEligibility: qualification.publicationEligibility,
     timeframe,
     timestamp: new Date().toISOString(),
   };
@@ -2963,6 +3094,14 @@ export function analyzeIctOnBars(params: {
       existingEvidence,
     },
     beginnerSummary,
+    directionalConfidence: qualification.directionalConfidence,
+    setupQuality: qualification.setupQuality,
+    institutionalGate: qualification.institutionalGate,
+    dataQuality: qualification.dataQuality,
+    dealingZone: qualification.dealingZone,
+    finalStatus: qualification.finalStatus,
+    publicationEligibility: qualification.publicationEligibility,
+    scoringMethodology: SCORING_METHODOLOGY,
   };
 }
 
@@ -3016,6 +3155,7 @@ export async function runLiveIctAnalysis(params: {
     analysisMode: params.analysisMode ?? "ict_smc",
     feedStatus: market.feedStatus,
     microstructure,
+    enforceLiveFreshness: true,
   });
 }
 
@@ -3085,6 +3225,7 @@ export async function runMultiTimeframeIctAnalysis(params: {
       riskPct: params.riskPct,
       accountCurrency: params.accountCurrency,
       smtDivergence: cur.tf === ltfEntry.tf ? smt : null,
+      enforceLiveFreshness: true,
     });
     if (cur.tf === ltfEntry.tf) ltfReport = report;
 

@@ -71,7 +71,25 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
             <span>·</span>
             <span>Combined Bias: <strong className={biasTextColor(brief.combinedBias)}>{brief.combinedBias}</strong></span>
             <span>·</span>
-            <span>Confidence: <strong className="text-neutral-950 dark:text-neutral-100">{brief.confidence}</strong></span>
+            <span>Directional: <strong className="font-mono text-neutral-950 dark:text-neutral-100">{brief.qualification ? `${brief.qualification.directionalConfidence}%` : brief.confidence}</strong></span>
+            {brief.qualification && (
+              <>
+                <span>·</span>
+                <span>Setup Quality: <strong className="font-mono text-neutral-950 dark:text-neutral-100">{brief.qualification.setupQuality}%</strong></span>
+                <span>·</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
+                    brief.qualification.finalStatus === "QUALIFIED"
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : brief.qualification.finalStatus === "AWAITING_CONFIRMATION"
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {brief.qualification.finalStatus}
+                </span>
+              </>
+            )}
             <span>·</span>
             <span>R:R <strong className="font-mono tabular-nums text-neutral-950 dark:text-neutral-100">{brief.riskRewardCheck.ratio}</strong></span>
           </div>
@@ -126,13 +144,42 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
         </div>
       </div>
 
+      {brief.qualification && (
+        <div className="px-5 py-3 bg-neutral-50/80 dark:bg-neutral-950/40 text-xs space-y-1.5 border-b border-neutral-200 dark:border-dpx-border">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+            <span className="text-neutral-700 dark:text-neutral-300">
+              Dealing Zone: Spot <strong>{brief.qualification.dealingZone.currentPriceLocation}</strong> · Proposed Entry{" "}
+              <strong>{brief.qualification.dealingZone.proposedZoneLocation}</strong> (Swing {brief.qualification.dealingZone.relevantSwingLow} – {brief.qualification.dealingZone.relevantSwingHigh}, EQ50 {brief.qualification.dealingZone.equilibrium})
+            </span>
+            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              {brief.qualification.publicationEligibility.canPublishApprovedSignal
+                ? "Signal Eligible"
+                : "Private / Educational Only"}
+            </span>
+          </div>
+          {brief.qualification.institutionalGate.failedCriteria.length > 0 && (
+            <div className="text-[11px] font-mono text-rose-700 dark:text-rose-400">
+              Failed Criteria: {brief.qualification.institutionalGate.failedCriteria.join(" · ")}
+            </div>
+          )}
+          {brief.qualification.dataQuality.warnings.length > 0 && (
+            <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300">
+              Data Warnings: {brief.qualification.dataQuality.warnings.join(" · ")}
+            </div>
+          )}
+          <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+            Scores are deterministic multi-factor heuristics — not statistical probabilities.
+          </div>
+        </div>
+      )}
+
       {brief.suggestedAction === "Wait" && (
         <div className="px-5 py-3.5 bg-rose-50/90 dark:bg-rose-950/30 border-b border-rose-200 dark:border-rose-900/70 text-xs text-rose-900 dark:text-rose-200 space-y-1">
           <div className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-            FIRM NO-TRADE DECISION — BELOW 80–100% ACCURACY GATE
+            {brief.qualification?.finalStatus || "REJECTED"} — NO APPROVED TRADE SIGNAL
           </div>
           <p className="leading-relaxed">
-            Do <strong>NOT</strong> trade this setup. DPX AI will never force or fabricate a signal when higher-timeframe alignment, structural confirmation, or risk-reward (&ge; 2.0:1) is missing. If you still choose to enter, you do so <strong>strictly at your own risk</strong>.
+            Setup failed deterministic institutional qualification (alignment, structure evidence, dealing zone, data freshness, or R:R &ge; 2.0:1). Saved for educational review only.
           </p>
         </div>
       )}
@@ -324,7 +371,7 @@ export const HybridBriefCard: React.FC<HybridBriefCardProps> = ({
               How to Place the Trade (Paper / Demo Guide)
             </h4>
             <span className="text-xs font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-              1% Max Risk = ${maxRiskUsd}
+              Paper Study Ref (1%): ${maxRiskUsd}
             </span>
           </div>
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-sm">

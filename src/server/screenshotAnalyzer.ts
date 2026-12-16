@@ -1,4 +1,16 @@
 import { Type } from "@google/genai";
+import {
+  type AnalysisDecisionStatus,
+  calculateDealingZone,
+  type DataQualityReport,
+  type DealingZoneReport,
+  type InstitutionalGateResult,
+  type PublicationEligibility,
+  qualifyTradingAnalysis,
+  SCORING_METHODOLOGY,
+  type ScoringMethodologyDoc,
+  validateRiskRewardAndGeometry,
+} from "./analysisQualification.js";
 import { ProviderExecutionMeta, runProviderStructuredJson } from "./aiProviders.js";
 import {
   type AnnotatedChartBuildResult,
@@ -123,6 +135,14 @@ export interface ScreenshotAnalysisReport {
     whatYouSee: string;
     whatToDo: string;
   };
+  directionalConfidence?: number;
+  setupQuality?: number;
+  institutionalGate?: InstitutionalGateResult;
+  dataQuality?: DataQualityReport;
+  dealingZone?: DealingZoneReport;
+  finalStatus?: AnalysisDecisionStatus;
+  publicationEligibility?: PublicationEligibility;
+  scoringMethodology?: ScoringMethodologyDoc;
   providerMeta: ProviderExecutionMeta;
 }
 
@@ -595,54 +615,91 @@ Examine the chart screenshot and output the structured technical + fundamental r
 
   const canFallbackLiveLevels = Boolean(verifiedLiveIct && !feedDiscrepancies.hasDiscrepancy);
 
+  const aiHasEntry =
+    Number.isFinite(estEntryLow) &&
+    Number.isFinite(estEntryHigh) &&
+    estEntryLow > 0 &&
+    estEntryHigh > 0;
+  const aiHasBracket =
+    aiHasEntry &&
+    Number.isFinite(estSl) &&
+    estSl > 0 &&
+    Number.isFinite(estTp1) &&
+    estTp1 > 0;
+
+  // Never mix partial AI levels with live ICT SL/TP unless the AI direction matches live ICT
+  const liveSameDir = Boolean(
+    verifiedLiveIct &&
+      canFallbackLiveLevels &&
+      (verifiedLiveIct.setup.marketDirection === direction || direction === "Neutral")
+  );
+  const useLiveSetupLevels = Boolean(!aiHasBracket && liveSameDir && verifiedLiveIct);
+
   const entryTrigger = !isClear
     ? null
-    : Number.isFinite(estEntryLow) && Number.isFinite(estEntryHigh) && estEntryLow > 0 && estEntryHigh > 0
+    : aiHasEntry
       ? roundPrice((estEntryLow + estEntryHigh) / 2)
       : Number.isFinite(estLast) && estLast > 0
         ? roundPrice(estLast)
-        : canFallbackLiveLevels
-          ? verifiedLiveIct!.lastPrice
+        : liveSameDir && verifiedLiveIct
+          ? verifiedLiveIct.setup.entryZone.triggerPrice ?? verifiedLiveIct.lastPrice
           : null;
 
   const stopLoss = !isClear
     ? null
     : Number.isFinite(estSl) && estSl > 0
       ? roundPrice(estSl)
-      : canFallbackLiveLevels
+      : useLiveSetupLevels
         ? verifiedLiveIct!.setup.stopLoss
         : null;
   const takeProfit1 = !isClear
     ? null
     : Number.isFinite(estTp1) && estTp1 > 0
       ? roundPrice(estTp1)
-      : canFallbackLiveLevels
+      : useLiveSetupLevels
         ? verifiedLiveIct!.setup.takeProfit1
         : null;
-  const riskDistForTp = entryTrigger && stopLoss ? Math.abs(entryTrigger - stopLoss) : null;
-  const signDir = direction === "Bearish" || action === "SELL" ? -1 : 1;
   const takeProfit2 = !isClear
     ? null
     : Number.isFinite(estTp2) && estTp2 > 0
       ? roundPrice(estTp2)
-      : canFallbackLiveLevels
-        ? (verifiedLiveIct!.setup.takeProfit2 ??
-          (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 2.8)) : null))
+      : useLiveSetupLevels
+        ? verifiedLiveIct!.setup.takeProfit2
         : null;
   const takeProfit3 = !isClear
     ? null
     : Number.isFinite(estTp3) && estTp3 > 0
       ? roundPrice(estTp3)
-      : canFallbackLiveLevels
-        ? (verifiedLiveIct!.setup.takeProfit3 ??
-          (entryTrigger && riskDistForTp ? roundPrice(Math.max(0.0001, entryTrigger + signDir * riskDistForTp * 3.8)) : null))
+      : useLiveSetupLevels
+        ? verifiedLiveIct!.setup.takeProfit3
         : null;
 
-  let riskRewardRatio: number | null = null;
-  if (entryTrigger && stopLoss && takeProfit1) {
-    const riskDist = Math.abs(entryTrigger - stopLoss);
-    const rewDist = Math.abs(takeProfit1 - entryTrigger);
-    if (riskDist > 0) riskRewardRatio = Number((rewDist / riskDist).toFixed(2));
+  const activeDirForRr: "BUY" | "SELL" | null =
+    action === "BUY" || action === "SELL"
+      ? action
+      : direction === "Bullish"
+        ? "BUY"
+        : direction === "Bearish"
+          ? "SELL"
+          : null;
+
+  const rrGeometry =
+    activeDirForRr !== null
+      ? validateRiskRewardAndGeometry({
+          direction: activeDirForRr,
+          entryPrice: entryTrigger,
+          stopLoss,
+          takeProfit1,
+          takeProfit2,
+          takeProfit3,
+          invalidationLevel: stopLoss,
+        })
+      : null;
+
+  const riskRewardRatio: number | null = rrGeometry?.validGeometry ? rrGeometry.riskRewardRatio : null;
+
+  if (rrGeometry && !rrGeometry.validGeometry && (action !== "NO TRADE" || stopLoss !== null || takeProfit1 !== null)) {
+    extraRejectReasons.push(...rrGeometry.errors);
   }
 
   if (verifiedLiveIct && direction !== "Neutral") {
@@ -702,20 +759,95 @@ Examine the chart screenshot and output the structured technical + fundamental r
     extraRejectReasons.push(...matchedGuardrails);
   }
 
-  if (action !== "NO TRADE") {
-    if (rawConfidence < 80) {
-      extraRejectReasons.push(
-        `FIRM NO TRADE: Setup scored ${rawConfidence}/100 (below strict 80–100% institutional threshold). Do NOT trade — entering anyway is strictly at your own risk.`
-      );
-      action = "NO TRADE";
-    } else if (riskRewardRatio === null || riskRewardRatio < 2.0) {
-      extraRejectReasons.push(
-        `FIRM NO TRADE: Risk-to-Reward (${riskRewardRatio ?? "unconfirmed"}:1) is below strict 2.0:1 minimum. Do NOT trade — entering anyway is strictly at your own risk.`
-      );
-      action = "NO TRADE";
-    } else if (extraRejectReasons.length > 0) {
-      action = "NO TRADE";
+  const resolvedDataQuality: DataQualityReport = verifiedLiveIct?.dataQuality ?? {
+    status: isClear ? "DEGRADED" : "DATA_ERROR",
+    freshness: verifiedLiveIct ? "delayed" : isClear ? "unavailable" : "unavailable",
+    barCount: verifiedLiveIct?.bars.length ?? 0,
+    htfBarCount: verifiedLiveIct ? verifiedLiveIct.bars.length : 0,
+    latestBarTimeIso: null,
+    ageMinutes: null,
+    corruptBarCount: 0,
+    nonMonotonicCount: 0,
+    incompleteAggregatedBars: 0,
+    timeframeConsistent: true,
+    detectedIntervalMinutes: null,
+    expectedIntervalMinutes: 60,
+    isTradableData: isClear,
+    warnings: !verifiedLiveIct ? ["No live OHLCV feed available to verify screenshot coordinates."] : [],
+    errors: !isClear ? ["Chart screenshot is unclear or unreadable."] : [],
+  };
+
+  const resolvedDealingZone: DealingZoneReport = verifiedLiveIct
+    ? calculateDealingZone({
+        swingHigh: verifiedLiveIct.premiumDiscount.dealingRangeHigh,
+        swingLow: verifiedLiveIct.premiumDiscount.dealingRangeLow,
+        currentPrice: verifiedLiveIct.lastPrice,
+        directionBias: direction,
+        proposedEntryLow: Number.isFinite(estEntryLow) && estEntryLow > 0 ? estEntryLow : entryTrigger,
+        proposedEntryHigh: Number.isFinite(estEntryHigh) && estEntryHigh > 0 ? estEntryHigh : entryTrigger,
+        proposedTriggerPrice: entryTrigger,
+      })
+    : calculateDealingZone({
+        swingHigh: Number(vision.detectedScaleHigh) || Math.max(entryTrigger ?? 0, stopLoss ?? 0, takeProfit1 ?? 0),
+        swingLow: Number(vision.detectedScaleLow) || Math.min(entryTrigger ?? 0, stopLoss ?? 0, takeProfit1 ?? 0),
+        currentPrice: Number.isFinite(estLast) && estLast > 0 ? estLast : entryTrigger ?? 0,
+        directionBias: direction,
+        proposedEntryLow: Number.isFinite(estEntryLow) && estEntryLow > 0 ? estEntryLow : entryTrigger,
+        proposedEntryHigh: Number.isFinite(estEntryHigh) && estEntryHigh > 0 ? estEntryHigh : entryTrigger,
+        proposedTriggerPrice: entryTrigger,
+      });
+
+  const qualification = qualifyTradingAnalysis({
+    directionBias: direction,
+    proposedDirection: action,
+    directionalConfidence: rawConfidence,
+    htfBias: verifiedLiveIct?.htfBias ?? "Neutral",
+    timeframe: resolvedTf,
+    htfTimeframe: verifiedLiveIct?.htfTimeframe,
+    dataQuality: resolvedDataQuality,
+    dealingZone: resolvedDealingZone,
+    hasStructureEvidence:
+      (verifiedLiveIct?.marketStructure.events.length ?? 0) > 0 ||
+      Boolean(vision.marketBehavior && String(vision.marketBehavior).length > 15),
+    structureDescription: verifiedLiveIct?.marketStructure.latestEvent ?? String(vision.marketBehavior || ""),
+    hasFvgOrZoneEvidence:
+      (Array.isArray(vision.fairValueGaps) && vision.fairValueGaps.length > 0) ||
+      (Array.isArray(vision.orderBlocks) && vision.orderBlocks.length > 0) ||
+      (Array.isArray(vision.supplyDemandZones) && vision.supplyDemandZones.length > 0) ||
+      Boolean(verifiedLiveIct && (verifiedLiveIct.imbalances.fvgs.length > 0 || verifiedLiveIct.institutionalZones.orderBlocks.length > 0)),
+    hasLiquidityEvidence:
+      (Array.isArray(vision.liquidityLevels) && vision.liquidityLevels.length > 0) ||
+      Boolean(verifiedLiveIct && (verifiedLiveIct.liquidity.pools.length > 0 || verifiedLiveIct.liquidity.sweeps.length > 0)),
+    entryPrice: entryTrigger,
+    stopLoss,
+    takeProfit1,
+    takeProfit2,
+    takeProfit3,
+    invalidationLevel: stopLoss,
+    methodologyConflictBlocked: extraRejectReasons.some((r) => r.includes("contradicts") || r.includes("opposing") || r.includes("stale")),
+    macroCautionBlocked: Boolean(fundamentalContext?.highImpactCautionActive),
+    macroCautionReason: fundamentalContext?.highImpactCautionReason ?? undefined,
+  });
+
+  if (qualification.finalStatus !== "QUALIFIED" || extraRejectReasons.length > 0) {
+    if (action !== "NO TRADE") {
+      if (rawConfidence < 80) {
+        extraRejectReasons.push(
+          `FIRM NO TRADE: Directional score ${rawConfidence}/100 (below strict 80–100 threshold).`
+        );
+      }
+      if (qualification.setupQuality < 75) {
+        extraRejectReasons.push(
+          `FIRM NO TRADE: Setup quality ${qualification.setupQuality}/100 (below strict 75/100 threshold).`
+        );
+      }
+      if (riskRewardRatio === null || riskRewardRatio < 2.0) {
+        extraRejectReasons.push(
+          `FIRM NO TRADE: Risk-to-Reward (${riskRewardRatio ?? "invalid"}:1) fails 2.0:1 geometry & ratio minimum.`
+        );
+      }
     }
+    action = "NO TRADE";
   }
 
   const detectedScaleLow = Number(vision.detectedScaleLow);
@@ -827,7 +959,14 @@ Examine the chart screenshot and output the structured technical + fundamental r
         ? ["Screenshot-only prices are visually estimated — verify live bid/ask & spread on broker."]
         : []),
     ],
-    confidenceScore: rawConfidence,
+    confidenceScore: qualification.directionalConfidence,
+    directionalConfidence: qualification.directionalConfidence,
+    setupQuality: qualification.setupQuality,
+    institutionalGate: qualification.institutionalGate,
+    dataQuality: qualification.dataQuality,
+    dealingZone: qualification.dealingZone,
+    finalStatus: qualification.finalStatus,
+    publicationEligibility: qualification.publicationEligibility,
     timeframe: resolvedTf,
     timestamp: new Date().toISOString(),
   };
@@ -949,10 +1088,18 @@ Examine the chart screenshot and output the structured technical + fundamental r
     aiInterpretations,
     unverifiedAssumptions: [
       ...unverifiedAssumptions,
-      "Confidence scores represent AI heuristic confluence alignment, not guaranteed win probabilities.",
+      SCORING_METHODOLOGY.disclaimer,
     ],
     feedDiscrepancies,
     beginnerSummary,
+    directionalConfidence: qualification.directionalConfidence,
+    setupQuality: qualification.setupQuality,
+    institutionalGate: qualification.institutionalGate,
+    dataQuality: qualification.dataQuality,
+    dealingZone: qualification.dealingZone,
+    finalStatus: qualification.finalStatus,
+    publicationEligibility: qualification.publicationEligibility,
+    scoringMethodology: SCORING_METHODOLOGY,
     providerMeta,
   };
 }

@@ -98,7 +98,7 @@ test("buildSignalDraftFromBrief extracts entry, SL, TP1, and ICT evidence cleanl
   assert.equal(draft.wasWaitOrNoTrade, false);
   assert.equal(draft.leverage, undefined);
   assert.equal(draft.breakevenRule, "Move SL to BE @ 2696 – 2701 once TP1 hits");
-  assert.equal(draft.capitalAllocationPct, "1%");
+  assert.equal(draft.capitalAllocationPct, undefined);
   assert.ok(draft.ictSmcEvidence.length >= 2);
 });
 
@@ -139,7 +139,7 @@ test("buildSignalDraftFromIctSetup flags NO TRADE setups as caution while derivi
   assert.equal(draft.isLongTermSetup, false);
   assert.equal(draft.leverage, undefined);
   assert.equal(draft.breakevenRule, "Move SL to BE @ 1.084 – 1.085 once TP1 hits");
-  assert.equal(draft.capitalAllocationPct, "1%");
+  assert.equal(draft.capitalAllocationPct, undefined);
 });
 
 test("buildSignalDraftFromScreenshot wraps Chart Vision setup", () => {
@@ -182,8 +182,8 @@ test("buildSignalDraftFromScreenshot wraps Chart Vision setup", () => {
   assert.equal(draft.category, "Crypto");
   assert.equal(draft.direction, "BUY");
   assert.equal(draft.takeProfit3, "102400");
-  assert.equal(draft.leverage, "10X");
+  assert.equal(draft.leverage, undefined);
   assert.equal(draft.breakevenRule, undefined);
-  assert.equal(draft.capitalAllocationPct, "5%");
+  assert.equal(draft.capitalAllocationPct, undefined);
   assert.equal(draft.sourceLabel, "Chart Vision AI");
 });

@@ -238,10 +238,10 @@ test("Admin radar overview & direct publish-signal endpoints enforce RBAC and dr
             entryHigh: 3125,
             triggerPrice: 3115,
             stopLoss: "3,065",
-            takeProfit1: "3,180",
-            takeProfit2: "3,220",
-            takeProfit3: "3,265",
-            riskRewardRatio: 2.6,
+            takeProfit1: "3,220",
+            takeProfit2: "3,265",
+            takeProfit3: "3,310",
+            riskRewardRatio: 2.1,
             invalidationLevel: "3,060",
             estimatedDuration: "1–3 hours",
             horizonCategory: "intraday_1_4h",
@@ -270,8 +270,8 @@ test("Admin radar overview & direct publish-signal endpoints enforce RBAC and dr
         overview: { symbol: string; takeProfit1: string; takeProfit2?: string; takeProfit3?: string };
       };
       assert.equal(overviewBody.overview.symbol, "ETHUSDT");
-      assert.equal(overviewBody.overview.takeProfit1, "3,180");
-      assert.equal(overviewBody.overview.takeProfit3, "3,265");
+      assert.equal(overviewBody.overview.takeProfit1, "3,220");
+      assert.equal(overviewBody.overview.takeProfit3, "3,310");
 
       const publishResp = await fetch(
         `${baseUrl}/api/admin/radar/notifications/${seeded!.id}/publish-signal`,
@@ -292,7 +292,7 @@ test("Admin radar overview & direct publish-signal endpoints enforce RBAC and dr
       assert.equal(pubBody.signal.symbol, "ETHUSDT");
       assert.equal(pubBody.signal.tier, "premium");
       assert.equal(pubBody.signal.status, "published");
-      assert.equal(pubBody.signal.takeProfit3, "3,265");
+      assert.equal(pubBody.signal.takeProfit3, "3,310");
       assert.equal(pubBody.notification.radarAnalysisSnapshot?.publishedSignalId, pubBody.signal.id);
       assert.equal(pubBody.notification.radarAnalysisSnapshot?.publishedTier, "premium");
 
@@ -432,7 +432,7 @@ test("Non-Crypto signals (Forex/Indices) omit leverage, populate breakevenRule &
 
   assert.equal(fxSignal.leverage, undefined);
   assert.equal(fxSignal.breakevenRule, "Move SL to BE @ 1.0850 once TP1 hits");
-  assert.equal(fxSignal.capitalAllocationPct, "1%");
+  assert.equal(fxSignal.capitalAllocationPct, undefined);
 
   const lockedView = sanitizeSignalForUser(fxSignal, false);
   assert.equal(lockedView.locked, true);

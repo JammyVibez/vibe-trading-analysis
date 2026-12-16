@@ -534,16 +534,34 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
       {/* SUB-TAB 1: Unified Chart + Analysis Engine */}
       {subTab === "market" && report && (
         <div className="space-y-5">
-          {report.setup.action === "NO TRADE" && (
-            <div className="px-4 py-3 rounded-xl border border-rose-300 dark:border-rose-900/70 bg-rose-50/90 dark:bg-rose-950/30 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5">
-              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
-              <div className="space-y-0.5">
-                <div className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                  FIRM NO-TRADE DECISION — DO NOT TRADE ({report.setup.confidenceScore}% &lt; 80% GATE)
+          {(report.setup.action === "NO TRADE" ||
+            (report.finalStatus && report.finalStatus !== "QUALIFIED")) && (
+            <div className="px-4 py-3 rounded-xl border border-rose-300 dark:border-rose-900/70 bg-rose-50/90 dark:bg-rose-950/30 text-xs text-rose-900 dark:text-rose-200 space-y-2">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                <div className="space-y-1 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
+                      STATUS: {report.finalStatus || report.setup.finalStatus || "REJECTED"} — DO NOT TRADE
+                    </span>
+                    <span className="font-mono tabular-nums text-[11px] text-rose-800 dark:text-rose-300">
+                      Dir {report.directionalConfidence ?? report.setup.directionalConfidence ?? report.setup.confidenceScore}% · Setup {report.setupQuality ?? report.setup.setupQuality ?? report.setup.confidenceScore}%
+                    </span>
+                  </div>
+                  <p className="leading-relaxed">
+                    Deterministic institutional gate blocked execution. High directional conviction alone never qualifies a setup when market structure, dealing zone, liquidity/FVG evidence, data freshness, or R:R &ge; 2.0:1 fails.
+                  </p>
+                  {report.institutionalGate?.failedCriteria?.length ? (
+                    <div className="text-[11px] font-mono text-rose-800 dark:text-rose-300">
+                      Failed Gate: {report.institutionalGate.failedCriteria.join(" · ")}
+                    </div>
+                  ) : null}
+                  {report.dataQuality?.errors?.length ? (
+                    <div className="text-[11px] font-mono text-amber-800 dark:text-amber-300">
+                      Data Errors: {report.dataQuality.errors.join(" · ")}
+                    </div>
+                  ) : null}
                 </div>
-                <p className="leading-relaxed">
-                  Setup did not pass the 80–100% conviction &amp; R:R &ge; 2.0:1 execution gate. Stand aside until structure and higher-timeframe bias align — trading anyway is <strong>strictly at your own risk</strong>.
-                </p>
               </div>
             </div>
           )}
@@ -617,13 +635,15 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
               </div>
             </div>
             <div className="p-3.5 bg-white dark:bg-[#0E1014]">
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Dealing Range &amp; OTE</div>
+              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Dealing Range (Spot vs Entry)</div>
               <div className="text-sm font-semibold font-mono text-neutral-900 dark:text-neutral-100 mt-1">
-                {report.premiumDiscount.currentZone}
-                {report.premiumDiscount.inOteZone ? " · IN OTE" : ""}
+                {report.dealingZone
+                  ? `Spot: ${report.dealingZone.currentPriceLocation} / Entry: ${report.dealingZone.proposedZoneLocation}`
+                  : report.premiumDiscount.currentZone}
+                {report.premiumDiscount.inOteZone ? " · OTE" : ""}
               </div>
               <div className="text-[11px] font-mono tabular-nums text-neutral-500">
-                EQ50: {report.premiumDiscount.equilibrium50}
+                EQ50: {report.dealingZone?.equilibrium ?? report.premiumDiscount.equilibrium50}
               </div>
             </div>
             <div className="p-3.5 bg-white dark:bg-[#0E1014]">
@@ -636,11 +656,13 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
               </div>
             </div>
             <div className="p-3.5 bg-white dark:bg-[#0E1014]">
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Confidence Score</div>
-              <div className="text-lg font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-0.5">
-                {report.setup.confidenceScore}%
+              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Dir. / Setup Quality (Heuristic)</div>
+              <div className="text-sm font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100 mt-1">
+                Dir {report.directionalConfidence ?? report.setup.directionalConfidence ?? report.setup.confidenceScore}% · Setup {report.setupQuality ?? report.setup.setupQuality ?? report.setup.confidenceScore}%
               </div>
-              <div className="text-[11px] font-mono text-neutral-500">{report.source}</div>
+              <div className="text-[11px] font-mono text-neutral-500 truncate">
+                {report.finalStatus ?? report.setup.finalStatus ?? "ANALYSING"} · {report.source}
+              </div>
             </div>
           </div>
 
@@ -1254,14 +1276,26 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
               </div>
 
               <div className="text-right font-mono tabular-nums shrink-0">
-                <div className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
-                  Confidence {activeSetup.confidenceScore}%
+                <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">
+                  Dir {report?.directionalConfidence ?? activeSetup.directionalConfidence ?? activeSetup.confidenceScore}% · Setup {report?.setupQuality ?? activeSetup.setupQuality ?? activeSetup.confidenceScore}%
                 </div>
-                <div className="text-xs text-neutral-500">
-                  R:R {activeSetup.riskRewardRatio ? `${activeSetup.riskRewardRatio}R` : "N/A"}
+                <div className="text-[11px] text-neutral-500">
+                  {report?.finalStatus ?? activeSetup.finalStatus ?? "ANALYSING"} · R:R {activeSetup.riskRewardRatio ? `${activeSetup.riskRewardRatio}R` : "N/A"}
                 </div>
               </div>
             </div>
+
+            {report?.dealingZone && (
+              <div className="px-3.5 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-black text-[11px] font-mono tabular-nums flex flex-wrap items-center justify-between gap-2 text-neutral-700 dark:text-neutral-300">
+                <span>
+                  Spot Zone: <strong>{report.dealingZone.currentPriceLocation}</strong> · Proposed Entry Zone:{" "}
+                  <strong>{report.dealingZone.proposedZoneLocation}</strong>
+                </span>
+                <span>
+                  Range {report.dealingZone.relevantSwingLow} – {report.dealingZone.relevantSwingHigh} (EQ50 {report.dealingZone.equilibrium})
+                </span>
+              </div>
+            )}
 
             {activeSetup.isLongTermSetup && activeSetup.longTermExplanation && activeSetup.action !== "NO TRADE" && (
               <div className="px-3.5 py-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200">
@@ -1272,16 +1306,20 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
             {activeSetup.action === "NO TRADE" && (
               <div className="px-3.5 py-3 rounded-lg border border-rose-300 dark:border-rose-900/70 bg-rose-50/80 dark:bg-rose-950/25 text-xs text-rose-900 dark:text-rose-200 space-y-1.5">
                 <div className="font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                  FIRM NO-TRADE DECISION — DO NOT ENTER ({activeSetup.confidenceScore}% &lt; 80% GATE)
+                  {report?.finalStatus ?? activeSetup.finalStatus ?? "REJECTED"} — DO NOT TRADE (Dir {report?.directionalConfidence ?? activeSetup.directionalConfidence ?? activeSetup.confidenceScore}% · Setup {report?.setupQuality ?? activeSetup.setupQuality ?? activeSetup.confidenceScore}%)
                 </div>
                 <div>
-                  No clean 80–100% setup exists right now across the selected strategy mode ({activeModeMeta.label}). DPX will not force or fake a trade signal. Entering anyway is <strong>strictly at your own risk</strong>; reference zones below are for monitoring only.
+                  Deterministic gate blocked execution in {activeModeMeta.label}. DPX separates directional bias from institutional qualification (not statistical probabilities) and will not approve an unqualified signal.
                 </div>
-                {report?.methodologyComparison?.disagreements && report.methodologyComparison.disagreements.length > 0 && (
+                {(report?.institutionalGate?.failedCriteria?.length || activeSetup.institutionalGate?.failedCriteria?.length) ? (
+                  <div className="font-mono text-[11px]">
+                    Failed Gate: {(report?.institutionalGate?.failedCriteria ?? activeSetup.institutionalGate?.failedCriteria ?? []).join(" · ")}
+                  </div>
+                ) : report?.methodologyComparison?.disagreements?.length ? (
                   <div className="font-medium">
                     Conflict reason: {report.methodologyComparison.disagreements[0]}
                   </div>
-                )}
+                ) : null}
               </div>
             )}
 

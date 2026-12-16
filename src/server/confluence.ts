@@ -171,7 +171,7 @@ function calcATR(bars: OHLCVBar[], period = 14): number[] {
 
 function calcADX(bars: OHLCVBar[], period = 14) {
   if (bars.length < period * 2) {
-    return { adx: 20, plusDI: 20, minusDI: 20, regime: "weak_trend" as const };
+    return { adx: 0, plusDI: 0, minusDI: 0, regime: "weak_trend" as const };
   }
   const tr: number[] = [];
   const plusDm: number[] = [];
@@ -362,8 +362,9 @@ export function analyzeConfluence(params: {
   }
   const recentObv = obvSeries[obvSeries.length - 1];
   const obvSma10 = obvSeries.slice(-10).reduce((a, b) => a + b, 0) / Math.min(10, obvSeries.length);
+  const obvBand = Math.max(1e-6, Math.abs(obvSma10) * 0.005);
   const obvTrend =
-    recentObv > obvSma10 * 1.005 ? "rising" : recentObv < obvSma10 * 0.995 ? "falling" : "flat";
+    recentObv > obvSma10 + obvBand ? "rising" : recentObv < obvSma10 - obvBand ? "falling" : "flat";
 
   const vols = bars.slice(-21, -1).map((b) => b.volume);
   const avgVol20 = vols.length > 0 ? vols.reduce((a, b) => a + b, 0) / vols.length : 0;
@@ -476,13 +477,16 @@ export function analyzeConfluence(params: {
     liquiditySweep = "Bearish sweep above PDH with close back inside";
   }
 
-  // Pillar votes -> Quant bias
-  const structureVote =
-    trend === "Uptrend (HH/HL)" || lastEvent.includes("Bullish")
-      ? "Bullish"
-      : trend === "Downtrend (LH/LL)" || lastEvent.includes("Bearish")
-        ? "Bearish"
-        : "Neutral";
+  // Pillar votes -> Quant bias (evaluate explicit CHOCH reversal events before legacy swing trend)
+  const structureVote = lastEvent.includes("Bullish CHOCH")
+    ? "Bullish"
+    : lastEvent.includes("Bearish CHOCH")
+      ? "Bearish"
+      : trend === "Uptrend (HH/HL)" || lastEvent.includes("Bullish")
+        ? "Bullish"
+        : trend === "Downtrend (LH/LL)" || lastEvent.includes("Bearish")
+          ? "Bearish"
+          : "Neutral";
 
   const trendVote =
     last.close > ema20 && ema20 > ema50
