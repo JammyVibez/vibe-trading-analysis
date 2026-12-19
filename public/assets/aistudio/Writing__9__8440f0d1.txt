@@ -1,0 +1,94 @@
+Refine the existing DPX Trading Signals interface, focusing on the White Theme. This is a UI consistency and visual refinement task, not a complete redesign.
+
+1. Make White Theme Match Dark Theme
+
+Use the existing Dark Theme as the visual reference for the White Theme.
+
+The two themes should share the same:
+
+- Component shapes and layout logic.
+- Card proportions and dimensions.
+- Grid structure and spacing.
+- Icon positioning and sizing.
+- Content hierarchy.
+- Navigation structure.
+- Section organization.
+- Visual rhythm and alignment.
+
+In the Dark Theme, the workspace directory uses individual, spacious, rounded square-style cards arranged in a two-column grid.
+
+Make the White Theme follow this same design logic.
+
+Do not use the current long, vertically stacked list-style boxes in the White Theme. Convert them into visually consistent grid cards resembling the Dark Theme.
+
+Adapt the colours appropriately for light mode:
+
+- White or very light neutral backgrounds.
+- Subtle borders.
+- Soft, restrained shadows where appropriate.
+- Dark, readable text.
+- DPX teal accents.
+- Consistent icon backgrounds.
+
+Do not simply copy dark colours into light mode.
+
+2. Highlight the Academy Courses Section
+
+The Academy Courses section currently looks too plain and blends into the surrounding content.
+
+Give this section a clearer visual identity and make it stand out.
+
+Requirements:
+
+- Visually highlight the Academy Courses heading.
+- Make the "All Courses" action more noticeable.
+- Improve spacing between the heading, description and course content.
+- Give the course area a subtle background or border treatment.
+- Establish a clear distinction between the Academy section and other homepage sections.
+- Keep the design elegant and professional, not overly decorative.
+
+The Academy Courses section should feel like an important part of the DPX homepage.
+
+3. Improve Typography Across the Interface
+
+The current text looks slightly too thin in several areas.
+
+Increase font weight across the interface where appropriate.
+
+Typography requirements:
+
+- Main page titles: bold and prominent.
+- Section headings: semibold or bold.
+- Card titles: semibold.
+- Navigation labels: medium weight.
+- Important actions: medium or semibold.
+- Descriptions: regular or medium, depending on readability.
+- Secondary information: lighter visual emphasis without becoming difficult to read.
+
+Improve text contrast and hierarchy so users can quickly distinguish headings, titles, descriptions and supporting information.
+
+Do not make every text element bold. Maintain a deliberate typography system.
+
+4. Preserve Existing Functionality
+
+Do not:
+
+- Remove existing homepage sections.
+- Change navigation destinations.
+- Break existing links or buttons.
+- Replace real content with placeholders.
+- Change database logic or authentication.
+- Remove existing features.
+- Redesign the Dark Theme unnecessarily.
+
+Keep both themes fully functional and responsive.
+
+5. Final Quality Requirement
+
+The White and Dark Themes should feel like two colour variations of the same professionally designed DPX product.
+
+When switching themes, the interface should retain its layout, structure, component styling and visual identity.
+
+Prioritise consistency, stronger typography, clean spacing and professional visual hierarchy.
+
+Inspect the actual mobile interface after implementation and verify that the two-column workspace grid and Academy Courses section display correctly without overflow or awkward wrapping.

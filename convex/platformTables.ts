@@ -1068,3 +1068,101 @@ export const purgeUserPlatformData = mutation({
   },
 });
 
+export const upsertIntelligenceScanRun = mutation({
+  args: {
+    scanId: v.string(),
+    triggerKind: v.string(),
+    marketsJson: v.string(),
+    timeframe: v.string(),
+    minQualificationScore: v.number(),
+    scannedCount: v.number(),
+    qualifiedCount: v.number(),
+    highestQualityCount: v.number(),
+    dataErrorCount: v.number(),
+    resultsJson: v.string(),
+    heatmapJson: v.string(),
+    createdById: v.string(),
+    createdByName: v.string(),
+    durationMs: v.number(),
+    createdAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("intelligenceScanRuns")
+      .withIndex("by_scan_id", (q) => q.eq("scanId", args.scanId))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, args);
+      return existing._id;
+    }
+    return await ctx.db.insert("intelligenceScanRuns", args);
+  },
+});
+
+export const listIntelligenceScanRuns = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db.query("intelligenceScanRuns").collect();
+    rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return rows.slice(0, Math.min(50, Math.max(1, args.limit ?? 20)));
+  },
+});
+
+export const upsertIntelligenceScannerConfig = mutation({
+  args: {
+    configId: v.string(),
+    autoScanEnabled: v.boolean(),
+    intervalMinutes: v.number(),
+    minQualificationScore: v.number(),
+    enabledMarketsJson: v.string(),
+    defaultTimeframe: v.string(),
+    cryptoDiscoveryLimit: v.number(),
+    aiReasoningEnabled: v.boolean(),
+    lastAutoScanAt: v.optional(v.string()),
+    updatedById: v.optional(v.string()),
+    updatedAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("intelligenceScannerConfig")
+      .withIndex("by_config_id", (q) => q.eq("configId", args.configId))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, args);
+      return existing._id;
+    }
+    return await ctx.db.insert("intelligenceScannerConfig", args);
+  },
+});
+
+export const insertIntelligenceAdminDecision = mutation({
+  args: {
+    decisionId: v.string(),
+    scanId: v.string(),
+    symbol: v.string(),
+    timeframe: v.string(),
+    decision: v.string(),
+    finalStatus: v.string(),
+    directionalConfidence: v.number(),
+    setupQuality: v.number(),
+    rankCategory: v.string(),
+    publishedSignalId: v.optional(v.string()),
+    note: v.optional(v.string()),
+    decidedById: v.string(),
+    decidedByName: v.string(),
+    createdAt: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("intelligenceAdminDecisions")
+      .withIndex("by_decision_id", (q) => q.eq("decisionId", args.decisionId))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, args);
+      return existing._id;
+    }
+    return await ctx.db.insert("intelligenceAdminDecisions", args);
+  },
+});
+
+

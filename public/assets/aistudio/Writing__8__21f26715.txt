@@ -1,0 +1,520 @@
+DPX — ADVANCED AI MARKET INTELLIGENCE, MARKET SCANNER & SIGNAL GENERATION ENGINE
+
+Act as a senior quantitative trading systems architect, institutional market analyst, technical analysis specialist and experienced full-stack engineer.
+
+Your task is to significantly upgrade the existing DPX Intelligence Engine.
+
+DPX should have the analytical capabilities and methodological discipline of a professional market analyst with 15 years of experience across cryptocurrency, forex, indices, commodities and other supported financial markets.
+
+This is not a basic indicator-based signal generator.
+
+Build an intelligent, multi-market analysis engine capable of continuously scanning supported markets, identifying potential opportunities, analysing market structure, combining multiple technical methodologies and generating detailed, structured BUY and SELL research signals.
+
+Preserve the existing DPX architecture, integrations, database, authentication, AI providers, admin dashboard and working functionality. Do not unnecessarily rebuild the application.
+
+---
+
+1. MULTI-MARKET SCANNING ENGINE
+
+DPX must scan multiple financial markets rather than depend on manually selected trading pairs.
+
+Cryptocurrency
+
+Integrate reliable market data from:
+
+- Binance
+- Bybit
+- OKX
+- Coinbase, where supported
+- Other reliable exchanges where integrations are available.
+
+Scan supported trading pairs, including:
+
+- BTC/USDT
+- ETH/USDT
+- SOL/USDT
+- BNB/USDT
+- XRP/USDT
+- Major altcoins
+- Other listed and sufficiently liquid markets.
+
+The scanner should discover available trading pairs dynamically rather than rely on a permanently hardcoded list.
+
+Forex
+
+Support major, minor and selected exotic currency pairs.
+
+Examples:
+
+- EUR/USD
+- GBP/USD
+- USD/JPY
+- AUD/USD
+- USD/CAD
+- USD/CHF
+- NZD/USD
+- EUR/GBP
+- GBP/JPY
+
+Use reliable forex data providers. Do not assume Binance provides forex data.
+
+Additional Markets
+
+Where reliable feeds are available, support:
+
+- NAS100
+- US30
+- SPX500
+- GER40
+- XAU/USD
+- XAG/USD
+- Crude oil
+- Other supported indices and commodities.
+
+Every instrument must have its own data source, symbol mapping, trading sessions, tick-size rules and market-specific validation.
+
+---
+
+2. ADVANCED MARKET SCANNER
+
+Build an intelligent scanner that:
+
+1. Retrieves current market prices.
+2. Retrieves historical OHLCV candles.
+3. Analyses multiple timeframes.
+4. Identifies developing market structures.
+5. Detects potential liquidity zones.
+6. Identifies technical formations.
+7. Evaluates volatility and momentum.
+8. Compares higher-timeframe and lower-timeframe conditions.
+9. Detects potential BUY and SELL opportunities.
+10. Ranks opportunities by analytical quality.
+
+Supported timeframes should include:
+
+- 1 minute
+- 3 minutes
+- 5 minutes
+- 15 minutes
+- 30 minutes
+- 1 hour
+- 4 hours
+- 1 day
+- 1 week
+
+Allow configurable scanning intervals.
+
+Do not overwhelm the system with unnecessary API requests. Implement caching, batching, exchange rate limits, incremental updates and intelligent refresh scheduling.
+
+---
+
+3. INSTITUTIONAL TECHNICAL ANALYSIS
+
+The engine must understand and combine several analytical methodologies.
+
+A. ICT and Smart Money Concepts
+
+Analyse:
+
+- Market Structure
+- BOS
+- CHOCH
+- MSS
+- Higher Highs and Higher Lows
+- Lower Highs and Lower Lows
+- Order Blocks
+- Breaker Blocks
+- Mitigation Blocks
+- Fair Value Gaps
+- Inverse Fair Value Gaps
+- Liquidity Sweeps
+- Buy-Side Liquidity
+- Sell-Side Liquidity
+- Equal Highs
+- Equal Lows
+- Premium and Discount
+- Equilibrium
+- Dealing Ranges
+- Displacement
+- Inducement
+- Market Sessions
+- Kill Zones
+
+Do not merely identify these concepts by name. Verify them against actual candle data and market structure.
+
+B. Classical Technical Analysis
+
+Include:
+
+- Support and Resistance
+- Trendlines
+- Channels
+- Fibonacci Retracements
+- Fibonacci Extensions
+- Chart Patterns
+- Candlestick Patterns
+- Breakouts
+- Retests
+- Volume Analysis
+- Divergence
+- Momentum Analysis
+
+C. Technical Indicators
+
+Use indicators when relevant:
+
+- RSI
+- MACD
+- EMA
+- SMA
+- VWAP
+- ATR
+- ADX
+- Bollinger Bands
+- Stochastic RSI
+- OBV
+- Volume Profile
+
+Avoid blindly stacking indicators.
+
+Each indicator must contribute useful information to the analysis rather than artificially inflate confidence.
+
+---
+
+4. MULTI-TIMEFRAME ANALYSIS
+
+Never analyse an instrument using only one timeframe when higher-timeframe context is available.
+
+The engine should evaluate:
+
+- Higher-timeframe direction.
+- Intermediate market structure.
+- Lower-timeframe conditions.
+- Liquidity positioning.
+- Relevant support and resistance.
+- Premium and discount.
+- Potential confirmation or contradiction.
+
+For example:
+
+A 15-minute analysis should consider the 1-hour and 4-hour context.
+
+A 1-hour analysis should consider the 4-hour and daily context.
+
+Clearly explain when timeframes agree and when they conflict.
+
+---
+
+5. INTELLIGENT BUY AND SELL SIGNAL GENERATION
+
+DPX should identify both bullish and bearish opportunities.
+
+Its output must distinguish:
+
+- BUY / LONG research setup.
+- SELL / SHORT research setup.
+- Developing opportunity.
+- Qualified opportunity.
+- Rejected opportunity.
+- NO TRADE.
+
+When a hypothetical research setup qualifies, generate a structured report containing:
+
+Market Information
+
+- Instrument
+- Asset class
+- Exchange or data provider
+- Direction
+- Analysis timeframe
+- Current market price
+- Data timestamp
+
+Technical Analysis
+
+- Higher-timeframe bias
+- Market structure
+- BOS/CHOCH
+- Liquidity conditions
+- Order Blocks
+- FVGs
+- Premium/Discount
+- Technical indicators
+- Supporting evidence
+- Contradictory evidence
+
+Research Setup
+
+- Proposed entry zone
+- Invalidation level
+- TP1
+- TP2
+- TP3
+- Calculated risk/reward
+- Estimated setup horizon
+- Conditions required for confirmation
+
+These are analytical research levels for educational and paper-trading purposes, not instructions to execute real-money trades.
+
+Never invent market prices or technical evidence.
+
+---
+
+6. STRICT 80% QUALIFICATION SYSTEM
+
+Implement a serious qualification framework.
+
+The engine must calculate two independent scores:
+
+Directional Confidence
+
+Measures how strongly the available evidence supports a bullish or bearish market bias.
+
+Setup Quality
+
+Measures whether the identified hypothetical setup satisfies DPX's technical qualification criteria.
+
+Both scores must be displayed separately.
+
+Use a configurable minimum qualification threshold of 80/100.
+
+A setup should only receive the status QUALIFIED when:
+
+- Market data passes integrity checks.
+- Directional analysis meets the threshold.
+- Setup quality meets the threshold.
+- Higher-timeframe conflicts are resolved or explicitly accounted for.
+- Structural conditions are valid.
+- Proposed levels are internally consistent.
+- Risk/reward meets the configured minimum.
+- No critical blocking condition exists.
+
+Important:
+
+An 89/100 directional score does not automatically qualify a setup.
+
+A setup with 95/100 directional confidence and 40/100 setup quality must remain unqualified.
+
+The scores are heuristic analytical scores, NOT statistically calibrated probabilities of success.
+
+Do not describe an 80/100 score as an 80% chance of winning.
+
+---
+
+7. DATA QUALITY AND VALIDATION
+
+This is extremely important.
+
+DPX must never manufacture a market opportunity from unreliable data.
+
+Implement:
+
+- Candle freshness validation.
+- Missing candle detection.
+- Duplicate candle detection.
+- Incorrect OHLC validation.
+- Price anomaly detection.
+- Exchange timestamp verification.
+- Cross-provider price comparison.
+- Feed availability monitoring.
+- API failure handling.
+- Market-session awareness.
+- Instrument-specific data thresholds.
+
+When data is stale, incomplete or contradictory:
+
+Display DATA ERROR or INSUFFICIENT DATA.
+
+Never label stale data as live.
+
+Never silently substitute fabricated prices.
+
+For example, if a 15-minute candle is several hours old, DPX must identify the feed as stale and block qualification.
+
+---
+
+8. INTELLIGENCE BEYOND INDICATORS
+
+The engine should also analyse relevant external information.
+
+Integrate reliable sources for:
+
+- Economic calendars.
+- Central bank announcements.
+- Inflation reports.
+- Employment reports.
+- Interest-rate decisions.
+- GDP releases.
+- Major geopolitical developments.
+- Cryptocurrency regulatory developments.
+- Major exchange announcements.
+- Significant cryptocurrency news.
+
+Use sources such as official central bank publications and reputable financial news providers.
+
+Analyse how relevant events may affect the market.
+
+Do not assume that positive news always causes prices to rise or negative news always causes prices to fall.
+
+Explain potential bullish, bearish and neutral scenarios.
+
+Clearly distinguish verified news from AI interpretation.
+
+---
+
+9. OPPORTUNITY RANKING
+
+The scanner should rank detected opportunities by:
+
+1. Data reliability.
+2. Directional confidence.
+3. Setup quality.
+4. Multi-timeframe alignment.
+5. Structural clarity.
+6. Liquidity conditions.
+7. Risk/reward quality.
+8. Supporting evidence.
+
+Create categories:
+
+- Highest Quality
+- Strong
+- Developing
+- Weak
+- Rejected
+
+Do not manufacture opportunities to keep the dashboard populated.
+
+If no suitable setup exists, clearly communicate that.
+
+---
+
+10. ADMIN INTELLIGENCE DASHBOARD
+
+Create a comprehensive private DPX Intelligence workspace.
+
+Include:
+
+- Live market scanner.
+- Crypto market scanner.
+- Forex scanner.
+- Indices and commodities scanner.
+- Market heatmap.
+- Bullish opportunities.
+- Bearish opportunities.
+- Highest-quality opportunities.
+- Rejected setups.
+- Data-feed health.
+- AI analysis history.
+- Detailed technical breakdown.
+- Annotated charts.
+- Provider status.
+- API usage monitoring.
+
+Allow administrators to select an instrument and request a fresh analysis.
+
+The system should also support automated scanning.
+
+---
+
+11. CHART INTELLIGENCE
+
+When an administrator uploads a chart screenshot:
+
+- Analyse the actual uploaded image.
+- Identify visible candles and timeframe.
+- Recognise available indicators.
+- Identify relevant market structures.
+- Return structured annotation coordinates.
+- Preserve the original screenshot.
+- Draw annotations using SVG or Canvas overlays.
+
+Never replace the uploaded chart with an invented chart.
+
+When candle data is available, combine chart-image understanding with actual OHLCV data.
+
+Clearly identify when an observation comes from visual interpretation rather than verified market data.
+
+---
+
+12. AI REASONING AND CONSISTENCY
+
+The engine should reason like a highly experienced market analyst.
+
+It must:
+
+- Explain why it identifies a bullish or bearish bias.
+- Explain why a setup qualifies or fails.
+- Identify contradictory evidence.
+- Compare different methodologies.
+- Avoid forcing an answer when evidence is insufficient.
+- Recalculate its analysis when new market data arrives.
+- Detect invalidated technical structures.
+- Avoid reusing outdated analysis.
+- Maintain an auditable record of its reasoning and data inputs.
+
+Do not allow an LLM to invent technical values.
+
+Use deterministic backend calculations for indicators, price levels, candle structures, risk/reward and qualification scoring.
+
+Use AI for interpretation, contextual reasoning and explaining the results.
+
+---
+
+13. BACKEND ARCHITECTURE AND PERSISTENCE
+
+Before implementation, inspect the existing DPX codebase.
+
+Preserve the existing:
+
+- React + Vite frontend.
+- Express backend.
+- Convex database.
+- Existing AI integrations.
+- Existing market-data integrations.
+- Authentication and permissions.
+- Admin dashboard.
+- Existing signal workflows.
+
+Use Convex as the persistent source of truth.
+
+Persist:
+
+- Market scans.
+- Analysis results.
+- Qualification scores.
+- Data-source timestamps.
+- Generated research setups.
+- Rejected setups.
+- Admin decisions.
+- Published educational research.
+- AI analysis history.
+
+Do not use temporary frontend state as a replacement for persistent database records.
+
+Do not break existing functionality.
+
+---
+
+14. FINAL ACCEPTANCE CRITERIA
+
+The implementation is not complete until:
+
+1. DPX can scan multiple supported cryptocurrency markets.
+2. DPX can scan supported forex markets.
+3. DPX supports indices and commodities where reliable feeds exist.
+4. DPX performs multi-timeframe analysis.
+5. DPX understands ICT/SMC and classical technical analysis.
+6. DPX generates bullish and bearish research setups.
+7. DPX calculates independent directional and setup-quality scores.
+8. The 80/100 qualification gate works correctly.
+9. Stale or unreliable market data blocks qualification.
+10. All proposed analytical levels pass consistency checks.
+11. Charts can be analysed and annotated without replacing the original image.
+12. All analysis and scan history persist in Convex.
+13. The admin dashboard displays real results rather than mock data.
+14. API failures, missing data and rate limits are handled properly.
+
+Build this as an upgrade to DPX's existing intelligence system, not as a disconnected demonstration.
+
+Final product vision: DPX should become a sophisticated multi-market AI intelligence platform that continuously studies financial markets, identifies potential opportunities, generates structured BUY and SELL research signals, and provides detailed evidence behind every conclusion.

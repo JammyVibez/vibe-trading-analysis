@@ -120,9 +120,111 @@ export interface PublicationEligibility {
   blockedReasons: string[];
 }
 
+export interface ScoreFactorContribution {
+  id: string;
+  label: string;
+  points: number;
+  maxPoints: number;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ScoreFactorsBreakdown {
+  directional: ScoreFactorContribution[];
+  setupQuality: ScoreFactorContribution[];
+}
+
+export type PublicationWorkflowState =
+  | "DRAFT"
+  | "UNDER_REVIEW"
+  | "APPROVED"
+  | "PUBLISHED"
+  | "INVALIDATED"
+  | "EXPIRED"
+  | "ARCHIVED";
+
+export interface SignalFrozenSnapshot {
+  frozenAt: string;
+  direction: "BUY" | "SELL";
+  entryZone: string;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2?: string;
+  takeProfit3?: string;
+  reason?: string;
+}
+
+export interface SignalSnapshotMetadataSummary {
+  snapshotId: string;
+  timeframe: string;
+  provider: string;
+  candleStartTimestamp: string | null;
+  candleEndTimestamp: string | null;
+  latestCompletedCandleTime: string | null;
+  analysisTimestamp: string;
+}
+
+export interface AnalysisSnapshotMetadata {
+  snapshotId: string;
+  instrument: string;
+  timeframe: string;
+  provider: string;
+  candleStartTimestamp: string | null;
+  candleEndTimestamp: string | null;
+  latestCompletedCandleTime: string | null;
+  latestBarTime: string | null;
+  includesFormingBar: boolean;
+  barsCount: number;
+  analysisTimestamp: string;
+  dataFreshness: string;
+}
+
+export type EvidenceLifecycleStage =
+  | "newly_detected"
+  | "currently_active"
+  | "historical"
+  | "mitigated";
+
+export interface EvidenceLifecycleEntry {
+  id: string;
+  category: "structure" | "fvg" | "order_block" | "breaker_block" | "liquidity_sweep";
+  label: string;
+  direction: "bullish" | "bearish";
+  detail: string;
+  timestamp: string;
+  barsAgo: number;
+  status: EvidenceLifecycleStage;
+}
+
+export interface EvidenceLifecycleSummary {
+  newlyDetected: EvidenceLifecycleEntry[];
+  currentlyActive: EvidenceLifecycleEntry[];
+  historical: EvidenceLifecycleEntry[];
+  mitigatedOrInvalidated: EvidenceLifecycleEntry[];
+}
+
+export type SetupCategory = "directional_trend" | "short_term_profit";
+
+export interface ShortTermProfitTargetMetrics {
+  tp1DistanceRaw: number;
+  tp1DistancePips: number;
+  tp1DistancePct: number;
+  minTargetPips: number;
+  maxIdealPips: number;
+  targetBandLabel: string;
+  meetsMinShortTermProfit: boolean;
+  withinShortTermBand: boolean;
+  atrMultipleToTp1: number | null;
+  estimatedTimeWindow: string;
+  neutralMarketAllowed: boolean;
+}
+
 export interface QualificationEvaluation {
+  setupCategory?: SetupCategory;
+  shortTermProfit?: ShortTermProfitTargetMetrics | null;
   directionalConfidence: number;
   setupQuality: number;
+  scoreFactors?: ScoreFactorsBreakdown;
   institutionalGate: InstitutionalGateResult;
   dataQuality: DataQualityReport;
   dealingZone: DealingZoneReport;
@@ -1135,6 +1237,8 @@ export interface IctTradeSetup {
   reasonsFor: string[];
   reasonsAgainst: string[];
   confidenceScore: number;
+  setupCategory?: SetupCategory;
+  shortTermProfit?: ShortTermProfitTargetMetrics | null;
   directionalConfidence?: number;
   setupQuality?: number;
   institutionalGate?: InstitutionalGateResult;
@@ -1249,8 +1353,13 @@ export interface IctAnalysisReport {
     keyZoneToWatch: string;
     riskRule: string;
   };
+  setupCategory?: SetupCategory;
+  shortTermProfit?: ShortTermProfitTargetMetrics | null;
   directionalConfidence?: number;
   setupQuality?: number;
+  scoreFactors?: ScoreFactorsBreakdown;
+  snapshot?: AnalysisSnapshotMetadata;
+  evidenceLifecycle?: EvidenceLifecycleSummary;
   institutionalGate?: InstitutionalGateResult;
   dataQuality?: DataQualityReport;
   dealingZone?: DealingZoneReport;
@@ -1634,13 +1743,19 @@ export interface PublicSignalView {
   direction: "BUY" | "SELL" | "LOCKED";
   timeframe: string;
   tier: "free" | "premium";
-  status: "draft" | "approved" | "published" | "archived";
-  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  status: "draft" | "under_review" | "approved" | "published" | "archived";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED";
+  workflowState?: PublicationWorkflowState;
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number | null;
   directionalConfidence?: number | null;
   setupQuality?: number | null;
+  scoreFactors?: ScoreFactorsBreakdown | null;
+  snapshotId?: string | null;
+  versionNumber?: number | null;
+  snapshotMetadata?: SignalSnapshotMetadataSummary | null;
+  historicalSnapshotFrozen?: SignalFrozenSnapshot | null;
   institutionalGate?: InstitutionalGateResult | null;
   dataQuality?: DataQualityReport | null;
   dealingZone?: DealingZoneReport | null;
@@ -1687,13 +1802,19 @@ export interface AdminSignalRecord {
   direction: "BUY" | "SELL";
   timeframe: string;
   tier: "free" | "premium";
-  status: "draft" | "approved" | "published" | "archived";
-  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  status: "draft" | "under_review" | "approved" | "published" | "archived";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED";
+  workflowState?: PublicationWorkflowState;
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number;
   directionalConfidence?: number;
   setupQuality?: number;
+  scoreFactors?: ScoreFactorsBreakdown;
+  snapshotId?: string;
+  versionNumber?: number;
+  snapshotMetadata?: SignalSnapshotMetadataSummary;
+  historicalSnapshotFrozen?: SignalFrozenSnapshot;
   institutionalGate?: InstitutionalGateResult;
   dataQuality?: DataQualityReport;
   dealingZone?: DealingZoneReport;
@@ -2364,6 +2485,614 @@ export interface MarketIntelligenceSnapshot {
   preferences: MarketAlertPreferencesView;
   recentEconomicAlerts: TradeNotification[];
 }
+
+// --- Multi-Market Scanner, Intelligence Desk & Signal Versioning ---
+
+export type ScannerMarketGroup = "crypto" | "forex" | "indices" | "commodities";
+export type OpportunityRankCategory =
+  | "Highest Quality"
+  | "Strong"
+  | "Developing"
+  | "Weak"
+  | "Rejected";
+
+export interface IntelligenceScannerConfig {
+  autoScanEnabled: boolean;
+  intervalMinutes: number;
+  minQualificationScore: number;
+  enabledMarkets: ScannerMarketGroup[];
+  defaultTimeframe: string;
+  cryptoDiscoveryLimit: number;
+  aiReasoningEnabled: boolean;
+  shortTermScanEnabled: boolean;
+  shortTermMinPips: number;
+  shortTermMaxPips: number;
+  lastAutoScanAt: string | null;
+  updatedAt: string;
+}
+
+export interface LinkedMacroItem {
+  kind: "calendar" | "news";
+  id: string;
+  title: string;
+  source: string;
+  timestamp: string;
+  impact?: string;
+  currency?: string;
+  url?: string;
+  verified: boolean;
+}
+
+export interface MacroScenarioSummary {
+  verifiedEvents: LinkedMacroItem[];
+  verifiedHeadlines: LinkedMacroItem[];
+  highImpactCautionWindow: boolean;
+  cautionReason: string | null;
+  bullishScenario: string;
+  bearishScenario: string;
+  neutralScenario: string;
+}
+
+export interface EightFactorBreakdown {
+  dataReliability: number;
+  directionalConfidence: number;
+  setupQuality: number;
+  mtfAlignment: number;
+  structuralClarity: number;
+  liquidityConditions: number;
+  riskRewardScore: number;
+  supportingEvidence: number;
+  compositeScore: number;
+}
+
+export interface AnalysisVersionDiff {
+  versionId: string;
+  versionNumber: number;
+  previousVersionId: string | null;
+  previousAnalyzedAt: string | null;
+  previousSummary: string | null;
+  currentSummary: string;
+  changedFields: string[];
+  changeReasons: string[];
+  previousSetupStillValid: boolean;
+  validityReason: string;
+  priceDeltaPct: number | null;
+  statusTransition: string;
+}
+
+export interface AnalysisVersionRecord {
+  versionId: string;
+  versionNumber: number;
+  snapshotId: string;
+  symbol: string;
+  timeframe: string;
+  analyzedAt: string;
+  lastPrice: number;
+  action: "BUY" | "SELL" | "NO TRADE";
+  bias: "Bullish" | "Bearish" | "Neutral";
+  finalStatus: AnalysisDecisionStatus;
+  rankCategory: OpportunityRankCategory;
+  directionalConfidence: number;
+  setupQuality: number;
+  compositeScore: number;
+  entryZoneText: string;
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  invalidationLevel: number | null;
+  proposedZoneLocation: string | null;
+  latestEvent: string;
+  summary: string;
+  versionInfo: AnalysisVersionDiff;
+}
+
+export interface MultiTimeframeTierEntry {
+  tier: "HTF" | "Intermediate" | "LTF";
+  timeframe: string;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  trend: string;
+  zone: string;
+}
+
+export interface MultiTimeframeContextSummary {
+  tiers: MultiTimeframeTierEntry[];
+  agreements: string[];
+  conflicts: string[];
+  alignedCount: number;
+  totalTiers: number;
+  alignmentLabel: string;
+}
+
+export type ShortTermTargetCategoryPips = 10 | 20 | 30 | 40 | 50 | 60 | 70;
+
+export type DirectionalConclusion =
+  | "BUY CANDIDATE"
+  | "SELL CANDIDATE"
+  | "NEUTRAL"
+  | "NO VALID SETUP";
+
+export type EntryOpportunityState =
+  | "CURRENT_OPPORTUNITY"
+  | "CONDITIONAL_AWAITING_CONFIRMATION"
+  | "ZONE_NOT_REACHED"
+  | "EXPIRED_OPPORTUNITY"
+  | "INVALIDATED_SETUP";
+
+export type SetupQualityClassification =
+  | "Exceptional setup quality"
+  | "Strong setup quality"
+  | "Moderate setup quality"
+  | "Weak setup quality";
+
+export type ShortTermFinalVerdict =
+  | "STRONG CANDIDATE"
+  | "CONDITIONAL CANDIDATE"
+  | "WAIT FOR BETTER ENTRY"
+  | "NO VALID SETUP";
+
+export interface TargetCategoryEvaluation {
+  pips: ShortTermTargetCategoryPips;
+  priceDistance: number;
+  targetPrice: number | null;
+  feasible: boolean;
+  atrMultiple: number | null;
+  costDragPct: number | null;
+  impliedRr: number | null;
+  withinStructureRunway: boolean;
+  reason: string;
+}
+
+export interface RealisticTargetSelection {
+  selectedTargetPips: ShortTermTargetCategoryPips | null;
+  selectedTargetPrice: number | null;
+  targetBandLabel: string;
+  realisticRangePips: { min: number; max: number };
+  atrPips: number;
+  estimatedSpreadPips: number;
+  transactionCostPips: number;
+  totalRoundTurnCostPips: number;
+  distanceToNextStructurePips: number | null;
+  sessionVolatilityFactor: number;
+  evaluations: TargetCategoryEvaluation[];
+  rationale: string;
+}
+
+export interface EvidenceArgument {
+  factor: string;
+  detail: string;
+  weight: number;
+  source: "structure" | "liquidity" | "zone" | "indicator" | "mtf" | "macro";
+}
+
+export interface DualDirectionEvaluation {
+  bullishEvidence: EvidenceArgument[];
+  bearishEvidence: EvidenceArgument[];
+  bullishStrength: number;
+  bearishStrength: number;
+  edgeDelta: number;
+  dominantStructure: "Bullish" | "Bearish" | "Ranging / Neutral";
+  contradictoryEvidence: boolean;
+  conclusion: DirectionalConclusion;
+  rationale: string;
+}
+
+export interface MacroEventAssessment {
+  detectedCategories: string[];
+  highImpactRisk: boolean;
+  uncertaintyWarning: string | null;
+  volatilityBias: "elevated" | "normal" | "uncertain";
+  activeEvents: Array<{
+    title: string;
+    category: string;
+    impact: string;
+    timestamp: string;
+    actual?: string;
+    forecast?: string;
+    previous?: string;
+    surpriseInterpretation: string;
+  }>;
+  guidance: string;
+}
+
+export interface MultiTimeframeTierDetail {
+  timeframe: string;
+  role: "broader_structure" | "directional_context" | "setup_identification" | "entry_refinement" | "confirmation";
+  bias: "Bullish" | "Bearish" | "Neutral";
+  structureEvent: string;
+  atrPips: number | null;
+  available: boolean;
+  note: string;
+}
+
+export interface MultiTimeframeStackReport {
+  tiers: MultiTimeframeTierDetail[];
+  alignedCount: number;
+  activeTierCount: number;
+  agreements: string[];
+  disagreements: string[];
+  ltfOverrideDetected: boolean;
+  summary: string;
+}
+
+export interface SixDimensionScores {
+  directionalConfidence: number;
+  setupQuality: number;
+  entryPrecision: number;
+  marketStructureAlignment: number;
+  dataReliability: number;
+  riskToRewardSuitability: number;
+  classification: SetupQualityClassification;
+  classificationBand: "90-100" | "80-89" | "70-79" | "Below 70";
+  disclaimer: string;
+}
+
+export interface ShortTermAnalysisReport {
+  version: "dpx-short-term-v1";
+  marketInfo: {
+    instrument: string;
+    assetClass: string;
+    currentPrice: number;
+    dataSource: string;
+    lastCandleTimestamp: string;
+    analysisTimeframe: string;
+    marketSession: string;
+    sessionOpen: boolean;
+    candleGapCount: number;
+    isDelayed: boolean;
+    feedFreshness: string;
+  };
+  marketStructure: {
+    overallCondition: string;
+    historicalStructure: string[];
+    currentStructure: string[];
+    importantLiquidityLevels: string[];
+    supportResistanceLevels: string[];
+    ictSmcObservations: string[];
+    mitigatedOrBrokenCount: number;
+  };
+  opportunity: {
+    conclusion: DirectionalConclusion;
+    action: "BUY" | "SELL" | "NO TRADE";
+    proposedEntryZone: string;
+    distanceFromCurrentPrice: number | null;
+    distanceInPips: number | null;
+    distanceAtrMultiple: number | null;
+    entryState: EntryOpportunityState;
+    entryStateLabel: string;
+    selectedTargetCategoryPips: ShortTermTargetCategoryPips | null;
+    targetSelection: RealisticTargetSelection;
+    invalidationLevel: number | null;
+    potentialTargets: {
+      tp1: number | null;
+      tp2: number | null;
+      tp3: number | null;
+    };
+    riskRewardRatio: number | null;
+    estimatedDuration: string;
+    requiredConfirmation: string[];
+    invalidationConditions: string[];
+  };
+  quality: {
+    scores: SixDimensionScores;
+    mainSupportingEvidence: string[];
+    mainOpposingEvidence: string[];
+  };
+  dualDirectionCase: DualDirectionEvaluation;
+  macroEventRisk: MacroEventAssessment;
+  mtfStack: MultiTimeframeStackReport;
+  finalVerdict: ShortTermFinalVerdict;
+  finalVerdictReason: string;
+  educationalNotice: string;
+}
+
+export interface ContinuousReassessmentDiff {
+  originalSnapshotId: string;
+  updatedSnapshotId: string;
+  originalTimestamp: string;
+  updatedTimestamp: string;
+  originalVerdict: string;
+  updatedVerdict: string;
+  originalAction: "BUY" | "SELL" | "NO TRADE";
+  updatedAction: "BUY" | "SELL" | "NO TRADE";
+  originalEntryState: EntryOpportunityState | null;
+  updatedEntryState: EntryOpportunityState;
+  originalStillValid: boolean;
+  validityExplanation: string;
+  priceChangePips: number | null;
+  atrChangePct: number | null;
+  whatChanged: string[];
+  whyItChanged: string[];
+  scoreDeltas: {
+    directionalConfidence: number;
+    setupQuality: number;
+    entryPrecision: number;
+    marketStructureAlignment: number;
+    dataReliability: number;
+    riskToRewardSuitability: number;
+  };
+}
+
+export interface TargetCategoryPerformanceRow {
+  targetPips: ShortTermTargetCategoryPips;
+  totalObservations: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  measuredWinRatePct: number;
+  inSampleWinRatePct: number;
+  outOfSampleWinRatePct: number;
+  avgRiskReward: number;
+  profitFactor: number;
+  maxDrawdownPips: number;
+  netExpectancyPips: number;
+  totalCostsPips: number;
+  insufficientSample: boolean;
+  meetsTarget70: boolean;
+}
+
+export interface WalkForwardFoldResult {
+  fold: number;
+  trainStart: string;
+  trainEnd: string;
+  testStart: string;
+  testEnd: string;
+  inSampleTrades: number;
+  inSampleWinRatePct: number;
+  outOfSampleTrades: number;
+  outOfSampleWinRatePct: number;
+  outOfSampleMaxDrawdownPips: number;
+}
+
+export interface ShortTermPerformanceReport {
+  symbol: string;
+  timeframe: string;
+  source: string;
+  testingPeriod: {
+    startDate: string;
+    endDate: string;
+    barsTested: number;
+  };
+  costsModel: {
+    spreadPips: number;
+    commissionPips: number;
+    totalRoundTurnCostPips: number;
+  };
+  targetWinRateGoalPct: 70;
+  minSampleSizeForClaim: 30;
+  bestCategoryByWinRate: ShortTermTargetCategoryPips | null;
+  overallSummary: {
+    totalObservations: number;
+    wins: number;
+    losses: number;
+    breakevens: number;
+    measuredWinRatePct: number;
+    outOfSampleObservations: number;
+    outOfSampleWinRatePct: number;
+    avgRiskReward: number;
+    maxDrawdownPips: number;
+    profitFactor: number;
+    netExpectancyPips: number;
+    insufficientSample: boolean;
+    meetsTarget70: boolean;
+    honestAssessment: string;
+  };
+  byTargetCategory: TargetCategoryPerformanceRow[];
+  walkForwardFolds: WalkForwardFoldResult[];
+  improvementAreas: string[];
+  disclaimer: string;
+}
+
+export interface PaperTradingBreakdownRow {
+  groupKey: string;
+  totalObservations: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  measuredWinRatePct: number;
+  insufficientSample: boolean;
+}
+
+export interface PaperTradingPerformanceSummary {
+  totalCompletedTrades: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  measuredWinRatePct: number;
+  byInstrument: PaperTradingBreakdownRow[];
+  byTimeframe: PaperTradingBreakdownRow[];
+  byTargetCategory: PaperTradingBreakdownRow[];
+  isolatedNotice: string;
+}
+
+export interface IntelligenceOpportunityItem {
+  id: string;
+  symbol: string;
+  assetClass: "crypto" | "forex" | "commodity" | "index" | "bond" | "equity";
+  marketCategoryLabel: "Crypto" | "Forex" | "Indices" | "Commodities" | "Bonds" | "Equities";
+  timeframe: string;
+  htfTimeframe: string;
+  provider: string;
+  scannedAt: string;
+  lastPrice: number;
+  changePct: number;
+  pipSize: number;
+  tickSize: number;
+  tradingSession: string;
+  sessionOpen: boolean;
+  signalLabel: "BUY / LONG" | "SELL / SHORT" | "NO TRADE";
+  action: "BUY" | "SELL" | "NO TRADE";
+  bias: "Bullish" | "Bearish" | "Neutral";
+  htfBias: "Bullish" | "Bearish" | "Neutral";
+  finalStatus: AnalysisDecisionStatus;
+  rankCategory: OpportunityRankCategory;
+  directionalConfidence: number;
+  setupQuality: number;
+  setupCategory?: SetupCategory;
+  shortTermProfit?: ShortTermProfitTargetMetrics | null;
+  shortTermReport?: ShortTermAnalysisReport;
+  reassessmentDiff?: ContinuousReassessmentDiff;
+  preSendAnalysisVerified?: boolean;
+  preSendAnalysisNote?: string;
+  compositeScore: number;
+  factors: EightFactorBreakdown;
+  scoreFactors?: ScoreFactorsBreakdown;
+  snapshot?: AnalysisSnapshotMetadata;
+  evidenceLifecycle?: EvidenceLifecycleSummary;
+  versionInfo?: AnalysisVersionDiff;
+  setupType: string;
+  entryZoneText: string;
+  entryLow: number | null;
+  entryHigh: number | null;
+  triggerPrice: number | null;
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  takeProfit2: number | null;
+  takeProfit3: number | null;
+  riskRewardRatio: number | null;
+  invalidationLevel: number | null;
+  estimatedDuration: string;
+  breakevenRule?: string;
+  multiTimeframeContext: MultiTimeframeContextSummary;
+  ictSmcSummary: {
+    trend: string;
+    latestEvent: string;
+    currentZone: string;
+    proposedZoneLocation: string | null;
+    inOteZone: boolean;
+    equilibrium50: number;
+    amdPhase: string;
+    nearestTarget: string;
+    activeFvgs: number;
+    activeObs: number;
+    recentSweeps: string[];
+    supportingConcepts: string[];
+  };
+  classicalSummary: {
+    ema20: number;
+    ema50: number;
+    sma200: number | null;
+    rsi14: number;
+    stochRsi: { k: number; d: number; signal: string };
+    macdMomentum: string;
+    adx: number;
+    adxRegime: string;
+    obvTrend: string;
+    vwap: number | null;
+    channelState: string;
+    trendlineBreakout: string;
+    candlestickPattern: string;
+    breakoutRetest: string;
+    divergenceSummary: string;
+  };
+  dataQuality: DataQualityReport;
+  dealingZone: DealingZoneReport;
+  institutionalGate: InstitutionalGateResult;
+  publicationEligibility: PublicationEligibility;
+  macroContext: MacroScenarioSummary;
+  aiReasoning: string;
+  aiReasoningMode: "llm_enriched" | "deterministic";
+  aiProviderUsed?: string;
+  chartSvgDataUrl?: string;
+  scoringDisclaimer: string;
+}
+
+export interface MarketHeatmapCell {
+  symbol: string;
+  assetClass: string;
+  marketGroup: string;
+  lastPrice: number;
+  changePct: number;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  directionalConfidence: number;
+  setupQuality: number;
+  compositeScore: number;
+  finalStatus: AnalysisDecisionStatus;
+  rankCategory: OpportunityRankCategory;
+  mtfAlignmentLabel: string;
+}
+
+export interface IntelligenceScanRun {
+  id: string;
+  triggerKind: "manual_multi_market" | "manual_single_instrument" | "scheduled_auto";
+  markets: ScannerMarketGroup[];
+  timeframe: string;
+  minQualificationScore: number;
+  cryptoDiscoverySource: string;
+  scannedCount: number;
+  qualifiedCount: number;
+  shortTermQualifiedCount?: number;
+  highestQualityCount: number;
+  dataErrorCount: number;
+  durationMs: number;
+  createdById: string;
+  createdByName: string;
+  createdAt: string;
+  items: IntelligenceOpportunityItem[];
+  heatmap: MarketHeatmapCell[];
+  errors: Array<{ symbol: string; error: string }>;
+}
+
+export interface IntelligenceAdminDecision {
+  id: string;
+  scanId: string;
+  symbol: string;
+  timeframe: string;
+  decision: "approve_review" | "send_to_review" | "publish_educational" | "publish_signal" | "reject" | "dismiss";
+  finalStatus: AnalysisDecisionStatus;
+  directionalConfidence: number;
+  setupQuality: number;
+  rankCategory: OpportunityRankCategory;
+  publishedSignalId?: string;
+  note?: string;
+  decidedById: string;
+  decidedByName: string;
+  createdAt: string;
+}
+
+export interface ProviderHealthEntryView {
+  provider: string;
+  assetClasses: string[];
+  status: "healthy" | "degraded" | "offline" | "idle";
+  successCount: number;
+  failureCount: number;
+  lastSuccessAt?: string | null;
+  lastFailureAt?: string | null;
+  lastError?: string | null;
+  avgLatencyMs?: number | null;
+}
+
+export interface IntelligenceDeskOverview {
+  config: IntelligenceScannerConfig;
+  latestRun: IntelligenceScanRun | null;
+  recentRuns: Array<{
+    id: string;
+    triggerKind: IntelligenceScanRun["triggerKind"];
+    markets: ScannerMarketGroup[];
+    timeframe: string;
+    minQualificationScore: number;
+    cryptoDiscoverySource: string;
+    scannedCount: number;
+    qualifiedCount: number;
+    shortTermQualifiedCount?: number;
+    highestQualityCount: number;
+    dataErrorCount: number;
+    durationMs: number;
+    createdByName: string;
+    createdAt: string;
+  }>;
+  recentVersions: AnalysisVersionRecord[];
+  decisions: IntelligenceAdminDecision[];
+  marketFeedHealth: ProviderHealthEntryView[];
+  aiProviders: AiProviderPublicStatus[];
+  macroSummary: {
+    lastSyncAt: string | null;
+    sourcesOnline: number;
+    sourcesTotal: number;
+    upcomingHighImpactCount: number;
+    articlesCount: number;
+  };
+  scoringMethodology: ScoringMethodologyDoc;
+}
+
 
 
 

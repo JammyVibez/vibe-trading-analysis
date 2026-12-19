@@ -39,6 +39,35 @@ export interface ConfluenceReport {
     obvTrend: "rising" | "falling" | "flat";
     volumeRatio20: number | null;
     vwap: number | null;
+    stochRsi?: {
+      k: number;
+      d: number;
+      signal: "oversold" | "overbought" | "bullish_cross" | "bearish_cross" | "neutral";
+    };
+  };
+  classical?: {
+    trendlines: {
+      supportSlope: "rising" | "falling" | "flat";
+      resistanceSlope: "rising" | "falling" | "flat";
+      channelState:
+        | "Ascending Channel"
+        | "Descending Channel"
+        | "Horizontal Range"
+        | "Symmetrical / Compression"
+        | "No clear channel";
+      upperTrendlinePrice: number | null;
+      lowerTrendlinePrice: number | null;
+      breakoutSignal: "Bullish Channel Breakout" | "Bearish Channel Breakdown" | "None";
+    };
+    candlestickPattern: string;
+    patternBias: "Bullish" | "Bearish" | "Neutral";
+    breakoutRetest: string;
+    divergences: {
+      rsiDivergence: "bullish" | "bearish" | "none";
+      macdDivergence: "bullish" | "bearish" | "none";
+      obvDivergence: "bullish" | "bearish" | "none";
+      summary: string;
+    };
   };
   structure: {
     trend: "Uptrend (HH/HL)" | "Downtrend (LH/LL)" | "Sideways / Transition";
@@ -297,6 +326,223 @@ function extractPeriodLevels(bars: OHLCVBar[]) {
   };
 }
 
+export function calcStochasticRsi(rsiArr: number[], period = 14) {
+  if (rsiArr.length < period + 5) {
+    return { k: 50, d: 50, signal: "neutral" as const };
+  }
+  const rawStoch: number[] = [];
+  for (let i = period - 1; i < rsiArr.length; i++) {
+    const win = rsiArr.slice(i - period + 1, i + 1);
+    const minR = Math.min(...win);
+    const maxR = Math.max(...win);
+    const kRaw = maxR - minR > 1e-6 ? ((rsiArr[i] - minR) / (maxR - minR)) * 100 : 50;
+    rawStoch.push(kRaw);
+  }
+  const kSeries: number[] = [];
+  for (let i = 2; i < rawStoch.length; i++) {
+    kSeries.push((rawStoch[i - 2] + rawStoch[i - 1] + rawStoch[i]) / 3);
+  }
+  const dSeries: number[] = [];
+  for (let i = 2; i < kSeries.length; i++) {
+    dSeries.push((kSeries[i - 2] + kSeries[i - 1] + kSeries[i]) / 3);
+  }
+  const k = Number((kSeries[kSeries.length - 1] ?? 50).toFixed(2));
+  const d = Number((dSeries[dSeries.length - 1] ?? k).toFixed(2));
+  const prevK = kSeries[kSeries.length - 2] ?? k;
+  const prevD = dSeries[dSeries.length - 2] ?? d;
+
+  let signal: "oversold" | "overbought" | "bullish_cross" | "bearish_cross" | "neutral" = "neutral";
+  if (prevK <= prevD && k > d && k < 45) signal = "bullish_cross";
+  else if (prevK >= prevD && k < d && k > 55) signal = "bearish_cross";
+  else if (k <= 20) signal = "oversold";
+  else if (k >= 80) signal = "overbought";
+
+  return { k, d, signal };
+}
+
+export function detectIndicatorDivergences(
+  bars: OHLCVBar[],
+  rsiArr: number[],
+  macdHist: number[],
+  obvSeries: number[],
+  pivotHighs: Array<{ idx: number; price: number }>,
+  pivotLows: Array<{ idx: number; price: number }>
+) {
+  let rsiDivergence: "bullish" | "bearish" | "none" = "none";
+  let macdDivergence: "bullish" | "bearish" | "none" = "none";
+  let obvDivergence: "bullish" | "bearish" | "none" = "none";
+
+  if (pivotLows.length >= 2) {
+    const p1 = pivotLows[pivotLows.length - 2];
+    const p2 = pivotLows[pivotLows.length - 1];
+    if (p2.idx - p1.idx >= 3 && bars.length - 1 - p2.idx <= 25 && p2.price < p1.price) {
+      if ((rsiArr[p2.idx] ?? 50) > (rsiArr[p1.idx] ?? 50) + 2) rsiDivergence = "bullish";
+      if ((macdHist[p2.idx] ?? 0) > (macdHist[p1.idx] ?? 0)) macdDivergence = "bullish";
+      if ((obvSeries[p2.idx] ?? 0) > (obvSeries[p1.idx] ?? 0)) obvDivergence = "bullish";
+    }
+  }
+  if (pivotHighs.length >= 2) {
+    const p1 = pivotHighs[pivotHighs.length - 2];
+    const p2 = pivotHighs[pivotHighs.length - 1];
+    if (p2.idx - p1.idx >= 3 && bars.length - 1 - p2.idx <= 25 && p2.price > p1.price) {
+      if ((rsiArr[p2.idx] ?? 50) < (rsiArr[p1.idx] ?? 50) - 2 && rsiDivergence === "none") rsiDivergence = "bearish";
+      if ((macdHist[p2.idx] ?? 0) < (macdHist[p1.idx] ?? 0) && macdDivergence === "none") macdDivergence = "bearish";
+      if ((obvSeries[p2.idx] ?? 0) < (obvSeries[p1.idx] ?? 0) && obvDivergence === "none") obvDivergence = "bearish";
+    }
+  }
+
+  const hits = [
+    rsiDivergence !== "none" ? `RSI ${rsiDivergence}` : null,
+    macdDivergence !== "none" ? `MACD ${macdDivergence}` : null,
+    obvDivergence !== "none" ? `OBV ${obvDivergence}` : null,
+  ].filter(Boolean);
+
+  return {
+    rsiDivergence,
+    macdDivergence,
+    obvDivergence,
+    summary: hits.length > 0 ? `${hits.join(" + ")} divergence detected` : "No active indicator divergence",
+  };
+}
+
+export function detectTrendlinesAndChannels(
+  bars: OHLCVBar[],
+  pivotHighs: Array<{ idx: number; price: number }>,
+  pivotLows: Array<{ idx: number; price: number }>
+) {
+  const lastIdx = bars.length - 1;
+  const lastClose = bars[lastIdx]?.close ?? 0;
+
+  let resistanceSlope: "rising" | "falling" | "flat" = "flat";
+  let upperTrendlinePrice: number | null = null;
+  if (pivotHighs.length >= 2) {
+    const h1 = pivotHighs[pivotHighs.length - 2];
+    const h2 = pivotHighs[pivotHighs.length - 1];
+    const dx = Math.max(1, h2.idx - h1.idx);
+    const slope = (h2.price - h1.price) / dx;
+    const relSlope = h1.price > 0 ? (h2.price - h1.price) / h1.price : 0;
+    resistanceSlope = relSlope > 0.0015 ? "rising" : relSlope < -0.0015 ? "falling" : "flat";
+    upperTrendlinePrice = roundNum(h2.price + slope * (lastIdx - h2.idx));
+  }
+
+  let supportSlope: "rising" | "falling" | "flat" = "flat";
+  let lowerTrendlinePrice: number | null = null;
+  if (pivotLows.length >= 2) {
+    const l1 = pivotLows[pivotLows.length - 2];
+    const l2 = pivotLows[pivotLows.length - 1];
+    const dx = Math.max(1, l2.idx - l1.idx);
+    const slope = (l2.price - l1.price) / dx;
+    const relSlope = l1.price > 0 ? (l2.price - l1.price) / l1.price : 0;
+    supportSlope = relSlope > 0.0015 ? "rising" : relSlope < -0.0015 ? "falling" : "flat";
+    lowerTrendlinePrice = roundNum(l2.price + slope * (lastIdx - l2.idx));
+  }
+
+  let channelState:
+    | "Ascending Channel"
+    | "Descending Channel"
+    | "Horizontal Range"
+    | "Symmetrical / Compression"
+    | "No clear channel" = "No clear channel";
+  if (supportSlope === "rising" && resistanceSlope === "rising") channelState = "Ascending Channel";
+  else if (supportSlope === "falling" && resistanceSlope === "falling") channelState = "Descending Channel";
+  else if (supportSlope === "flat" && resistanceSlope === "flat" && pivotHighs.length >= 2 && pivotLows.length >= 2) {
+    channelState = "Horizontal Range";
+  } else if (
+    (supportSlope === "rising" && resistanceSlope === "falling") ||
+    (supportSlope === "falling" && resistanceSlope === "rising")
+  ) {
+    channelState = "Symmetrical / Compression";
+  }
+
+  let breakoutSignal: "Bullish Channel Breakout" | "Bearish Channel Breakdown" | "None" = "None";
+  if (upperTrendlinePrice !== null && lastClose > upperTrendlinePrice * 1.001) {
+    breakoutSignal = "Bullish Channel Breakout";
+  } else if (lowerTrendlinePrice !== null && lastClose < lowerTrendlinePrice * 0.999) {
+    breakoutSignal = "Bearish Channel Breakdown";
+  }
+
+  return {
+    supportSlope,
+    resistanceSlope,
+    channelState,
+    upperTrendlinePrice,
+    lowerTrendlinePrice,
+    breakoutSignal,
+  };
+}
+
+export function detectCandlestickAndBreakoutPatterns(
+  bars: OHLCVBar[],
+  swingHigh: number,
+  swingLow: number
+) {
+  if (bars.length < 4) {
+    return {
+      candlestickPattern: "Insufficient bars",
+      patternBias: "Neutral" as const,
+      breakoutRetest: "No breakout/retest identified",
+    };
+  }
+  const c0 = bars[bars.length - 1];
+  const c1 = bars[bars.length - 2];
+  const body0 = Math.abs(c0.close - c0.open);
+  const range0 = Math.max(1e-9, c0.high - c0.low);
+  const upperWick0 = c0.high - Math.max(c0.open, c0.close);
+  const lowerWick0 = Math.min(c0.open, c0.close) - c0.low;
+
+  let candlestickPattern = "Standard Price Action Bar";
+  let patternBias: "Bullish" | "Bearish" | "Neutral" = "Neutral";
+
+  const bullEngulf =
+    c1.close < c1.open &&
+    c0.close > c0.open &&
+    c0.close >= c1.open &&
+    c0.open <= c1.close &&
+    body0 > range0 * 0.45;
+  const bearEngulf =
+    c1.close > c1.open &&
+    c0.close < c0.open &&
+    c0.open >= c1.close &&
+    c0.close <= c1.open &&
+    body0 > range0 * 0.45;
+  const bullPin = lowerWick0 > body0 * 2.0 && upperWick0 < body0 * 0.8 && range0 > 0;
+  const bearPin = upperWick0 > body0 * 2.0 && lowerWick0 < body0 * 0.8 && range0 > 0;
+  const insideBar = c0.high <= c1.high && c0.low >= c1.low;
+
+  if (bullEngulf) {
+    candlestickPattern = "Bullish Engulfing";
+    patternBias = "Bullish";
+  } else if (bearEngulf) {
+    candlestickPattern = "Bearish Engulfing";
+    patternBias = "Bearish";
+  } else if (bullPin) {
+    candlestickPattern = "Bullish Hammer / Rejection Pin Bar";
+    patternBias = "Bullish";
+  } else if (bearPin) {
+    candlestickPattern = "Bearish Shooting Star / Rejection Pin Bar";
+    patternBias = "Bearish";
+  } else if (insideBar) {
+    candlestickPattern = "Inside Bar Consolidation";
+    patternBias = "Neutral";
+  }
+
+  let breakoutRetest = "No active breakout-retest";
+  const recentBars = bars.slice(-6);
+  const brokeAboveHigh = recentBars.slice(0, -1).some((b) => b.close > swingHigh);
+  const brokeBelowLow = recentBars.slice(0, -1).some((b) => b.close < swingLow);
+  if (brokeAboveHigh && c0.low <= swingHigh * 1.002 && c0.close >= swingHigh * 0.998) {
+    breakoutRetest = `Bullish Breakout + Support Retest near ${roundNum(swingHigh)}`;
+  } else if (brokeBelowLow && c0.high >= swingLow * 0.998 && c0.close <= swingLow * 1.002) {
+    breakoutRetest = `Bearish Breakdown + Resistance Retest near ${roundNum(swingLow)}`;
+  } else if (c0.close > swingHigh) {
+    breakoutRetest = `Active Bullish Breakout above ${roundNum(swingHigh)}`;
+  } else if (c0.close < swingLow) {
+    breakoutRetest = `Active Bearish Breakdown below ${roundNum(swingLow)}`;
+  }
+
+  return { candlestickPattern, patternBias, breakoutRetest };
+}
+
 export function analyzeConfluence(params: {
   symbol: string;
   timeframe: Timeframe;
@@ -531,6 +777,19 @@ export function analyzeConfluence(params: {
     };
   });
 
+  const stochRsi = calcStochasticRsi(rsiArr, 14);
+  const histSeries = macdLine.map((v, i) => v - signalLine[i]);
+  const divergences = detectIndicatorDivergences(
+    bars,
+    rsiArr,
+    histSeries,
+    obvSeries,
+    pivotHighs,
+    pivotLows
+  );
+  const trendlines = detectTrendlinesAndChannels(bars, pivotHighs, pivotLows);
+  const candleAndBreakout = detectCandlestickAndBreakoutPatterns(bars, recentSwingHigh, recentSwingLow);
+
   return {
     symbol,
     timeframe,
@@ -567,6 +826,14 @@ export function analyzeConfluence(params: {
       obvTrend,
       volumeRatio20,
       vwap,
+      stochRsi,
+    },
+    classical: {
+      trendlines,
+      candlestickPattern: candleAndBreakout.candlestickPattern,
+      patternBias: candleAndBreakout.patternBias,
+      breakoutRetest: candleAndBreakout.breakoutRetest,
+      divergences,
     },
     structure: {
       trend,

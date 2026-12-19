@@ -38,7 +38,7 @@ export const SCORING_METHODOLOGY: ScoringMethodologyDoc = {
     "Directional Confidence and Setup Quality are deterministic multi-factor heuristic scores (0–100) combining market structure, liquidity, dealing range, and indicator inputs. They are NOT statistically calibrated win-rate probabilities and do not guarantee future outcomes.",
   thresholds: {
     minDirectionalConfidence: 80,
-    minSetupQuality: 75,
+    minSetupQuality: 80,
     minRiskReward: 2.0,
     minBarsRequired: 30,
     equilibriumBandPct: 3.0,
@@ -103,6 +103,146 @@ export function assertValidStatusTransition(
     throw new Error(res.reason);
   }
   return res.nextStatus;
+}
+
+export type PublicationWorkflowState =
+  | "DRAFT"
+  | "UNDER_REVIEW"
+  | "APPROVED"
+  | "PUBLISHED"
+  | "INVALIDATED"
+  | "EXPIRED"
+  | "ARCHIVED";
+
+export const ALLOWED_PUBLICATION_WORKFLOW_TRANSITIONS: Record<
+  PublicationWorkflowState,
+  PublicationWorkflowState[]
+> = {
+  DRAFT: ["DRAFT", "UNDER_REVIEW", "ARCHIVED"],
+  UNDER_REVIEW: ["UNDER_REVIEW", "DRAFT", "APPROVED", "ARCHIVED"],
+  APPROVED: ["APPROVED", "UNDER_REVIEW", "PUBLISHED", "INVALIDATED", "EXPIRED", "ARCHIVED"],
+  PUBLISHED: ["PUBLISHED", "INVALIDATED", "EXPIRED", "ARCHIVED"],
+  INVALIDATED: ["INVALIDATED", "ARCHIVED"],
+  EXPIRED: ["EXPIRED", "ARCHIVED"],
+  ARCHIVED: ["ARCHIVED"],
+};
+
+export interface PublicationWorkflowTransitionResult {
+  valid: boolean;
+  previousState: PublicationWorkflowState;
+  nextState: PublicationWorkflowState;
+  reason: string;
+}
+
+export function normalizeLegacyStatusToWorkflowState(
+  status: string,
+  outcomeStatus?: string
+): PublicationWorkflowState {
+  const out = String(outcomeStatus || "").toUpperCase();
+  if (out === "INVALIDATED" || status === "INVALIDATED") return "INVALIDATED";
+  if (out === "EXPIRED" || status === "EXPIRED") return "EXPIRED";
+  switch (String(status || "").toLowerCase()) {
+    case "under_review":
+      return "UNDER_REVIEW";
+    case "approved":
+      return "APPROVED";
+    case "published":
+      return "PUBLISHED";
+    case "archived":
+      return "ARCHIVED";
+    default:
+      return "DRAFT";
+  }
+}
+
+export function workflowStateToLegacyStatus(
+  workflowState: PublicationWorkflowState
+): "draft" | "under_review" | "approved" | "published" | "archived" {
+  switch (workflowState) {
+    case "UNDER_REVIEW":
+      return "under_review";
+    case "APPROVED":
+      return "approved";
+    case "PUBLISHED":
+      return "published";
+    case "ARCHIVED":
+      return "archived";
+    case "INVALIDATED":
+    case "EXPIRED":
+      // Preserved as historical published record with INVALIDATED/EXPIRED workflow state & outcomeStatus
+      return "published";
+    default:
+      return "draft";
+  }
+}
+
+export function transitionPublicationWorkflowState(params: {
+  previousState: PublicationWorkflowState;
+  nextState: PublicationWorkflowState;
+  publicationTrack?: PublicationTrack;
+  analysisStatus?: AnalysisDecisionStatus;
+  canPublishApprovedSignal?: boolean;
+  reason?: string;
+}): PublicationWorkflowTransitionResult {
+  const {
+    previousState,
+    nextState,
+    publicationTrack = "approved_signal",
+    analysisStatus,
+    canPublishApprovedSignal,
+    reason = "",
+  } = params;
+
+  const allowed = ALLOWED_PUBLICATION_WORKFLOW_TRANSITIONS[previousState] ?? [];
+  if (!allowed.includes(nextState)) {
+    return {
+      valid: false,
+      previousState,
+      nextState: previousState,
+      reason: `Illegal publication workflow transition ${previousState} -> ${nextState}. Required pipeline: DRAFT -> UNDER_REVIEW -> APPROVED -> PUBLISHED.`,
+    };
+  }
+
+  if (
+    (nextState === "APPROVED" || nextState === "PUBLISHED") &&
+    publicationTrack === "private_review"
+  ) {
+    return {
+      valid: false,
+      previousState,
+      nextState: previousState,
+      reason: "Private review analyses must remain in DRAFT/UNDER_REVIEW and cannot be approved or published.",
+    };
+  }
+
+  if (
+    (nextState === "APPROVED" || nextState === "PUBLISHED") &&
+    publicationTrack === "approved_signal"
+  ) {
+    if (analysisStatus && analysisStatus !== "QUALIFIED") {
+      return {
+        valid: false,
+        previousState,
+        nextState: previousState,
+        reason: `Setup status is ${analysisStatus}; rejected or unqualified setups cannot move to ${nextState} on approved_signal.`,
+      };
+    }
+    if (canPublishApprovedSignal === false) {
+      return {
+        valid: false,
+        previousState,
+        nextState: previousState,
+        reason: `Publication gate blocked promotion to ${nextState}.`,
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    previousState,
+    nextState,
+    reason: reason || `Workflow transitioned ${previousState} -> ${nextState}.`,
+  };
 }
 
 export function expectedTimeframeIntervalMs(timeframe: string): number {
@@ -171,6 +311,10 @@ export interface DataQualityReport {
   corruptBarCount: number;
   nonMonotonicCount: number;
   incompleteAggregatedBars: number;
+  missingCandleGaps?: number;
+  priceSpikeAnomalies?: number;
+  sessionOpen?: boolean;
+  sessionNote?: string;
   timeframeConsistent: boolean;
   detectedIntervalMinutes: number | null;
   expectedIntervalMinutes: number;
@@ -189,6 +333,12 @@ export function validateMarketDataQuality(params: {
   referenceNowMs?: number;
   minBarsRequired?: number;
   incompleteAggregatedBars?: number;
+  missingCandleGaps?: number;
+  priceSpikeAnomalies?: number;
+  sessionOpen?: boolean;
+  sessionNote?: string;
+  crossProviderDivergent?: boolean;
+  crossProviderWarning?: string;
   declaredFreshness?: string;
 }): DataQualityReport {
   const {
@@ -200,6 +350,12 @@ export function validateMarketDataQuality(params: {
     referenceNowMs,
     minBarsRequired = SCORING_METHODOLOGY.thresholds.minBarsRequired,
     incompleteAggregatedBars = 0,
+    missingCandleGaps = 0,
+    priceSpikeAnomalies = 0,
+    sessionOpen = true,
+    sessionNote,
+    crossProviderDivergent = false,
+    crossProviderWarning,
     declaredFreshness,
   } = params;
 
@@ -220,6 +376,10 @@ export function validateMarketDataQuality(params: {
       corruptBarCount: 0,
       nonMonotonicCount: 0,
       incompleteAggregatedBars,
+      missingCandleGaps,
+      priceSpikeAnomalies,
+      sessionOpen,
+      sessionNote,
       timeframeConsistent: false,
       detectedIntervalMinutes: null,
       expectedIntervalMinutes,
@@ -341,6 +501,26 @@ export function validateMarketDataQuality(params: {
     warnings.push("Higher-timeframe candle series unavailable.");
   }
 
+  if (missingCandleGaps >= 5) {
+    errors.push(`${missingCandleGaps} significant missing-candle gaps detected in ${timeframe.toUpperCase()} series.`);
+  } else if (missingCandleGaps > 0) {
+    warnings.push(`${missingCandleGaps} missing-candle interval gap(s) detected.`);
+  }
+
+  if (priceSpikeAnomalies > 0) {
+    errors.push(`${priceSpikeAnomalies} abnormal price-spike anomaly candle(s) detected.`);
+  }
+
+  if (crossProviderDivergent) {
+    errors.push(crossProviderWarning || "Cross-provider spot price divergence exceeds tolerance.");
+  } else if (crossProviderWarning) {
+    warnings.push(crossProviderWarning);
+  }
+
+  if (!sessionOpen && sessionNote) {
+    warnings.push(sessionNote);
+  }
+
   const status: DataQualityReport["status"] =
     errors.length > 0 ? "DATA_ERROR" : warnings.length > 0 ? "DEGRADED" : "OK";
 
@@ -354,6 +534,10 @@ export function validateMarketDataQuality(params: {
     corruptBarCount,
     nonMonotonicCount,
     incompleteAggregatedBars,
+    missingCandleGaps,
+    priceSpikeAnomalies,
+    sessionOpen,
+    sessionNote,
     timeframeConsistent,
     detectedIntervalMinutes,
     expectedIntervalMinutes,
@@ -543,10 +727,26 @@ export function calculateDealingZone(params: {
   };
 }
 
+export interface ScoreFactorContribution {
+  id: string;
+  label: string;
+  points: number;
+  maxPoints: number;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ScoreFactorsBreakdown {
+  directional: ScoreFactorContribution[];
+  setupQuality: ScoreFactorContribution[];
+}
+
 export interface RiskRewardValidationResult {
   validGeometry: boolean;
   direction: "BUY" | "SELL";
   entryPrice: number | null;
+  entryLow: number | null;
+  entryHigh: number | null;
   stopLoss: number | null;
   takeProfit1: number | null;
   takeProfit2: number | null;
@@ -562,6 +762,8 @@ export interface RiskRewardValidationResult {
 export function validateRiskRewardAndGeometry(params: {
   direction: "BUY" | "SELL";
   entryPrice: number | null | undefined;
+  entryLow?: number | null;
+  entryHigh?: number | null;
   stopLoss: number | null | undefined;
   takeProfit1: number | null | undefined;
   takeProfit2?: number | null;
@@ -572,6 +774,8 @@ export function validateRiskRewardAndGeometry(params: {
   const {
     direction,
     entryPrice,
+    entryLow = null,
+    entryHigh = null,
     stopLoss,
     takeProfit1,
     takeProfit2 = null,
@@ -582,6 +786,8 @@ export function validateRiskRewardAndGeometry(params: {
 
   const errors: string[] = [];
   const e = entryPrice !== null && entryPrice !== undefined && Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : null;
+  const eLow = entryLow !== null && entryLow !== undefined && Number.isFinite(entryLow) && entryLow > 0 ? entryLow : null;
+  const eHigh = entryHigh !== null && entryHigh !== undefined && Number.isFinite(entryHigh) && entryHigh > 0 ? entryHigh : null;
   const sl = stopLoss !== null && stopLoss !== undefined && Number.isFinite(stopLoss) && stopLoss > 0 ? stopLoss : null;
   const tp1 = takeProfit1 !== null && takeProfit1 !== undefined && Number.isFinite(takeProfit1) && takeProfit1 > 0 ? takeProfit1 : null;
   const tp2 = takeProfit2 !== null && takeProfit2 !== undefined && Number.isFinite(takeProfit2) && takeProfit2 > 0 ? takeProfit2 : null;
@@ -589,6 +795,9 @@ export function validateRiskRewardAndGeometry(params: {
   const inv = invalidationLevel !== null && invalidationLevel !== undefined && Number.isFinite(invalidationLevel) && invalidationLevel > 0 ? invalidationLevel : sl;
 
   if (e === null) errors.push("Valid entry reference price is missing.");
+  if (eLow !== null && eHigh !== null && eLow > eHigh) {
+    errors.push(`Entry zone low (${eLow}) exceeds entry zone high (${eHigh}).`);
+  }
   if (sl === null) errors.push("Valid stop-loss price is missing.");
   if (tp1 === null) errors.push("Valid TP1 structural target is missing.");
 
@@ -597,6 +806,8 @@ export function validateRiskRewardAndGeometry(params: {
       validGeometry: false,
       direction,
       entryPrice: e,
+      entryLow: eLow,
+      entryHigh: eHigh,
       stopLoss: sl,
       takeProfit1: tp1,
       takeProfit2: tp2,
@@ -612,15 +823,21 @@ export function validateRiskRewardAndGeometry(params: {
 
   if (direction === "BUY") {
     if (sl >= e) errors.push(`BUY Stop Loss (${sl}) must be strictly below Entry (${e}).`);
+    if (eLow !== null && sl >= eLow) errors.push(`BUY Stop Loss (${sl}) must sit strictly below Entry Zone low (${eLow}).`);
     if (tp1 <= e) errors.push(`BUY TP1 (${tp1}) must be strictly above Entry (${e}).`);
-    if (tp2 !== null && tp2 < tp1) errors.push(`BUY TP2 (${tp2}) cannot be below TP1 (${tp1}).`);
-    if (tp3 !== null && tp2 !== null && tp3 < tp2) errors.push(`BUY TP3 (${tp3}) cannot be below TP2 (${tp2}).`);
+    if (eHigh !== null && tp1 <= eHigh) errors.push(`BUY TP1 (${tp1}) must be strictly above Entry Zone high (${eHigh}).`);
+    if (tp2 !== null && tp2 <= tp1) errors.push(`BUY TP2 (${tp2}) must be strictly above TP1 (${tp1}).`);
+    if (tp3 !== null && tp2 !== null && tp3 <= tp2) errors.push(`BUY TP3 (${tp3}) must be strictly above TP2 (${tp2}).`);
+    if (tp3 !== null && tp2 === null && tp3 <= tp1) errors.push(`BUY TP3 (${tp3}) must be strictly above TP1 (${tp1}).`);
     if (inv !== null && inv >= e) errors.push(`BUY invalidation (${inv}) must sit below Entry (${e}).`);
   } else {
     if (sl <= e) errors.push(`SELL Stop Loss (${sl}) must be strictly above Entry (${e}).`);
+    if (eHigh !== null && sl <= eHigh) errors.push(`SELL Stop Loss (${sl}) must sit strictly above Entry Zone high (${eHigh}).`);
     if (tp1 >= e) errors.push(`SELL TP1 (${tp1}) must be strictly below Entry (${e}).`);
-    if (tp2 !== null && tp2 > tp1) errors.push(`SELL TP2 (${tp2}) cannot be above TP1 (${tp1}).`);
-    if (tp3 !== null && tp2 !== null && tp3 > tp2) errors.push(`SELL TP3 (${tp3}) cannot be above TP2 (${tp2}).`);
+    if (eLow !== null && tp1 >= eLow) errors.push(`SELL TP1 (${tp1}) must be strictly below Entry Zone low (${eLow}).`);
+    if (tp2 !== null && tp2 >= tp1) errors.push(`SELL TP2 (${tp2}) must be strictly below TP1 (${tp1}).`);
+    if (tp3 !== null && tp2 !== null && tp3 >= tp2) errors.push(`SELL TP3 (${tp3}) must be strictly below TP2 (${tp2}).`);
+    if (tp3 !== null && tp2 === null && tp3 >= tp1) errors.push(`SELL TP3 (${tp3}) must be strictly below TP1 (${tp1}).`);
     if (inv !== null && inv <= e) errors.push(`SELL invalidation (${inv}) must sit above Entry (${e}).`);
   }
 
@@ -638,6 +855,8 @@ export function validateRiskRewardAndGeometry(params: {
     validGeometry: errors.filter((m) => !m.includes("minimum")).length === 0,
     direction,
     entryPrice: e,
+    entryLow: eLow,
+    entryHigh: eHigh,
     stopLoss: sl,
     takeProfit1: tp1,
     takeProfit2: tp2,
@@ -672,9 +891,137 @@ export interface PublicationEligibility {
   blockedReasons: string[];
 }
 
+export type SetupCategory = "directional_trend" | "short_term_profit";
+
+export interface ShortTermProfitTargetMetrics {
+  setupCategory: SetupCategory;
+  qualifiedForShortTermProfit: boolean;
+  tp1DistanceRaw: number;
+  tp1DistancePips: number;
+  tp1DistancePct: number;
+  minTargetPips: number;
+  maxIdealPips: number;
+  targetBandLabel: string;
+  meetsMinShortTermProfit: boolean;
+  withinShortTermBand: boolean;
+  atrMultipleToTp1: number | null;
+  estimatedTimeWindow: string;
+  neutralMarketAllowed: boolean;
+}
+
+export function evaluateShortTermProfitTarget(params: {
+  symbol: string;
+  assetClass: "crypto" | "forex" | "commodity" | "index" | "bond" | "equity";
+  pipSize: number;
+  entryPrice?: number | null;
+  takeProfit1?: number | null;
+  atr14?: number | null;
+  timeframe?: string;
+  setupCategory?: SetupCategory;
+  neutralMarketAllowed?: boolean;
+}): ShortTermProfitTargetMetrics {
+  const {
+    symbol,
+    assetClass,
+    pipSize,
+    entryPrice,
+    takeProfit1,
+    atr14,
+    timeframe = "15m",
+    setupCategory = "directional_trend",
+    neutralMarketAllowed = false,
+  } = params;
+
+  const safePip = Number.isFinite(pipSize) && pipSize > 0 ? pipSize : 0.0001;
+  const e = typeof entryPrice === "number" && Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : 0;
+  const tp1 = typeof takeProfit1 === "number" && Number.isFinite(takeProfit1) && takeProfit1 > 0 ? takeProfit1 : 0;
+  const tp1DistanceRaw = e > 0 && tp1 > 0 ? Math.abs(tp1 - e) : 0;
+  const tp1DistancePips = tp1DistanceRaw > 0 ? Number((tp1DistanceRaw / safePip).toFixed(1)) : 0;
+  const tp1DistancePct = e > 0 && tp1DistanceRaw > 0 ? Number(((tp1DistanceRaw / e) * 100).toFixed(3)) : 0;
+  const atrMultipleToTp1 =
+    typeof atr14 === "number" && Number.isFinite(atr14) && atr14 > 0 && tp1DistanceRaw > 0
+      ? Number((tp1DistanceRaw / atr14).toFixed(2))
+      : null;
+
+  let minTargetPips = 20;
+  let maxIdealPips = 50;
+  let meetsMinShortTermProfit = false;
+  let withinShortTermBand = false;
+  let unitLabel = "pips";
+
+  if (assetClass === "forex") {
+    minTargetPips = 20;
+    maxIdealPips = 50;
+    unitLabel = "pips";
+    meetsMinShortTermProfit = tp1DistancePips >= 20;
+    withinShortTermBand = tp1DistancePips >= 20 && tp1DistancePips <= 60;
+  } else if (assetClass === "commodity") {
+    minTargetPips = 20;
+    maxIdealPips = symbol.toUpperCase().includes("XAU") ? 60 : 50;
+    unitLabel = "pips";
+    meetsMinShortTermProfit = tp1DistancePips >= 20;
+    withinShortTermBand = tp1DistancePips >= 20 && tp1DistancePips <= 75;
+  } else if (assetClass === "index") {
+    minTargetPips = 20;
+    maxIdealPips = 65;
+    unitLabel = "pts";
+    meetsMinShortTermProfit = tp1DistancePips >= 20;
+    withinShortTermBand = tp1DistancePips >= 20 && tp1DistancePips <= 90;
+  } else if (assetClass === "crypto") {
+    // Crypto spot prices vary widely ($0.5 XRP to $90k BTC): require both >=20 ticks/pips AND >=0.30% move (capped at ~1.8% for short-term)
+    minTargetPips = 20;
+    maxIdealPips = 50;
+    unitLabel = "ticks";
+    meetsMinShortTermProfit = tp1DistancePct >= 0.30 && (e < 20 || tp1DistancePips >= 20);
+    withinShortTermBand = meetsMinShortTermProfit && tp1DistancePct <= 2.0;
+  } else {
+    minTargetPips = 20;
+    maxIdealPips = 50;
+    unitLabel = "ticks";
+    meetsMinShortTermProfit = tp1DistancePips >= 20 || tp1DistancePct >= 0.25;
+    withinShortTermBand = meetsMinShortTermProfit && tp1DistancePct <= 1.5;
+  }
+
+  const tfLower = String(timeframe).toLowerCase();
+  const estimatedTimeWindow =
+    tfLower === "1m" || tfLower === "3m"
+      ? "5–25 minutes (short-term profit scalp)"
+      : tfLower === "5m"
+        ? "15–45 minutes (short-term profit scalp)"
+        : tfLower === "15m"
+          ? "20–90 minutes (short-term profit target)"
+          : "1–3 hours (intraday profit leg)";
+
+  const targetBandLabel =
+    tp1DistanceRaw <= 0
+      ? "No TP1 profit runway measured"
+      : assetClass === "crypto"
+        ? `+${tp1DistancePct.toFixed(2)}% (${tp1DistancePips} ${unitLabel} · Short-Term >=0.30%)`
+        : `${tp1DistancePips} ${unitLabel} (${meetsMinShortTermProfit ? `Target ${minTargetPips}–${maxIdealPips} ${unitLabel}` : `Below ${minTargetPips} ${unitLabel} min`})`;
+
+  return {
+    setupCategory,
+    qualifiedForShortTermProfit: setupCategory === "short_term_profit" && meetsMinShortTermProfit,
+    tp1DistanceRaw: Number(tp1DistanceRaw.toFixed(6)),
+    tp1DistancePips,
+    tp1DistancePct,
+    minTargetPips,
+    maxIdealPips,
+    targetBandLabel,
+    meetsMinShortTermProfit,
+    withinShortTermBand,
+    atrMultipleToTp1,
+    estimatedTimeWindow,
+    neutralMarketAllowed,
+  };
+}
+
 export interface QualificationEvaluation {
+  setupCategory: SetupCategory;
+  shortTermProfit: ShortTermProfitTargetMetrics | null;
   directionalConfidence: number;
   setupQuality: number;
+  scoreFactors: ScoreFactorsBreakdown;
   institutionalGate: InstitutionalGateResult;
   dataQuality: DataQualityReport;
   dealingZone: DealingZoneReport;
@@ -735,6 +1082,7 @@ export function qualifyTradingAnalysis(params: {
   directionBias: "Bullish" | "Bearish" | "Neutral";
   proposedDirection: "BUY" | "SELL" | "NO TRADE";
   directionalConfidence: number;
+  directionalFactors?: ScoreFactorContribution[];
   htfBias: "Bullish" | "Bearish" | "Neutral";
   timeframe: string;
   htfTimeframe?: string;
@@ -745,6 +1093,8 @@ export function qualifyTradingAnalysis(params: {
   hasFvgOrZoneEvidence: boolean;
   hasLiquidityEvidence: boolean;
   entryPrice?: number | null;
+  entryLow?: number | null;
+  entryHigh?: number | null;
   stopLoss?: number | null;
   takeProfit1?: number | null;
   takeProfit2?: number | null;
@@ -761,10 +1111,17 @@ export function qualifyTradingAnalysis(params: {
   minDirectionalConfidence?: number;
   minSetupQuality?: number;
   minRiskReward?: number;
+  setupCategory?: SetupCategory;
+  shortTermProfit?: ShortTermProfitTargetMetrics | null;
 }): QualificationEvaluation {
-  const minDir = params.minDirectionalConfidence ?? SCORING_METHODOLOGY.thresholds.minDirectionalConfidence;
+  const setupCategory: SetupCategory = params.setupCategory ?? "directional_trend";
+  const isShortTermMode = setupCategory === "short_term_profit";
+  const minDir = isShortTermMode
+    ? Math.min(72, params.minDirectionalConfidence ?? 72)
+    : params.minDirectionalConfidence ?? SCORING_METHODOLOGY.thresholds.minDirectionalConfidence;
   const minSetup = params.minSetupQuality ?? SCORING_METHODOLOGY.thresholds.minSetupQuality;
-  const minRr = params.minRiskReward ?? SCORING_METHODOLOGY.thresholds.minRiskReward;
+  const minRr =
+    params.minRiskReward ?? (isShortTermMode ? 1.5 : SCORING_METHODOLOGY.thresholds.minRiskReward);
 
   const directionalConfidence = Math.max(0, Math.min(100, Math.round(params.directionalConfidence || 0)));
   const passedCriteria: string[] = [];
@@ -783,7 +1140,7 @@ export function qualifyTradingAnalysis(params: {
     mandatoryFailures.push(errText);
   }
 
-  // 2. Directional clarity & HTF consistency
+  // 2. Directional clarity & HTF consistency (Short-Term Profit mode permits tactical range legs in Neutral markets)
   const activeDir: "BUY" | "SELL" | null =
     params.proposedDirection === "BUY" || params.proposedDirection === "SELL"
       ? params.proposedDirection
@@ -793,7 +1150,15 @@ export function qualifyTradingAnalysis(params: {
           ? "SELL"
           : null;
 
-  if (params.directionBias === "Neutral" || activeDir === null) {
+  if (activeDir === null) {
+    const msg = "Directional bias is Neutral — no decisive bullish, bearish, or short-term tactical leg detected.";
+    failedCriteria.push(msg);
+    mandatoryFailures.push(msg);
+  } else if (params.directionBias === "Neutral" && isShortTermMode) {
+    passedCriteria.push(
+      `Tactical Short-Term Profit ${activeDir} setup active inside Neutral / Range-Bound market`
+    );
+  } else if (params.directionBias === "Neutral") {
     const msg = "Directional bias is Neutral — no decisive bullish or bearish order-flow bias.";
     failedCriteria.push(msg);
     mandatoryFailures.push(msg);
@@ -805,8 +1170,12 @@ export function qualifyTradingAnalysis(params: {
     const msg = "Methodological conflict across ICT, SMC, and Quantitative engines.";
     failedCriteria.push(msg);
     mandatoryFailures.push(msg);
-  } else if (params.directionBias !== "Neutral") {
-    passedCriteria.push("Methodological alignment verified without direct conflict.");
+  } else if (activeDir !== null) {
+    passedCriteria.push(
+      isShortTermMode && params.directionBias === "Neutral"
+        ? "Range-bound mean-reversion triggers aligned without conflicting displacement."
+        : "Methodological alignment verified without direct conflict."
+    );
   }
 
   const htfOpposes =
@@ -815,20 +1184,38 @@ export function qualifyTradingAnalysis(params: {
     ((activeDir === "BUY" && params.htfBias === "Bearish") ||
       (activeDir === "SELL" && params.htfBias === "Bullish"));
 
-  if (htfOpposes) {
+  if (htfOpposes && !isShortTermMode) {
     const msg = `Higher-timeframe bias (${(params.htfTimeframe || "HTF").toUpperCase()}: ${params.htfBias}) directly opposes ${activeDir}.`;
     failedCriteria.push(msg);
     mandatoryFailures.push(msg);
+  } else if (htfOpposes && isShortTermMode) {
+    failedCriteria.push(
+      `HTF (${(params.htfTimeframe || "HTF").toUpperCase()}: ${params.htfBias}) leans opposite — keep strictly within short-term profit band and honor SL.`
+    );
   } else if (activeDir !== null && params.htfBias !== "Neutral") {
     passedCriteria.push(`HTF (${(params.htfTimeframe || "HTF").toUpperCase()}) aligned ${params.htfBias}.`);
+  } else if (isShortTermMode && params.htfBias === "Neutral" && activeDir !== null) {
+    passedCriteria.push(`HTF (${(params.htfTimeframe || "HTF").toUpperCase()}) is Neutral/Ranging — tactical 20–50 pip range leg permitted.`);
   }
 
   if (directionalConfidence >= minDir) {
-    passedCriteria.push(`Directional heuristic score ${directionalConfidence}/100 (>= ${minDir}).`);
+    passedCriteria.push(`Directional/Tactical score ${directionalConfidence}/100 (>= ${minDir}).`);
   } else {
     const msg = `Directional confidence ${directionalConfidence}/100 is below ${minDir}/100 threshold.`;
     failedCriteria.push(msg);
     mandatoryFailures.push(msg);
+  }
+
+  if (isShortTermMode) {
+    if (params.shortTermProfit?.meetsMinShortTermProfit) {
+      passedCriteria.push(`Short-Term Profit target verified: ${params.shortTermProfit.targetBandLabel}.`);
+    } else {
+      const msg = params.shortTermProfit
+        ? `Short-term profit distance (${params.shortTermProfit.targetBandLabel}) is below ${params.shortTermProfit.minTargetPips}-pip minimum room.`
+        : "Short-term profit distance could not be verified (>= 20 pips required).";
+      failedCriteria.push(msg);
+      mandatoryFailures.push(msg);
+    }
   }
 
   // 3. Structure evidence (BOS/MSS/CHOCH)
@@ -876,6 +1263,8 @@ export function qualifyTradingAnalysis(params: {
       ? validateRiskRewardAndGeometry({
           direction: activeDir,
           entryPrice: params.entryPrice,
+          entryLow: params.entryLow ?? params.dealingZone.proposedEntryLow,
+          entryHigh: params.entryHigh ?? params.dealingZone.proposedEntryHigh,
           stopLoss: params.stopLoss,
           takeProfit1: params.takeProfit1,
           takeProfit2: params.takeProfit2,
@@ -910,37 +1299,138 @@ export function qualifyTradingAnalysis(params: {
     confirmationPending.push(msg);
   }
 
-  // 8. Independent Setup Quality Heuristic Score (0–100)
-  // Deliberately separated from directionalConfidence so high directional conviction + broken setup hygiene stays low.
+  // 8. Independent Setup Quality Heuristic Score (0–100) + Factor Breakdown
+  const setupQualityFactors: ScoreFactorContribution[] = [];
   let setupScore = 0;
-  if (params.dataQuality.status === "OK") setupScore += 20;
-  else if (params.dataQuality.status === "DEGRADED") setupScore += 10;
 
-  if (params.hasStructureEvidence) setupScore += 15;
-  if (params.hasFvgOrZoneEvidence) setupScore += 15;
-  if (params.hasLiquidityEvidence) setupScore += 12;
+  const dataPts = params.dataQuality.status === "OK" ? 20 : params.dataQuality.status === "DEGRADED" ? 10 : 0;
+  setupScore += dataPts;
+  setupQualityFactors.push({
+    id: "data_quality",
+    label: "Market Data Integrity",
+    points: dataPts,
+    maxPoints: 20,
+    passed: dataPts >= 10,
+    detail: `${params.dataQuality.status} (${params.dataQuality.freshness}, ${params.dataQuality.barCount} bars)`,
+  });
 
-  if (params.dealingZone.rangeValid && params.dealingZone.zoneAlignedWithDirection) {
-    setupScore += params.dealingZone.inOteProposedZone ? 16 : 12;
-  }
+  const structPts = params.hasStructureEvidence ? 15 : 0;
+  setupScore += structPts;
+  setupQualityFactors.push({
+    id: "structure_evidence",
+    label: "BOS / MSS / CHOCH Evidence",
+    points: structPts,
+    maxPoints: 15,
+    passed: params.hasStructureEvidence,
+    detail: params.hasStructureEvidence
+      ? params.structureDescription || "Active market-structure break verified."
+      : "No verified BOS/MSS/CHOCH structure break.",
+  });
 
+  const fvgPts = params.hasFvgOrZoneEvidence ? 15 : 0;
+  setupScore += fvgPts;
+  setupQualityFactors.push({
+    id: "fvg_poi",
+    label: "Unmitigated FVG / Order Block POI",
+    points: fvgPts,
+    maxPoints: 15,
+    passed: params.hasFvgOrZoneEvidence,
+    detail: params.hasFvgOrZoneEvidence
+      ? "Active unmitigated FVG/OB/Demand/Supply POI mapped."
+      : "No unmitigated POI zone found.",
+  });
+
+  const liqPts = params.hasLiquidityEvidence ? 12 : 0;
+  setupScore += liqPts;
+  setupQualityFactors.push({
+    id: "liquidity_evidence",
+    label: "Liquidity Sweep / Draw Pool",
+    points: liqPts,
+    maxPoints: 12,
+    passed: params.hasLiquidityEvidence,
+    detail: params.hasLiquidityEvidence
+      ? "External/internal liquidity sweep or BSL/SSL draw present."
+      : "Missing liquidity sweep or draw target.",
+  });
+
+  const dzPts =
+    params.dealingZone.rangeValid && params.dealingZone.zoneAlignedWithDirection
+      ? params.dealingZone.inOteProposedZone
+        ? 16
+        : 12
+      : 0;
+  setupScore += dzPts;
+  setupQualityFactors.push({
+    id: "dealing_zone",
+    label: "Dealing Zone & OTE Placement",
+    points: dzPts,
+    maxPoints: 16,
+    passed: dzPts > 0,
+    detail: params.dealingZone.rangeValid
+      ? `Proposed Zone: ${params.dealingZone.proposedZoneLocation ?? "N/A"} | Spot: ${params.dealingZone.currentPriceLocation} (EQ ${params.dealingZone.equilibrium})`
+      : "Dealing range swing high/low invalid.",
+  });
+
+  let rrPts = 0;
   if (rrResult?.validGeometry && rrResult.riskRewardRatio !== null) {
-    if (rrResult.riskRewardRatio >= 2.5) setupScore += 15;
-    else if (rrResult.riskRewardRatio >= minRr) setupScore += 12;
-    else if (rrResult.riskRewardRatio >= 1.5) setupScore += 5;
+    if (rrResult.riskRewardRatio >= 2.5) rrPts = 15;
+    else if (rrResult.riskRewardRatio >= minRr) rrPts = 12;
+    else if (rrResult.riskRewardRatio >= 1.5) rrPts = 5;
   }
+  setupScore += rrPts;
+  setupQualityFactors.push({
+    id: "risk_reward",
+    label: "Geometry & Risk/Reward Ratio",
+    points: rrPts,
+    maxPoints: 15,
+    passed: Boolean(rrResult?.validGeometry && rrResult?.meetsMinimumRr),
+    detail: rrResult?.riskRewardRatio !== null && rrResult?.riskRewardRatio !== undefined
+      ? `R:R ${rrResult.riskRewardRatio}:1 (min ${minRr.toFixed(1)}:1)`
+      : rrResult?.errors[0] || "Invalid SL/Entry/TP1–TP3 bracket.",
+  });
 
-  if (!htfOpposes && params.htfBias !== "Neutral" && activeDir !== null) {
-    setupScore += 7;
-  }
+  const htfPts =
+    !htfOpposes && params.htfBias !== "Neutral" && activeDir !== null
+      ? 7
+      : isShortTermMode && !htfOpposes && params.shortTermProfit?.meetsMinShortTermProfit && activeDir !== null
+        ? 7
+        : 0;
+  setupScore += htfPts;
+  setupQualityFactors.push({
+    id: "htf_alignment",
+    label: isShortTermMode ? "Range & Short-Term Profit Runway" : "HTF Structural Agreement",
+    points: htfPts,
+    maxPoints: 7,
+    passed: htfPts > 0,
+    detail: isShortTermMode
+      ? params.shortTermProfit?.targetBandLabel || `HTF ${params.htfBias} · Short-Term Range Mode`
+      : `HTF (${(params.htfTimeframe || "HTF").toUpperCase()}): ${params.htfBias}`,
+  });
 
   if (params.methodologyConflictBlocked) setupScore = Math.min(setupScore, 35);
-  if (htfOpposes) setupScore = Math.min(setupScore, 48);
+  if (htfOpposes && !isShortTermMode) setupScore = Math.min(setupScore, 48);
+  if (isShortTermMode && params.shortTermProfit && !params.shortTermProfit.meetsMinShortTermProfit) {
+    setupScore = Math.min(setupScore, 55);
+  }
   if (!rrResult?.validGeometry) setupScore = Math.min(setupScore, 40);
   if (params.dealingZone.zoneAlignedWithDirection === false) setupScore = Math.min(setupScore, 55);
   if (!params.dataQuality.isTradableData) setupScore = 0;
 
   const setupQuality = Math.max(0, Math.min(100, Math.round(setupScore)));
+
+  const directionalFactors: ScoreFactorContribution[] =
+    params.directionalFactors && params.directionalFactors.length > 0
+      ? params.directionalFactors
+      : [
+          {
+            id: "directional_bias",
+            label: isShortTermMode ? "Short-Term Tactical Momentum" : "Primary Order-Flow Bias",
+            points: directionalConfidence,
+            maxPoints: 100,
+            passed: directionalConfidence >= minDir && activeDir !== null,
+            detail: `Bias: ${params.directionBias} · Action: ${activeDir ?? "NO TRADE"} (HTF ${params.htfBias})`,
+          },
+        ];
 
   if (setupQuality >= minSetup) {
     passedCriteria.push(`Setup quality heuristic ${setupQuality}/100 (>= ${minSetup}).`);
@@ -1021,8 +1511,14 @@ export function qualifyTradingAnalysis(params: {
   });
 
   return {
+    setupCategory,
+    shortTermProfit: params.shortTermProfit ?? null,
     directionalConfidence,
     setupQuality,
+    scoreFactors: {
+      directional: directionalFactors,
+      setupQuality: setupQualityFactors,
+    },
     institutionalGate,
     dataQuality: params.dataQuality,
     dealingZone: params.dealingZone,

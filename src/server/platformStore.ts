@@ -22,6 +22,8 @@ import {
   isStaffRole,
   type PublishedSignalRecord,
   type PublicSignalView,
+  type SignalFrozenSnapshot,
+  type SignalSnapshotMetadataSummary,
   sanitizeSignalForUser,
   type UserRole,
 } from "./rbac.js";
@@ -35,14 +37,19 @@ import {
   resolveSignalCategory,
 } from "../shared/cryptoSignalFormat.js";
 import {
+  normalizeLegacyStatusToWorkflowState,
   SCORING_METHODOLOGY,
+  transitionPublicationWorkflowState,
   validateRiskRewardAndGeometry,
+  workflowStateToLegacyStatus,
   type AnalysisDecisionStatus,
   type DataQualityReport,
   type DealingZoneReport,
   type InstitutionalGateResult,
   type PublicationEligibility,
   type PublicationTrack,
+  type PublicationWorkflowState,
+  type ScoreFactorsBreakdown,
   type ScoringMethodologyDoc,
 } from "./analysisQualification.js";
 
@@ -1836,7 +1843,7 @@ export function validateSignalPublicationTrack(params: {
     wasWaitOrNoTrade,
   } = params;
 
-  if (status === "draft" || status === "archived" || publicationTrack === "private_review") {
+  if (status === "draft" || status === "under_review" || status === "archived" || publicationTrack === "private_review") {
     if (status === "published" && publicationTrack === "private_review") {
       throw new PublicationRestrictionError(
         "Private review analyses must remain drafts and cannot be published publicly."
@@ -1891,26 +1898,25 @@ export function validateSignalPublicationTrack(params: {
   const tp3Price = parseSinglePriceForGate(params.takeProfit3);
   const invPrice = parseSinglePriceForGate(params.invalidationLevel);
 
-  if (slPrice === null || tp1Price === null) {
+  if (entryPrice === null || slPrice === null || tp1Price === null) {
     throw new PublicationRestrictionError(
-      "Approved Signals require valid numeric Stop Loss and TP1 levels validated on the server."
+      "Approved Signals require valid numeric Entry, Stop Loss, and TP1 levels validated on the server before sending."
     );
   }
-  if (entryPrice !== null) {
-    const rrCheck = validateRiskRewardAndGeometry({
-      direction,
-      entryPrice,
-      stopLoss: slPrice,
-      takeProfit1: tp1Price,
-      takeProfit2: tp2Price,
-      takeProfit3: tp3Price,
-      invalidationLevel: invPrice ?? slPrice,
-    });
-    if (!rrCheck.validGeometry || !rrCheck.meetsMinimumRr) {
-      throw new PublicationRestrictionError(
-        `Approved Signal blocked by server Risk/Reward & geometry validation: ${rrCheck.errors.join(" ")}`
-      );
-    }
+  const rrCheck = validateRiskRewardAndGeometry({
+    direction,
+    entryPrice,
+    stopLoss: slPrice,
+    takeProfit1: tp1Price,
+    takeProfit2: tp2Price,
+    takeProfit3: tp3Price,
+    invalidationLevel: invPrice ?? slPrice,
+    minRiskReward: institutionalGate?.minRiskReward ?? 2.0,
+  });
+  if (!rrCheck.validGeometry || !rrCheck.meetsMinimumRr) {
+    throw new PublicationRestrictionError(
+      `Approved Signal blocked by server Risk/Reward & geometry validation: ${rrCheck.errors.join(" ")}`
+    );
   }
 }
 
@@ -2027,9 +2033,14 @@ export function createOrDraftAdminSignal(
     status?: PublishedSignalRecord["status"];
     publicationTrack?: PublicationTrack;
     analysisStatus?: AnalysisDecisionStatus;
+    workflowState?: PublicationWorkflowState;
     confidenceScore: number;
     directionalConfidence?: number;
     setupQuality?: number;
+    scoreFactors?: ScoreFactorsBreakdown;
+    snapshotId?: string;
+    versionNumber?: number;
+    snapshotMetadata?: SignalSnapshotMetadataSummary;
     institutionalGate?: InstitutionalGateResult;
     dataQuality?: DataQualityReport;
     dealingZone?: DealingZoneReport;
@@ -2064,11 +2075,13 @@ export function createOrDraftAdminSignal(
   const symbol = String(input.symbol || "").trim().toUpperCase();
   if (!symbol) throw new Error("Instrument symbol is required.");
   const now = new Date().toISOString();
-  const status = input.status ?? "draft";
-  const direction: "BUY" | "SELL" = input.direction === "SELL" ? "SELL" : "BUY";
+  const requestedStatus = input.status ?? "draft";
   const publicationTrack: PublicationTrack =
     input.publicationTrack ??
-    (status === "draft" ? "private_review" : "approved_signal");
+    (requestedStatus === "draft" ? "private_review" : "approved_signal");
+  const status: PublishedSignalRecord["status"] =
+    publicationTrack === "private_review" ? "draft" : requestedStatus;
+  const direction: "BUY" | "SELL" = input.direction === "SELL" ? "SELL" : "BUY";
   const category = resolveSignalCategory(input.category, symbol);
   const isCrypto = isCryptoSignalCategory(category, symbol);
   const entryZone =
@@ -2109,6 +2122,21 @@ export function createOrDraftAdminSignal(
     0,
     Math.min(100, Math.round(Number(input.directionalConfidence ?? input.confidenceScore ?? 0)))
   );
+  const workflowState: PublicationWorkflowState =
+    input.workflowState ?? normalizeLegacyStatusToWorkflowState(status, "ACTIVE");
+  const frozenSnapshot: SignalFrozenSnapshot | undefined =
+    status === "published"
+      ? {
+          frozenAt: now,
+          direction,
+          entryZone,
+          stopLoss,
+          takeProfit1,
+          takeProfit2: input.takeProfit2?.trim() || undefined,
+          takeProfit3: input.takeProfit3?.trim() || undefined,
+          reason: "Initial published snapshot locked",
+        }
+      : undefined;
 
   const record: PublishedSignalRecord = {
     id: `sig_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
@@ -2118,6 +2146,7 @@ export function createOrDraftAdminSignal(
     timeframe: String(input.timeframe || "").trim() || "1h",
     tier: input.tier === "free" ? "free" : "premium",
     status,
+    workflowState,
     outcomeStatus: "ACTIVE",
     publicationTrack,
     analysisStatus:
@@ -2129,6 +2158,11 @@ export function createOrDraftAdminSignal(
       typeof input.setupQuality === "number" && Number.isFinite(input.setupQuality)
         ? Math.max(0, Math.min(100, Math.round(input.setupQuality)))
         : undefined,
+    scoreFactors: input.scoreFactors,
+    snapshotId: input.snapshotId,
+    versionNumber: input.versionNumber,
+    snapshotMetadata: input.snapshotMetadata,
+    historicalSnapshotFrozen: frozenSnapshot,
     institutionalGate: input.institutionalGate,
     dataQuality: input.dataQuality,
     dealingZone: input.dealingZone,
@@ -2186,12 +2220,17 @@ export function updateAdminSignal(
       | "timeframe"
       | "tier"
       | "status"
+      | "workflowState"
       | "outcomeStatus"
       | "publicationTrack"
       | "analysisStatus"
       | "confidenceScore"
       | "directionalConfidence"
       | "setupQuality"
+      | "scoreFactors"
+      | "snapshotId"
+      | "versionNumber"
+      | "snapshotMetadata"
       | "institutionalGate"
       | "dataQuality"
       | "dealingZone"
@@ -2224,8 +2263,25 @@ export function updateAdminSignal(
   const sig = state.signals.find((s) => s.id === signalId);
   if (!sig) throw new Error("Signal record not found.");
 
+  // Protect already-published signals from silent level/direction overwrites
+  if (sig.status === "published") {
+    const triesGeometryOverwrite =
+      (patch.direction !== undefined && patch.direction !== sig.direction) ||
+      (typeof patch.entryZone === "string" && patch.entryZone.trim() !== sig.entryZone) ||
+      (typeof patch.stopLoss === "string" && patch.stopLoss.trim() !== sig.stopLoss) ||
+      (typeof patch.takeProfit1 === "string" && patch.takeProfit1.trim() !== sig.takeProfit1) ||
+      (typeof patch.takeProfit2 === "string" && (patch.takeProfit2.trim() || undefined) !== sig.takeProfit2) ||
+      (typeof patch.takeProfit3 === "string" && (patch.takeProfit3.trim() || undefined) !== sig.takeProfit3) ||
+      (typeof patch.invalidationLevel === "string" && patch.invalidationLevel.trim() !== sig.invalidationLevel);
+    if (triesGeometryOverwrite) {
+      throw new PublicationRestrictionError(
+        "Already published signals cannot be silently overwritten. Mark the signal INVALIDATED or EXPIRED and publish a new signal version instead."
+      );
+    }
+  }
+
   const nextStatus =
-    patch.status && ["draft", "approved", "published", "archived"].includes(patch.status)
+    patch.status && ["draft", "under_review", "approved", "published", "archived"].includes(patch.status)
       ? patch.status
       : sig.status;
   const nextTrack: PublicationTrack =
@@ -2264,6 +2320,10 @@ export function updateAdminSignal(
   if (patch.outcomeStatus) sig.outcomeStatus = patch.outcomeStatus;
   sig.publicationTrack = nextTrack;
   if (patch.analysisStatus) sig.analysisStatus = patch.analysisStatus;
+  if (patch.scoreFactors) sig.scoreFactors = patch.scoreFactors;
+  if (typeof patch.snapshotId === "string") sig.snapshotId = patch.snapshotId;
+  if (typeof patch.versionNumber === "number") sig.versionNumber = patch.versionNumber;
+  if (patch.snapshotMetadata) sig.snapshotMetadata = patch.snapshotMetadata;
   if (patch.institutionalGate) sig.institutionalGate = patch.institutionalGate;
   if (patch.dataQuality) sig.dataQuality = patch.dataQuality;
   if (patch.dealingZone) sig.dealingZone = patch.dealingZone;
@@ -2317,7 +2377,7 @@ export function updateAdminSignal(
   }
   if (typeof patch.chartImageUrl === "string") sig.chartImageUrl = patch.chartImageUrl.trim() || undefined;
 
-  if (patch.status && ["draft", "approved", "published", "archived"].includes(patch.status)) {
+  if (patch.status && ["draft", "under_review", "approved", "published", "archived"].includes(patch.status)) {
     sig.status = patch.status;
     if (patch.status === "approved" || patch.status === "published") {
       sig.approvedById = actingUser.id;
@@ -2325,6 +2385,25 @@ export function updateAdminSignal(
     if (patch.status === "published" && !sig.publishedAt) {
       sig.publishedAt = now;
     }
+    if (patch.status === "published" && !sig.historicalSnapshotFrozen) {
+      sig.historicalSnapshotFrozen = {
+        frozenAt: now,
+        direction: sig.direction,
+        entryZone: sig.entryZone,
+        stopLoss: sig.stopLoss,
+        takeProfit1: sig.takeProfit1,
+        takeProfit2: sig.takeProfit2,
+        takeProfit3: sig.takeProfit3,
+        reason: "Published snapshot locked",
+      };
+    }
+  }
+  if (patch.outcomeStatus === "INVALIDATED" || patch.outcomeStatus === "EXPIRED") {
+    sig.workflowState = patch.outcomeStatus;
+  } else if (patch.workflowState) {
+    sig.workflowState = patch.workflowState;
+  } else if (patch.status) {
+    sig.workflowState = normalizeLegacyStatusToWorkflowState(sig.status, sig.outcomeStatus);
   }
 
   sig.updatedAt = now;
@@ -2346,6 +2425,195 @@ export function updateAdminSignal(
     notifyPublishedSignal(sig, "outcome_update");
   }
   return sig;
+}
+
+export function transitionAdminSignalWorkflow(
+  actingUser: UserProfile,
+  signalId: string,
+  nextState: PublicationWorkflowState,
+  reason?: string
+): PublishedSignalRecord {
+  if (!isStaffRole(actingUser.role)) {
+    throw new Error("Staff privileges required.");
+  }
+  loadPlatformFromDisk();
+  const sig = state.signals.find((s) => s.id === signalId);
+  if (!sig) throw new Error("Signal record not found.");
+
+  const previousState: PublicationWorkflowState =
+    sig.workflowState ?? normalizeLegacyStatusToWorkflowState(sig.status, sig.outcomeStatus);
+
+  const transition = transitionPublicationWorkflowState({
+    previousState,
+    nextState,
+    publicationTrack: sig.publicationTrack ?? "approved_signal",
+    analysisStatus: sig.analysisStatus,
+    canPublishApprovedSignal: sig.publicationEligibility?.canPublishApprovedSignal,
+    reason,
+  });
+
+  if (!transition.valid) {
+    throw new PublicationRestrictionError(transition.reason);
+  }
+
+  const nextLegacyStatus = workflowStateToLegacyStatus(nextState);
+  validateSignalPublicationTrack({
+    status: nextLegacyStatus,
+    publicationTrack: sig.publicationTrack ?? "approved_signal",
+    direction: sig.direction,
+    analysisStatus: sig.analysisStatus,
+    institutionalGate: sig.institutionalGate,
+    dataQuality: sig.dataQuality,
+    publicationEligibility: sig.publicationEligibility,
+    entryZone: sig.entryZone,
+    stopLoss: sig.stopLoss,
+    takeProfit1: sig.takeProfit1,
+    takeProfit2: sig.takeProfit2,
+    takeProfit3: sig.takeProfit3,
+    invalidationLevel: sig.invalidationLevel,
+  });
+
+  const prevStatus = sig.status;
+  const prevOutcome = sig.outcomeStatus;
+  const now = new Date().toISOString();
+
+  sig.workflowState = nextState;
+  sig.status = nextLegacyStatus;
+
+  if (nextState === "APPROVED" || nextState === "PUBLISHED") {
+    sig.approvedById = actingUser.id;
+  }
+  if (nextState === "PUBLISHED") {
+    if (!sig.publishedAt) sig.publishedAt = now;
+    if (!sig.historicalSnapshotFrozen) {
+      sig.historicalSnapshotFrozen = {
+        frozenAt: now,
+        direction: sig.direction,
+        entryZone: sig.entryZone,
+        stopLoss: sig.stopLoss,
+        takeProfit1: sig.takeProfit1,
+        takeProfit2: sig.takeProfit2,
+        takeProfit3: sig.takeProfit3,
+        reason: "Published snapshot locked",
+      };
+    }
+  } else if (nextState === "INVALIDATED" || nextState === "EXPIRED") {
+    if (!sig.historicalSnapshotFrozen) {
+      sig.historicalSnapshotFrozen = {
+        frozenAt: now,
+        direction: sig.direction,
+        entryZone: sig.entryZone,
+        stopLoss: sig.stopLoss,
+        takeProfit1: sig.takeProfit1,
+        takeProfit2: sig.takeProfit2,
+        takeProfit3: sig.takeProfit3,
+        reason: reason?.trim() || `Marked ${nextState}`,
+      };
+    } else if (reason?.trim()) {
+      sig.historicalSnapshotFrozen.reason = reason.trim();
+    }
+    sig.outcomeStatus = nextState;
+    sig.analysisStatus = nextState;
+    if (reason?.trim()) {
+      sig.executionNote = `${nextState}: ${reason.trim()}`;
+    }
+  }
+
+  sig.updatedAt = now;
+  savePlatformState();
+  syncSignalToConvex(sig);
+  emitPlatformEvent({
+    type: "signal:updated",
+    signalId: sig.id,
+    action: sig.status === "published" && prevStatus !== "published" ? "published" : "updated",
+  });
+  if (sig.status === "published" && prevStatus !== "published") {
+    notifyPublishedSignal(sig, "new_signal");
+  } else if (
+    sig.status === "published" &&
+    sig.outcomeStatus !== prevOutcome &&
+    sig.outcomeStatus !== "ACTIVE"
+  ) {
+    notifyPublishedSignal(sig, "outcome_update");
+  }
+  return sig;
+}
+
+export function evaluatePublishedSignalsAgainstSnapshot(params: {
+  symbol: string;
+  timeframe: string;
+  lastPrice: number;
+  qualificationStatus?: AnalysisDecisionStatus;
+  reason?: string;
+}): PublishedSignalRecord[] {
+  loadPlatformFromDisk();
+  const symUpper = params.symbol.trim().toUpperCase();
+  const tfLower = params.timeframe.trim().toLowerCase();
+  const updated: PublishedSignalRecord[] = [];
+  const now = new Date().toISOString();
+
+  for (const sig of state.signals) {
+    if (sig.status !== "published" || sig.outcomeStatus !== "ACTIVE") continue;
+    if (sig.symbol.trim().toUpperCase() !== symUpper || sig.timeframe.trim().toLowerCase() !== tfLower) {
+      continue;
+    }
+
+    const invNum = parseSinglePriceForGate(sig.invalidationLevel) ?? parseSinglePriceForGate(sig.stopLoss);
+    const breachedPrice =
+      invNum !== null &&
+      Number.isFinite(params.lastPrice) &&
+      params.lastPrice > 0 &&
+      ((sig.direction === "BUY" && params.lastPrice <= invNum) ||
+        (sig.direction === "SELL" && params.lastPrice >= invNum));
+
+    let nextLifecycle: "INVALIDATED" | "EXPIRED" | null = null;
+    let nextReason = params.reason || "";
+
+    if (params.qualificationStatus === "EXPIRED") {
+      nextLifecycle = "EXPIRED";
+      if (!nextReason) nextReason = "Setup validity window expired during market refresh.";
+    } else if (params.qualificationStatus === "INVALIDATED" || breachedPrice) {
+      nextLifecycle = "INVALIDATED";
+      if (!nextReason) {
+        nextReason = breachedPrice
+          ? `Live spot (${params.lastPrice}) breached published invalidation (${invNum}).`
+          : "Market refresh detected structural invalidation of active published signal.";
+      }
+    }
+
+    if (!nextLifecycle) continue;
+
+    if (!sig.historicalSnapshotFrozen) {
+      sig.historicalSnapshotFrozen = {
+        frozenAt: sig.publishedAt ?? now,
+        direction: sig.direction,
+        entryZone: sig.entryZone,
+        stopLoss: sig.stopLoss,
+        takeProfit1: sig.takeProfit1,
+        takeProfit2: sig.takeProfit2,
+        takeProfit3: sig.takeProfit3,
+        reason: nextReason,
+      };
+    } else {
+      sig.historicalSnapshotFrozen.reason = nextReason;
+    }
+    sig.workflowState = nextLifecycle;
+    sig.outcomeStatus = nextLifecycle;
+    sig.analysisStatus = nextLifecycle;
+    sig.executionNote = `${nextLifecycle}: ${nextReason}`;
+    sig.updatedAt = now;
+    updated.push(sig);
+  }
+
+  if (updated.length > 0) {
+    savePlatformState();
+    for (const sig of updated) {
+      syncSignalToConvex(sig);
+      emitPlatformEvent({ type: "signal:updated", signalId: sig.id, action: "updated" });
+      notifyPublishedSignal(sig, "outcome_update");
+    }
+  }
+  return updated;
 }
 
 export function deleteAdminSignal(actingUser: UserProfile, signalId: string): boolean {

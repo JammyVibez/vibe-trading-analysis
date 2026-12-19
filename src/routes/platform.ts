@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { Request, Response, Router } from "express";
+import type { PublicationWorkflowState } from "../server/analysisQualification.js";
 import { formatProviderErrorMessage } from "../server/aiProviders.js";
 import {
   activatePremiumForUser,
@@ -104,6 +105,7 @@ import {
   toggleLessonCompletion,
   toggleStreamLike,
   trackStreamEngagement,
+  transitionAdminSignalWorkflow,
   updateAdminSignal,
   updateCommunitySpace,
   upsertAcademyCourse,
@@ -1379,6 +1381,38 @@ platformRouter.post("/api/admin/signals/:id/close-and-learn", async (req: Reques
     res.json({ signal, memoryCreated, monitor });
   } catch (err) {
     res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.post("/api/admin/signals/:id/transition", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const rawState = String(req.body?.nextState || "").trim().toUpperCase();
+    const validStates = new Set<PublicationWorkflowState>([
+      "DRAFT",
+      "UNDER_REVIEW",
+      "APPROVED",
+      "PUBLISHED",
+      "INVALIDATED",
+      "EXPIRED",
+      "ARCHIVED",
+    ]);
+    if (!validStates.has(rawState as PublicationWorkflowState)) {
+      res.status(400).json({ detail: `Unsupported nextState '${rawState}'.` });
+      return;
+    }
+    const signal = transitionAdminSignalWorkflow(
+      staff,
+      String(req.params.id),
+      rawState as PublicationWorkflowState,
+      typeof req.body?.reason === "string" ? req.body.reason : undefined
+    );
+    await flushIfServerless();
+    res.json({ signal });
+  } catch (err) {
+    const status = err instanceof PublicationRestrictionError ? err.statusCode : 400;
+    res.status(status).json({ detail: err instanceof Error ? err.message : String(err) });
   }
 });
 

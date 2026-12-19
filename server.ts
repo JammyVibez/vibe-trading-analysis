@@ -5,6 +5,7 @@ import express, { NextFunction, Request, Response } from "express";
 
 import { attachFinalErrorHandler, createApiApp } from "./src/app.js";
 import { runDueAutonomousScans } from "./src/server/aiAlertEngine.js";
+import { runDueIntelligenceAutoScan } from "./src/server/intelligenceScanner.js";
 import { startMarketIntelligenceScheduler } from "./src/server/marketIntelligence.js";
 import { checkAllUsersOpenJournalSetups } from "./src/server/outcomeTracker.js";
 import { runScheduledPositionMonitorSweep } from "./src/server/tradePositionMonitor.js";
@@ -80,21 +81,25 @@ async function startServer() {
       });
   }, 60_000);
 
-  // Autonomous AI Market Radar scheduler (checks every 60s for workspaces due on their 10-15 min scan cadence)
+  // Autonomous AI Market Radar & Intelligence Desk schedulers (checks every 60s)
   let radarTickRunning = false;
   const triggerDueScans = () => {
     if (radarTickRunning) return;
     radarTickRunning = true;
-    void runDueAutonomousScans()
-      .then((res) => {
-        if (res.alertsCreated > 0) {
+    void Promise.allSettled([runDueAutonomousScans(), runDueIntelligenceAutoScan()])
+      .then((results) => {
+        const radarRes = results[0];
+        if (radarRes.status === "fulfilled" && radarRes.value.alertsCreated > 0) {
           console.log(
-            `[AI Market Radar] Scanned ${res.scannedUsers} workspace(s) -> pushed ${res.alertsCreated} live signal notification(s).`
+            `[AI Market Radar] Scanned ${radarRes.value.scannedUsers} workspace(s) -> pushed ${radarRes.value.alertsCreated} live signal notification(s).`
           );
         }
-      })
-      .catch((err) => {
-        console.warn("[AI Market Radar] Periodic scan warning:", err instanceof Error ? err.message : String(err));
+        const intelRes = results[1];
+        if (intelRes.status === "fulfilled" && intelRes.value.ran) {
+          console.log(
+            `[IntelligenceDesk] Auto-scan ${intelRes.value.scanId} completed (${intelRes.value.qualifiedCount ?? 0} qualified).`
+          );
+        }
       })
       .finally(() => {
         radarTickRunning = false;

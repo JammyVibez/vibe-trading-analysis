@@ -1237,7 +1237,7 @@ export const App: React.FC = () => {
     return (
       <div className="space-y-0.5">
         {title && (
-          <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-neutral-400 dark:text-dpx-muted">
+          <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-semibold tracking-wide text-neutral-500 dark:text-[#9BA3B0]">
             {title}
           </div>
         )}
@@ -1250,32 +1250,32 @@ export const App: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => handleNavigate(item.id)}
-              className={`relative w-full min-h-[38px] flex items-center justify-between px-2.5 py-1.5 rounded-md text-[13px] transition cursor-pointer whitespace-nowrap ${
+              className={`relative w-full min-h-[38px] flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13.5px] transition cursor-pointer whitespace-nowrap ${
                 active
-                  ? "bg-neutral-100 dark:bg-[#171C24] text-neutral-950 dark:text-white font-semibold"
-                  : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100/70 dark:hover:bg-[#141820] hover:text-neutral-950 dark:hover:text-neutral-200 font-medium"
+                  ? "bg-neutral-100 dark:bg-[#171C24] text-[#0D1016] dark:text-white font-semibold"
+                  : "text-neutral-700 dark:text-[#B4BAC6] hover:bg-neutral-100/80 dark:hover:bg-[#141820] hover:text-[#0D1016] dark:hover:text-white font-medium"
               }`}
             >
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-dpx-teal"
+                  className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-dpx-teal"
                 />
               )}
               <span className="flex items-center gap-2.5 truncate">
                 <Icon
-                  className={`w-4 h-4 shrink-0 stroke-[1.85] ${
+                  className={`w-4 h-4 shrink-0 stroke-[2] ${
                     active
                       ? "text-dpx-teal"
-                      : "text-neutral-400 dark:text-neutral-500"
+                      : "text-neutral-500 dark:text-[#8E96A4]"
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
               </span>
               {lockedForFree ? (
-                <Lock className="w-3.5 h-3.5 shrink-0 text-amber-500/80" />
+                <Lock className="w-3.5 h-3.5 shrink-0 text-amber-500/85" />
               ) : item.id === "journal" && journalStats.totalLogged > 0 ? (
-                <span className="text-[11px] font-mono tabular-nums text-neutral-400 dark:text-neutral-500">
+                <span className="text-[11px] font-mono font-medium tabular-nums text-neutral-500 dark:text-[#9BA3B0]">
                   {journalStats.totalLogged}
                 </span>
               ) : item.id === "membership" && !isPremium ? (
@@ -1295,7 +1295,7 @@ export const App: React.FC = () => {
       {/* Desktop Left Navigation */}
       <aside className="hidden lg:flex flex-col w-[244px] shrink-0 border-r border-dpx-border bg-dpx-surface sticky top-0 h-[100dvh]">
         <div className="px-4 h-14 flex items-center border-b border-dpx-border">
-          <DpxLogo size="sm" showSubtitle subtitle="Academy & Signals" />
+          <DpxLogo size="sm" showSubtitle subtitle="Trading · Learning · Growth" />
         </div>
 
         <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
@@ -1353,7 +1353,8 @@ export const App: React.FC = () => {
             <div className="lg:hidden shrink-0">
               <DpxLogo size="sm" compact />
             </div>
-            <h1 className="text-sm font-display font-semibold text-neutral-950 dark:text-white truncate">
+            <h1 className="text-[15px] sm:text-base font-display font-bold text-[#0D1016] dark:text-white truncate">
+              <span className="lg:hidden text-[#0A7E74] dark:text-[#17C6B8] mr-1">DPX</span>
               {currentTitle}
             </h1>
           </div>
@@ -1363,7 +1364,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleNavigate("membership")}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-dpx-teal text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:opacity-90 transition"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0A7E74] dark:bg-dpx-teal text-white dark:text-[#090B0E] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:opacity-90 transition shadow-[0_1px_2px_rgba(10,126,116,0.2)] dark:shadow-none"
               >
                 <Crown className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Go Premium</span>
@@ -1374,12 +1375,12 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="relative min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-dpx-border bg-dpx-surface text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer transition"
+              className="relative min-h-[36px] min-w-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg border border-dpx-border bg-white dark:bg-[#11151B] text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer transition shadow-[0_1px_2px_rgba(13,16,22,0.03)] dark:shadow-none"
               aria-label="Notifications"
             >
-              <Bell className={`w-4 h-4 stroke-[1.85] ${unreadNotifCount > 0 ? "text-dpx-teal" : ""}`} />
+              <Bell className={`w-4 h-4 stroke-[2] ${unreadNotifCount > 0 ? "text-dpx-teal" : ""}`} />
               {unreadNotifCount > 0 && (
-                <span className="px-1.5 py-0 rounded text-[10px] font-mono font-bold bg-dpx-teal text-black tabular-nums leading-4">
+                <span className="px-1.5 py-0 rounded text-[10px] font-mono font-bold bg-dpx-teal text-[#090B0E] tabular-nums leading-4">
                   {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
                 </span>
               )}
@@ -1388,16 +1389,16 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
-              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md border border-dpx-border bg-dpx-surface text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal shrink-0 cursor-pointer transition"
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-dpx-border bg-white dark:bg-[#11151B] text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:border-dpx-teal shrink-0 cursor-pointer transition shadow-[0_1px_2px_rgba(13,16,22,0.03)] dark:shadow-none"
               aria-label="Toggle color theme"
             >
-              {dark ? <Sun className="w-4 h-4 stroke-[1.85]" /> : <Moon className="w-4 h-4 stroke-[1.85]" />}
+              {dark ? <Sun className="w-4 h-4 stroke-[2]" /> : <Moon className="w-4 h-4 stroke-[2]" />}
             </button>
 
             <button
               type="button"
               onClick={() => setMoreSheetOpen((v) => !v)}
-              className="lg:hidden min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-dpx-border bg-dpx-surface text-xs font-semibold text-neutral-800 dark:text-white hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer"
+              className="lg:hidden min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-dpx-border bg-white dark:bg-[#11151B] text-xs font-semibold text-[#0D1016] dark:text-white hover:border-dpx-teal whitespace-nowrap shrink-0 cursor-pointer shadow-[0_1px_2px_rgba(13,16,22,0.03)] dark:shadow-none"
               aria-label="Explore all DPX tools"
             >
               <LayoutGrid className="w-4 h-4 text-dpx-teal" />
@@ -1674,11 +1675,13 @@ export const App: React.FC = () => {
               key={t.id}
               type="button"
               onClick={() => handleNavigate(t.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                active ? "text-dpx-teal font-semibold" : "text-neutral-500 dark:text-dpx-muted"
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] cursor-pointer whitespace-nowrap transition ${
+                active
+                  ? "text-[#0A7E74] dark:text-[#17C6B8] font-semibold"
+                  : "text-neutral-600 dark:text-[#9BA3B0] font-medium"
               }`}
             >
-              <Icon className="w-5 h-5 stroke-[1.85]" />
+              <Icon className={`w-5 h-5 ${active ? "stroke-[2.2]" : "stroke-[1.9]"}`} />
               <span>{t.label}</span>
             </button>
           );

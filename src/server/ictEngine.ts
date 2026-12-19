@@ -1,19 +1,27 @@
+import crypto from "node:crypto";
 import {
   type AnalysisDecisionStatus,
   calculateDealingZone,
   type DataQualityReport,
   type DealingZoneClassification,
   type DealingZoneReport,
+  evaluateShortTermProfitTarget,
+  expectedTimeframeIntervalMs,
   type InstitutionalGateResult,
   type PublicationEligibility,
   qualifyTradingAnalysis,
   SCORING_METHODOLOGY,
+  type ScoreFactorContribution,
+  type ScoreFactorsBreakdown,
   type ScoringMethodologyDoc,
+  type SetupCategory,
+  type ShortTermProfitTargetMetrics,
   validateMarketDataQuality,
 } from "./analysisQualification.js";
 import { calcATRSeries as calcATR } from "./backtester.js";
 import { analyzeConfluence, calcEMA, calcRSI, ConfluenceReport } from "./confluence.js";
 import {
+  compareCrossProviderPrice,
   dedupeSortBars,
   fetchLiveMarketMicrostructure,
   fetchMarketOHLCV,
@@ -24,6 +32,7 @@ import {
   normalizeTimeframe,
   OHLCVBar,
   PreferredExchange,
+  threeTierTimeframesOf,
   Timeframe,
 } from "./marketData.js";
 import { analyzeSmcOnBars, SmcAnalysisOutput } from "./smcEngine.js";
@@ -235,6 +244,9 @@ export interface IctTradeSetup {
   confidenceScore: number;
   directionalConfidence?: number;
   setupQuality?: number;
+  setupCategory?: SetupCategory;
+  shortTermProfit?: ShortTermProfitTargetMetrics | null;
+  scoreFactors?: ScoreFactorsBreakdown;
   institutionalGate?: InstitutionalGateResult;
   dataQuality?: DataQualityReport;
   dealingZone?: DealingZoneReport;
@@ -242,6 +254,39 @@ export interface IctTradeSetup {
   publicationEligibility?: PublicationEligibility;
   timeframe: Timeframe;
   timestamp: string;
+}
+
+export interface AnalysisSnapshotMetadata {
+  snapshotId: string;
+  instrument: string;
+  timeframe: Timeframe;
+  provider: string;
+  candleStartTimestamp: string;
+  candleEndTimestamp: string;
+  latestCompletedCandleTime: string;
+  latestBarTime: string;
+  includesFormingBar: boolean;
+  barsCount: number;
+  analysisTimestamp: string;
+  dataFreshness: string;
+}
+
+export interface EvidenceLifecycleEntry {
+  id: string;
+  category: "structure" | "fvg" | "order_block" | "breaker_block" | "liquidity_sweep";
+  label: string;
+  direction: "bullish" | "bearish";
+  detail: string;
+  timestamp: string;
+  barsAgo: number;
+  status: "newly_detected" | "currently_active" | "historical" | "mitigated";
+}
+
+export interface EvidenceLifecycleSummary {
+  newlyDetected: EvidenceLifecycleEntry[];
+  currentlyActive: EvidenceLifecycleEntry[];
+  historical: EvidenceLifecycleEntry[];
+  mitigatedOrInvalidated: EvidenceLifecycleEntry[];
 }
 
 export interface IctSequentialStep {
@@ -351,12 +396,31 @@ export interface IctAnalysisReport {
   };
   directionalConfidence?: number;
   setupQuality?: number;
+  setupCategory?: SetupCategory;
+  shortTermProfit?: ShortTermProfitTargetMetrics | null;
+  scoreFactors?: ScoreFactorsBreakdown;
+  snapshot?: AnalysisSnapshotMetadata;
+  evidenceLifecycle?: EvidenceLifecycleSummary;
   institutionalGate?: InstitutionalGateResult;
   dataQuality?: DataQualityReport;
   dealingZone?: DealingZoneReport;
   finalStatus?: AnalysisDecisionStatus;
   publicationEligibility?: PublicationEligibility;
   scoringMethodology?: ScoringMethodologyDoc;
+  multiTimeframeContext?: {
+    tiers: Array<{
+      tier: "HTF" | "Intermediate" | "LTF";
+      timeframe: Timeframe;
+      bias: IctBias;
+      trend: string;
+      zone: string;
+    }>;
+    agreements: string[];
+    conflicts: string[];
+    alignedCount: number;
+    totalTiers: number;
+    alignmentLabel: string;
+  };
 }
 
 export interface MultiTimeframeRow {
@@ -1375,12 +1439,19 @@ export async function checkSmtDivergence(
   primarySymbol: string,
   primaryBars: OHLCVBar[],
   timeframe: Timeframe,
-  exchange: PreferredExchange = "auto"
+  exchange: PreferredExchange = "auto",
+  bypassCache = false
 ): Promise<IctSmtDivergence | null> {
   const peer = getCorrelatedSmtSymbol(primarySymbol);
   if (!peer) return null;
   try {
-    const peerData = await fetchMarketOHLCV(peer, timeframe, Math.min(120, primaryBars.length), exchange);
+    const peerData = await fetchMarketOHLCV(
+      peer,
+      timeframe,
+      Math.min(120, primaryBars.length),
+      exchange,
+      bypassCache
+    );
     if (peerData.bars.length < 25 || primaryBars.length < 25) return null;
 
     const pPrev = primaryBars.slice(-25, -8);
@@ -2209,6 +2280,146 @@ export function generateIctDrawings(params: {
 
 // --- 10. Pure Bar-Level ICT Analysis (used by both Live API & Unit Tests) ---
 
+export function classifyEvidenceLifecycle(params: {
+  bars: OHLCVBar[];
+  events: IctStructureEvent[];
+  sweeps: IctLiquiditySweep[];
+  fvgs: IctFvgZone[];
+  ifvgs: IctFvgZone[];
+  orderBlocks: IctInstitutionalBlock[];
+  breakerBlocks: IctInstitutionalBlock[];
+}): EvidenceLifecycleSummary {
+  const { bars, events, sweeps, fvgs, ifvgs, orderBlocks, breakerBlocks } = params;
+  const lastBarIdx = Math.max(0, bars.length - 1);
+  const timeToIdx = new Map<number, number>();
+  bars.forEach((b, idx) => timeToIdx.set(b.time, idx));
+
+  const computeBarsAgo = (eventTime: number, explicitIdx?: number) => {
+    if (typeof explicitIdx === "number" && Number.isFinite(explicitIdx)) {
+      return Math.max(0, lastBarIdx - explicitIdx);
+    }
+    const found = timeToIdx.get(eventTime);
+    if (found !== undefined) return Math.max(0, lastBarIdx - found);
+    return 999;
+  };
+
+  const evidenceEntries: EvidenceLifecycleEntry[] = [];
+  for (const ev of events) {
+    const barsAgo = computeBarsAgo(ev.time, ev.idx);
+    evidenceEntries.push({
+      id: `struct_${ev.idx}_${ev.kind}`,
+      category: "structure",
+      label: `${ev.direction === "bullish" ? "Bullish" : "Bearish"} ${ev.kind} @ ${ev.brokenPrice}`,
+      direction: ev.direction,
+      detail: ev.reason,
+      timestamp: new Date(ev.time).toISOString(),
+      barsAgo,
+      status: barsAgo <= 3 ? "newly_detected" : barsAgo <= 24 ? "currently_active" : "historical",
+    });
+  }
+  for (const sw of sweeps) {
+    const barsAgo = computeBarsAgo(sw.time, sw.idx);
+    evidenceEntries.push({
+      id: `sweep_${sw.idx}_${sw.poolKind}`,
+      category: "liquidity_sweep",
+      label: `${sw.direction === "bullish" ? "Bullish" : "Bearish"} ${sw.poolKind} Sweep @ ${sw.sweptLevel}`,
+      direction: sw.direction,
+      detail: sw.reason,
+      timestamp: new Date(sw.time).toISOString(),
+      barsAgo,
+      status: barsAgo <= 3 ? "newly_detected" : barsAgo <= 24 ? "currently_active" : "historical",
+    });
+  }
+  for (const fvg of fvgs) {
+    const barsAgo = computeBarsAgo(fvg.startTime);
+    evidenceEntries.push({
+      id: fvg.id,
+      category: "fvg",
+      label: `${fvg.direction === "bullish" ? "Bullish" : "Bearish"} ${fvg.kind} (${fvg.low}–${fvg.high})`,
+      direction: fvg.direction,
+      detail: fvg.reason,
+      timestamp: new Date(fvg.startTime).toISOString(),
+      barsAgo,
+      status:
+        fvg.mitigated || fvg.inverted
+          ? "mitigated"
+          : barsAgo <= 3
+            ? "newly_detected"
+            : barsAgo <= 28
+              ? "currently_active"
+              : "historical",
+    });
+  }
+  for (const ifvg of ifvgs) {
+    const barsAgo = computeBarsAgo(ifvg.startTime);
+    evidenceEntries.push({
+      id: ifvg.id,
+      category: "fvg",
+      label: `${ifvg.direction === "bullish" ? "Bullish" : "Bearish"} IFVG (${ifvg.low}–${ifvg.high})`,
+      direction: ifvg.direction,
+      detail: ifvg.reason,
+      timestamp: new Date(ifvg.startTime).toISOString(),
+      barsAgo,
+      status: "mitigated",
+    });
+  }
+  for (const ob of orderBlocks) {
+    const barsAgo = computeBarsAgo(ob.time);
+    evidenceEntries.push({
+      id: ob.id,
+      category: "order_block",
+      label: `${ob.direction === "bullish" ? "Bullish" : "Bearish"} OB (${ob.low}–${ob.high})`,
+      direction: ob.direction,
+      detail: ob.reason,
+      timestamp: new Date(ob.time).toISOString(),
+      barsAgo,
+      status: ob.mitigated
+        ? "mitigated"
+        : barsAgo <= 3
+          ? "newly_detected"
+          : barsAgo <= 28
+            ? "currently_active"
+            : "historical",
+    });
+  }
+  for (const brk of breakerBlocks) {
+    const barsAgo = computeBarsAgo(brk.time);
+    evidenceEntries.push({
+      id: brk.id,
+      category: "breaker_block",
+      label: `${brk.direction === "bullish" ? "Bullish" : "Bearish"} Breaker (${brk.low}–${brk.high})`,
+      direction: brk.direction,
+      detail: brk.reason,
+      timestamp: new Date(brk.time).toISOString(),
+      barsAgo,
+      status: brk.mitigated
+        ? "mitigated"
+        : barsAgo <= 3
+          ? "newly_detected"
+          : barsAgo <= 28
+            ? "currently_active"
+            : "historical",
+    });
+  }
+
+  return {
+    newlyDetected: evidenceEntries
+      .filter((e) => e.status === "newly_detected")
+      .sort((a, b) => a.barsAgo - b.barsAgo),
+    currentlyActive: evidenceEntries
+      .filter((e) => e.status === "currently_active")
+      .sort((a, b) => a.barsAgo - b.barsAgo),
+    historical: evidenceEntries
+      .filter((e) => e.status === "historical")
+      .sort((a, b) => a.barsAgo - b.barsAgo)
+      .slice(0, 12),
+    mitigatedOrInvalidated: evidenceEntries
+      .filter((e) => e.status === "mitigated")
+      .sort((a, b) => a.barsAgo - b.barsAgo)
+      .slice(0, 12),
+  };
+}
+
 export function analyzeIctOnBars(params: {
   instrument: NormalizedInstrument;
   timeframe: Timeframe;
@@ -2216,6 +2427,8 @@ export function analyzeIctOnBars(params: {
   bars: OHLCVBar[];
   htfBars?: OHLCVBar[];
   htfTimeframe?: Timeframe;
+  intermediateBars?: OHLCVBar[];
+  intermediateTimeframe?: Timeframe;
   accountBalance?: number;
   riskPct?: number;
   accountCurrency?: string;
@@ -2225,6 +2438,8 @@ export function analyzeIctOnBars(params: {
   microstructure?: LiveMicrostructureSnapshot;
   enforceLiveFreshness?: boolean;
   referenceNowMs?: number;
+  minDirectionalConfidence?: number;
+  minSetupQuality?: number;
 }): IctAnalysisReport {
   const {
     instrument,
@@ -2233,6 +2448,8 @@ export function analyzeIctOnBars(params: {
     bars: rawInputBars,
     htfBars,
     htfTimeframe = timeframe === "1M" ? "1M" : timeframe === "1w" ? "1M" : timeframe === "1d" ? "1w" : "1d",
+    intermediateBars,
+    intermediateTimeframe,
     accountBalance = 10000,
     riskPct = 1.0,
     accountCurrency = "USD",
@@ -2242,6 +2459,8 @@ export function analyzeIctOnBars(params: {
     microstructure,
     enforceLiveFreshness = false,
     referenceNowMs,
+    minDirectionalConfidence,
+    minSetupQuality,
   } = params;
 
   const dataQuality = validateMarketDataQuality({
@@ -2253,6 +2472,15 @@ export function analyzeIctOnBars(params: {
     enforceLiveFreshness,
     referenceNowMs,
     incompleteAggregatedBars: feedStatus?.incompleteAggregatedBars ?? 0,
+    missingCandleGaps: feedStatus?.missingCandleGaps ?? 0,
+    priceSpikeAnomalies: feedStatus?.priceSpikeAnomalies ?? 0,
+    sessionOpen: feedStatus?.sessionOpen ?? true,
+    sessionNote: feedStatus?.sessionNote,
+    crossProviderDivergent: feedStatus?.crossProviderCheck?.status === "divergent",
+    crossProviderWarning:
+      feedStatus?.crossProviderCheck && feedStatus.crossProviderCheck.status !== "aligned" && feedStatus.crossProviderCheck.status !== "unavailable"
+        ? feedStatus.crossProviderCheck.note
+        : undefined,
     declaredFreshness: feedStatus?.dataFreshness,
   });
 
@@ -2272,8 +2500,13 @@ export function analyzeIctOnBars(params: {
   const lastBar = bars[bars.length - 1];
   const lastPrice = roundPrice(lastBar.close);
 
-  // HTF Bias
+  // HTF & Intermediate MTF Bias
   let htfBias: IctBias = quant.quantBias;
+  let htfTrend: string = quant.structure.trend;
+  let htfZone: string = quant.structure.priceZone;
+  let intermediateBias: IctBias | null = null;
+  let intermediateTrend: string | null = null;
+  let intermediateZone: string | null = null;
   let dailyBias: IctBias = quant.quantBias;
   let weeklyBias: IctBias = quant.quantBias;
 
@@ -2285,6 +2518,20 @@ export function analyzeIctOnBars(params: {
       bars: htfBars,
     });
     htfBias = htfQuant.quantBias;
+    htfTrend = htfQuant.structure.trend;
+    htfZone = htfQuant.structure.priceZone;
+  }
+
+  if (intermediateBars && intermediateBars.length >= 20 && intermediateTimeframe) {
+    const intQuant = analyzeConfluence({
+      symbol: instrument.display,
+      timeframe: intermediateTimeframe,
+      source,
+      bars: intermediateBars,
+    });
+    intermediateBias = intQuant.quantBias;
+    intermediateTrend = intQuant.structure.trend;
+    intermediateZone = intQuant.structure.priceZone;
   }
 
   // Estimate Daily & Weekly directional bias from daily/weekly ranges in available bars
@@ -2359,6 +2606,29 @@ export function analyzeIctOnBars(params: {
 
   if (dailyBias === "Bullish") bullScoreParts.push(15);
   else if (dailyBias === "Bearish") bearScoreParts.push(15);
+
+  // Classify structure, FVG, OB, Breaker & Sweep evidence strictly by bar age and mitigation lifecycle
+  const lastBarIdx = Math.max(0, bars.length - 1);
+  const timeToIdx = new Map<number, number>();
+  bars.forEach((b, idx) => timeToIdx.set(b.time, idx));
+  const computeBarsAgo = (eventTime: number, explicitIdx?: number) => {
+    if (typeof explicitIdx === "number" && Number.isFinite(explicitIdx)) {
+      return Math.max(0, lastBarIdx - explicitIdx);
+    }
+    const found = timeToIdx.get(eventTime);
+    if (found !== undefined) return Math.max(0, lastBarIdx - found);
+    return 999;
+  };
+
+  const evidenceLifecycle = classifyEvidenceLifecycle({
+    bars,
+    events: structure.events,
+    sweeps: liquidity.sweeps,
+    fvgs: imbalances.fvgs,
+    ifvgs: imbalances.ifvgs,
+    orderBlocks: institutionalZones.orderBlocks,
+    breakerBlocks: institutionalZones.breakerBlocks,
+  });
 
   if (structure.trend.startsWith("Bullish") || structure.events.slice(-1)[0]?.direction === "bullish") {
     bullScoreParts.push(20);
@@ -2501,53 +2771,74 @@ export function analyzeIctOnBars(params: {
     reasonsAgainst.push(...disagreements);
   }
 
+  const isRecentActive = (timeVal: number) => computeBarsAgo(timeVal) <= 28;
+  const recentSweepValid = Boolean(latestSweep && computeBarsAgo(latestSweep.time, latestSweep.idx) <= 24);
+  const recentDispValid = Boolean(latestDisp && computeBarsAgo(latestDisp.time, latestDisp.idx) <= 20);
+  const minTpStep = Math.max(
+    atr14 * 0.15,
+    instrument.assetClass === "forex" ? (instrument.display.includes("JPY") ? 0.02 : 0.0005) : 0.0002
+  );
+
   if (marketDirection === "Bullish") {
-    const bullFvg = imbalances.fvgs.find((f) => f.direction === "bullish" && !f.mitigated && f.high <= lastPrice * 1.01);
-    const bullOb = institutionalZones.orderBlocks.find(
-      (o) => o.direction === "bullish" && !o.mitigated && o.high <= lastPrice * 1.01
-    );
-    const bullBrk = institutionalZones.breakerBlocks.find(
-      (o) => o.direction === "bullish" && o.high <= lastPrice * 1.01
-    );
+    const bullFvg =
+      imbalances.fvgs.find((f) => f.direction === "bullish" && !f.mitigated && isRecentActive(f.startTime) && f.high <= lastPrice * 1.01) ??
+      imbalances.fvgs.find((f) => f.direction === "bullish" && !f.mitigated && f.high <= lastPrice * 1.01);
+    const bullOb =
+      institutionalZones.orderBlocks.find(
+        (o) => o.direction === "bullish" && !o.mitigated && isRecentActive(o.time) && o.high <= lastPrice * 1.01
+      ) ??
+      institutionalZones.orderBlocks.find(
+        (o) => o.direction === "bullish" && !o.mitigated && o.high <= lastPrice * 1.01
+      );
+    const bullBrk =
+      institutionalZones.breakerBlocks.find(
+        (o) => o.direction === "bullish" && !o.mitigated && isRecentActive(o.time) && o.high <= lastPrice * 1.01
+      );
     const bullDemand = smcAnalysis.demandZones.find((d) => d.fresh && d.high <= lastPrice * 1.015);
 
     if (analysisMode === "smc_only" && bullDemand) {
-      entryLow = bullDemand.low;
-      entryHigh = bullDemand.high;
+      entryLow = Math.min(bullDemand.low, bullDemand.high);
+      entryHigh = Math.max(bullDemand.low, bullDemand.high);
       triggerPrice = bullDemand.high;
       supportingConcepts.push("SMC Fresh Demand Zone");
       reasonsFor.push(bullDemand.reason);
     } else if (bullFvg) {
-      entryLow = bullFvg.low;
-      entryHigh = bullFvg.high;
+      const fvgAge = computeBarsAgo(bullFvg.startTime);
+      entryLow = Math.min(bullFvg.low, bullFvg.high);
+      entryHigh = Math.max(bullFvg.low, bullFvg.high);
       triggerPrice = bullFvg.midpoint;
-      supportingConcepts.push("Bullish Fair Value Gap (FVG)");
-      reasonsFor.push(`Unmitigated Bullish FVG at ${bullFvg.low}–${bullFvg.high} provides institutional imbalance support.`);
+      supportingConcepts.push(fvgAge <= 3 ? "Newly Detected Bullish FVG" : "Active Unmitigated Bullish FVG");
+      reasonsFor.push(
+        `${fvgAge <= 3 ? "Newly detected" : "Currently active"} unmitigated Bullish FVG (${entryLow}–${entryHigh}, ${fvgAge} bars ago) provides institutional imbalance support.`
+      );
     } else if (bullOb) {
-      entryLow = bullOb.low;
-      entryHigh = bullOb.high;
+      const obAge = computeBarsAgo(bullOb.time);
+      entryLow = Math.min(bullOb.low, bullOb.high);
+      entryHigh = Math.max(bullOb.low, bullOb.high);
       triggerPrice = bullOb.high;
-      supportingConcepts.push("Bullish Order Block");
-      reasonsFor.push(`Unmitigated Bullish Order Block at ${bullOb.low}–${bullOb.high}.`);
+      supportingConcepts.push(obAge <= 3 ? "Newly Detected Bullish Order Block" : "Active Bullish Order Block");
+      reasonsFor.push(
+        `${obAge <= 3 ? "Newly detected" : "Currently active"} unmitigated Bullish Order Block (${entryLow}–${entryHigh}, ${obAge} bars ago).`
+      );
     } else if (bullBrk) {
-      entryLow = bullBrk.low;
-      entryHigh = bullBrk.high;
+      entryLow = Math.min(bullBrk.low, bullBrk.high);
+      entryHigh = Math.max(bullBrk.low, bullBrk.high);
       triggerPrice = bullBrk.high;
       supportingConcepts.push("Bullish Breaker Block");
-      reasonsFor.push(`Bullish Breaker Block zone at ${bullBrk.low}–${bullBrk.high}.`);
+      reasonsFor.push(`Currently active Bullish Breaker Block zone at ${entryLow}–${entryHigh}.`);
     } else if (premiumDiscount.inOteZone) {
-      entryLow = premiumDiscount.oteLow;
-      entryHigh = premiumDiscount.oteHigh;
+      entryLow = Math.min(premiumDiscount.oteLow, premiumDiscount.oteHigh);
+      entryHigh = Math.max(premiumDiscount.oteLow, premiumDiscount.oteHigh);
       triggerPrice = premiumDiscount.oteSweetSpot705;
       supportingConcepts.push("OTE (61.8%–78.6% Discount)");
-      reasonsFor.push(`Price is inside Discount OTE golden pocket (${premiumDiscount.oteLow}–${premiumDiscount.oteHigh}).`);
+      reasonsFor.push(`Price is inside Discount OTE golden pocket (${entryLow}–${entryHigh}).`);
     }
 
-    if (latestSweep?.direction === "bullish") {
+    if (recentSweepValid && latestSweep?.direction === "bullish") {
       supportingConcepts.push(`${latestSweep.poolKind} Liquidity Sweep`);
       reasonsFor.push(latestSweep.reason);
     }
-    if (latestDisp?.direction === "bullish") {
+    if (recentDispValid && latestDisp?.direction === "bullish") {
       supportingConcepts.push(`Bullish Displacement (${latestDisp.atrMultiple}x ATR)`);
       reasonsFor.push(latestDisp.reason);
     }
@@ -2565,8 +2856,8 @@ export function analyzeIctOnBars(params: {
       const candidateSl = roundPrice(
         Math.min(entryLow - atr14 * 0.45, quant.structure.recentSwingLow - atr14 * 0.2)
       );
-      const slDist = Math.max(atr14 * 0.6, triggerPrice - candidateSl);
-      stopLoss = roundPrice(triggerPrice - slDist);
+      const slDist = Math.max(atr14 * 0.6, triggerPrice - candidateSl, minTpStep);
+      stopLoss = roundPrice(Math.min(candidateSl, entryLow - minTpStep));
       keyInvalidation = stopLoss;
 
       // Use genuine structural / liquidity target without artificial 2.0R overrides
@@ -2575,68 +2866,82 @@ export function analyzeIctOnBars(params: {
           0.272 * Math.max(1e-9, premiumDiscount.dealingRangeHigh - premiumDiscount.dealingRangeLow)
       );
       const structuralTp1 =
-        liquidity.nearestBsl?.price && liquidity.nearestBsl.price > triggerPrice
+        liquidity.nearestBsl?.price && liquidity.nearestBsl.price > entryHigh
           ? liquidity.nearestBsl.price
-          : quant.institutional.pwh && quant.institutional.pwh > triggerPrice
+          : quant.institutional.pwh && quant.institutional.pwh > entryHigh
             ? quant.institutional.pwh
-            : fibExt127 > triggerPrice
+            : fibExt127 > entryHigh
               ? fibExt127
-              : roundPrice(triggerPrice + slDist * 2.0);
+              : roundPrice(Math.max(triggerPrice + slDist * 2.0, entryHigh + minTpStep * 2));
 
-      tp1 = roundPrice(structuralTp1);
-      tp2 = roundPrice(Math.max(tp1 + slDist * 0.9, quant.institutional.pwh ?? tp1 + slDist * 0.9));
-      tp3 = roundPrice(Math.max(tp2 + slDist * 1.0, tp2 + slDist * 1.0));
+      tp1 = roundPrice(Math.max(structuralTp1, entryHigh + minTpStep));
+      const tpStep = Math.max(slDist * 0.85, minTpStep);
+      tp2 = roundPrice(Math.max(tp1 + tpStep, quant.institutional.pwh ?? tp1 + tpStep));
+      tp3 = roundPrice(Math.max(tp2 + tpStep, tp2 + minTpStep));
       riskRewardRatio = Number(((tp1 - triggerPrice) / Math.max(1e-9, triggerPrice - stopLoss)).toFixed(2));
     } else {
       reasonsAgainst.push("No clean unmitigated Bullish FVG, Order Block, or OTE entry pocket detected nearby.");
     }
   } else if (marketDirection === "Bearish") {
-    const bearFvg = imbalances.fvgs.find((f) => f.direction === "bearish" && !f.mitigated && f.low >= lastPrice * 0.99);
-    const bearOb = institutionalZones.orderBlocks.find(
-      (o) => o.direction === "bearish" && !o.mitigated && o.low >= lastPrice * 0.99
-    );
-    const bearBrk = institutionalZones.breakerBlocks.find(
-      (o) => o.direction === "bearish" && o.low >= lastPrice * 0.99
-    );
+    const bearFvg =
+      imbalances.fvgs.find((f) => f.direction === "bearish" && !f.mitigated && isRecentActive(f.startTime) && f.low >= lastPrice * 0.99) ??
+      imbalances.fvgs.find((f) => f.direction === "bearish" && !f.mitigated && f.low >= lastPrice * 0.99);
+    const bearOb =
+      institutionalZones.orderBlocks.find(
+        (o) => o.direction === "bearish" && !o.mitigated && isRecentActive(o.time) && o.low >= lastPrice * 0.99
+      ) ??
+      institutionalZones.orderBlocks.find(
+        (o) => o.direction === "bearish" && !o.mitigated && o.low >= lastPrice * 0.99
+      );
+    const bearBrk =
+      institutionalZones.breakerBlocks.find(
+        (o) => o.direction === "bearish" && !o.mitigated && isRecentActive(o.time) && o.low >= lastPrice * 0.99
+      );
     const bearSupply = smcAnalysis.supplyZones.find((s) => s.fresh && s.low >= lastPrice * 0.985);
 
     if (analysisMode === "smc_only" && bearSupply) {
-      entryLow = bearSupply.low;
-      entryHigh = bearSupply.high;
+      entryLow = Math.min(bearSupply.low, bearSupply.high);
+      entryHigh = Math.max(bearSupply.low, bearSupply.high);
       triggerPrice = bearSupply.low;
       supportingConcepts.push("SMC Fresh Supply Zone");
       reasonsFor.push(bearSupply.reason);
     } else if (bearFvg) {
-      entryLow = bearFvg.low;
-      entryHigh = bearFvg.high;
+      const fvgAge = computeBarsAgo(bearFvg.startTime);
+      entryLow = Math.min(bearFvg.low, bearFvg.high);
+      entryHigh = Math.max(bearFvg.low, bearFvg.high);
       triggerPrice = bearFvg.midpoint;
-      supportingConcepts.push("Bearish Fair Value Gap (FVG)");
-      reasonsFor.push(`Unmitigated Bearish FVG at ${bearFvg.low}–${bearFvg.high} provides institutional supply.`);
+      supportingConcepts.push(fvgAge <= 3 ? "Newly Detected Bearish FVG" : "Active Unmitigated Bearish FVG");
+      reasonsFor.push(
+        `${fvgAge <= 3 ? "Newly detected" : "Currently active"} unmitigated Bearish FVG (${entryLow}–${entryHigh}, ${fvgAge} bars ago) provides institutional supply.`
+      );
     } else if (bearOb) {
-      entryLow = bearOb.low;
-      entryHigh = bearOb.high;
+      const obAge = computeBarsAgo(bearOb.time);
+      entryLow = Math.min(bearOb.low, bearOb.high);
+      entryHigh = Math.max(bearOb.low, bearOb.high);
       triggerPrice = bearOb.low;
-      supportingConcepts.push("Bearish Order Block");
-      reasonsFor.push(`Unmitigated Bearish Order Block at ${bearOb.low}–${bearOb.high}.`);
+      supportingConcepts.push(obAge <= 3 ? "Newly Detected Bearish Order Block" : "Active Bearish Order Block");
+      reasonsFor.push(
+        `${obAge <= 3 ? "Newly detected" : "Currently active"} unmitigated Bearish Order Block (${entryLow}–${entryHigh}, ${obAge} bars ago).`
+      );
     } else if (bearBrk) {
-      entryLow = bearBrk.low;
-      entryHigh = bearBrk.high;
+      entryLow = Math.min(bearBrk.low, bearBrk.high);
+      entryHigh = Math.max(bearBrk.low, bearBrk.high);
       triggerPrice = bearBrk.low;
       supportingConcepts.push("Bearish Breaker Block");
-      reasonsFor.push(`Bearish Breaker Block zone at ${bearBrk.low}–${bearBrk.high}.`);
+      reasonsFor.push(`Currently active Bearish Breaker Block zone at ${entryLow}–${entryHigh}.`);
     } else if (premiumDiscount.inOteZone) {
-      entryLow = premiumDiscount.oteLow;
-      entryHigh = premiumDiscount.oteHigh;
+      entryLow = Math.min(premiumDiscount.oteLow, premiumDiscount.oteHigh);
+      entryHigh = Math.max(premiumDiscount.oteLow, premiumDiscount.oteHigh);
       triggerPrice = premiumDiscount.oteSweetSpot705;
       supportingConcepts.push("OTE (61.8%–78.6% Premium)");
-      reasonsFor.push(`Price is inside Premium OTE short zone (${premiumDiscount.oteLow}–${premiumDiscount.oteHigh}).`);
+      reasonsFor.push(`Price is inside Premium OTE short zone (${entryLow}–${entryHigh}).`);
     }
 
-    if (latestSweep?.direction === "bearish") {
+    if (recentSweepValid && latestSweep?.direction === "bearish") {
       supportingConcepts.push(`${latestSweep.poolKind} Liquidity Sweep`);
       reasonsFor.push(latestSweep.reason);
     }
-    if (latestDisp?.direction === "bearish") {
+    if (recentDispValid && latestDisp?.direction === "bearish") {
       supportingConcepts.push(`Bearish Displacement (${latestDisp.atrMultiple}x ATR)`);
       reasonsFor.push(latestDisp.reason);
     }
@@ -2654,8 +2959,8 @@ export function analyzeIctOnBars(params: {
       const candidateSl = roundPrice(
         Math.max(entryHigh + atr14 * 0.45, quant.structure.recentSwingHigh + atr14 * 0.2)
       );
-      const slDist = Math.max(atr14 * 0.6, candidateSl - triggerPrice);
-      stopLoss = roundPrice(triggerPrice + slDist);
+      const slDist = Math.max(atr14 * 0.6, candidateSl - triggerPrice, minTpStep);
+      stopLoss = roundPrice(Math.max(candidateSl, entryHigh + minTpStep));
       keyInvalidation = stopLoss;
 
       const fibExtNeg = roundPrice(
@@ -2666,19 +2971,24 @@ export function analyzeIctOnBars(params: {
         )
       );
       const structuralTp1 =
-        liquidity.nearestSsl?.price && liquidity.nearestSsl.price < triggerPrice
+        liquidity.nearestSsl?.price && liquidity.nearestSsl.price < entryLow
           ? liquidity.nearestSsl.price
-          : quant.institutional.pwl && quant.institutional.pwl < triggerPrice
+          : quant.institutional.pwl && quant.institutional.pwl < entryLow
             ? quant.institutional.pwl
-            : fibExtNeg < triggerPrice
+            : fibExtNeg < entryLow
               ? fibExtNeg
-              : roundPrice(Math.max(0.0001, triggerPrice - slDist * 2.0));
+              : roundPrice(Math.max(0.0001, Math.min(triggerPrice - slDist * 2.0, entryLow - minTpStep * 2)));
 
-      tp1 = roundPrice(structuralTp1);
-      tp2 = roundPrice(
-        Math.max(0.0001, Math.min(tp1 - slDist * 0.9, quant.institutional.pwl ?? tp1 - slDist * 0.9))
-      );
-      tp3 = roundPrice(Math.max(0.0001, Math.min(tp2 - slDist * 1.0, tp2 - slDist * 1.0)));
+      tp1 = roundPrice(Math.max(0.0001, Math.min(structuralTp1, entryLow - minTpStep)));
+      const tpStep = Math.max(slDist * 0.85, minTpStep);
+      const candTp2 = roundPrice(Math.max(0.0001, Math.min(tp1 - tpStep, quant.institutional.pwl ?? tp1 - tpStep)));
+      tp2 = candTp2 < tp1 ? candTp2 : null;
+      if (tp2 !== null) {
+        const candTp3 = roundPrice(Math.max(0.0001, Math.min(tp2 - tpStep, tp2 - minTpStep)));
+        tp3 = candTp3 < tp2 ? candTp3 : null;
+      } else {
+        tp3 = null;
+      }
       riskRewardRatio = Number(((triggerPrice - tp1) / Math.max(1e-9, stopLoss - triggerPrice)).toFixed(2));
     } else {
       reasonsAgainst.push("No clean unmitigated Bearish FVG, Order Block, or OTE supply pocket detected nearby.");
@@ -2691,8 +3001,13 @@ export function analyzeIctOnBars(params: {
     );
   }
 
+  const specsForTargets = getInstrumentSpecs(instrument, lastPrice);
+  let setupCategory: SetupCategory = "directional_trend";
+  let tacticalDirectionBias: IctBias = marketDirection;
+  let tacticalScoreOverride: number | null = null;
+
   // Evaluate dealing zone independently for BOTH current spot price AND proposed entry zone
-  const dealingZone = calculateDealingZone({
+  let dealingZone = calculateDealingZone({
     swingHigh: premiumDiscount.dealingRangeHigh,
     swingLow: premiumDiscount.dealingRangeLow,
     currentPrice: lastPrice,
@@ -2701,28 +3016,282 @@ export function analyzeIctOnBars(params: {
     proposedEntryHigh: triggerPrice !== null ? entryHigh : null,
     proposedTriggerPrice: triggerPrice,
   });
+
+  // Short-Term Trade Profit Mode (20-50 pips / asset-calibrated scalp or range mean-reversion):
+  // Scans even when macro directional bias is Neutral/Range-Bound (unless ICT/SMC explicitly conflict).
+  if (
+    marketDirection === "Neutral" &&
+    triggerPrice === null &&
+    !methodologyConflictBlocked &&
+    dataQuality.isTradableData &&
+    dealingZone.rangeValid
+  ) {
+    const eqMid = dealingZone.equilibrium;
+    const minPipDist =
+      instrument.assetClass === "crypto"
+        ? Math.max(specsForTargets.pipSize * 20, lastPrice * 0.0038)
+        : specsForTargets.pipSize * 20;
+    const idealMaxPipDist =
+      instrument.assetClass === "crypto"
+        ? Math.max(minPipDist * 2.2, lastPrice * 0.015)
+        : specsForTargets.pipSize * (instrument.assetClass === "commodity" || instrument.assetClass === "index" ? 60 : 50);
+
+    const stochK = quant.indicators.stochRsi?.k ?? 50;
+    const rsiVal = quant.indicators.rsi14 ?? 50;
+    const recentInternalBull =
+      imbalances.fvgs.find((f) => f.direction === "bullish" && !f.mitigated && f.high <= eqMid) ??
+      institutionalZones.orderBlocks.find((o) => o.direction === "bullish" && !o.mitigated && o.high <= eqMid);
+    const recentInternalBear =
+      imbalances.fvgs.find((f) => f.direction === "bearish" && !f.mitigated && f.low >= eqMid) ??
+      institutionalZones.orderBlocks.find((o) => o.direction === "bearish" && !o.mitigated && o.low >= eqMid);
+
+    const hasBullSweep = recentSweepValid && latestSweep?.direction === "bullish";
+    const hasBearSweep = recentSweepValid && latestSweep?.direction === "bearish";
+    const bullMeanRevSignals =
+      (lastPrice <= eqMid ? 1 : 0) +
+      (recentInternalBull ? 1 : 0) +
+      (hasBullSweep ? 1 : 0) +
+      (stochK <= 28 || rsiVal <= 43 || quant.quantBias === "Bullish" ? 1 : 0);
+    const bearMeanRevSignals =
+      (lastPrice >= eqMid ? 1 : 0) +
+      (recentInternalBear ? 1 : 0) +
+      (hasBearSweep ? 1 : 0) +
+      (stochK >= 72 || rsiVal >= 57 || quant.quantBias === "Bearish" ? 1 : 0);
+
+    const candidateTacticalSide: "BUY" | "SELL" | null =
+      bullMeanRevSignals >= 2 && bullMeanRevSignals > bearMeanRevSignals
+        ? "BUY"
+        : bearMeanRevSignals >= 2 && bearMeanRevSignals > bullMeanRevSignals
+          ? "SELL"
+          : null;
+
+    if (candidateTacticalSide === "BUY") {
+      const eL = recentInternalBull ? Math.min(recentInternalBull.low, recentInternalBull.high) : roundPrice(lastPrice - atr14 * 0.18);
+      const eH = recentInternalBull ? Math.max(recentInternalBull.low, recentInternalBull.high) : roundPrice(lastPrice + atr14 * 0.08);
+      const trig = roundPrice((eL + eH) / 2);
+      const slDist = Math.max(atr14 * 0.55, minPipDist * 0.55, minTpStep);
+      const candSl = roundPrice(Math.min(eL - atr14 * 0.3, trig - slDist));
+      const roomTarget = Math.max(
+        trig + Math.max(minPipDist * 1.3, (trig - candSl) * 1.65),
+        liquidity.nearestBsl?.price && liquidity.nearestBsl.price > trig
+          ? Math.min(liquidity.nearestBsl.price, trig + idealMaxPipDist)
+          : eqMid > trig
+            ? Math.min(eqMid, trig + idealMaxPipDist)
+            : trig + minPipDist * 1.35
+      );
+      const candTp1 = roundPrice(Math.max(roomTarget, eH + minTpStep, trig + (trig - candSl) * 1.6));
+      if (candTp1 - trig >= minPipDist * 0.95 && candSl < eL) {
+        setupCategory = "short_term_profit";
+        tacticalDirectionBias = "Bullish";
+        entryLow = eL;
+        entryHigh = eH;
+        triggerPrice = trig;
+        stopLoss = candSl;
+        keyInvalidation = candSl;
+        tp1 = candTp1;
+        const stepTp = Math.max(minPipDist * 0.65, atr14 * 0.6, minTpStep);
+        tp2 = roundPrice(tp1 + stepTp);
+        tp3 = roundPrice(tp2 + stepTp);
+        riskRewardRatio = Number(((tp1 - trig) / Math.max(1e-9, trig - candSl)).toFixed(2));
+        tacticalScoreOverride = Math.min(86, Math.max(74, 62 + bullMeanRevSignals * 7));
+        supportingConcepts.push("Short-Term Profit (20–50p Range Long)");
+        reasonsFor.push(
+          `Neutral/range tactical BUY in Discount: ${recentInternalBull ? "Unmitigated Bullish POI" : "StochRSI/Range support"} targeting ${Number(((tp1 - trig) / specsForTargets.pipSize).toFixed(1))} pips/pts.`
+        );
+      }
+    } else if (candidateTacticalSide === "SELL") {
+      const eL = recentInternalBear ? Math.min(recentInternalBear.low, recentInternalBear.high) : roundPrice(lastPrice - atr14 * 0.08);
+      const eH = recentInternalBear ? Math.max(recentInternalBear.low, recentInternalBear.high) : roundPrice(lastPrice + atr14 * 0.18);
+      const trig = roundPrice((eL + eH) / 2);
+      const slDist = Math.max(atr14 * 0.55, minPipDist * 0.55, minTpStep);
+      const candSl = roundPrice(Math.max(eH + atr14 * 0.3, trig + slDist));
+      const desiredDrop = Math.max(minPipDist * 1.3, (candSl - trig) * 1.65);
+      const roomTarget =
+        liquidity.nearestSsl?.price && liquidity.nearestSsl.price < trig
+          ? Math.max(liquidity.nearestSsl.price, trig - idealMaxPipDist)
+          : eqMid < trig
+            ? Math.max(eqMid, trig - idealMaxPipDist)
+            : trig - desiredDrop;
+      const candTp1 = roundPrice(Math.max(0.0001, Math.min(roomTarget, eL - minTpStep, trig - (candSl - trig) * 1.6)));
+      if (trig - candTp1 >= minPipDist * 0.95 && candSl > eH) {
+        setupCategory = "short_term_profit";
+        tacticalDirectionBias = "Bearish";
+        entryLow = eL;
+        entryHigh = eH;
+        triggerPrice = trig;
+        stopLoss = candSl;
+        keyInvalidation = candSl;
+        tp1 = candTp1;
+        const stepTp = Math.max(minPipDist * 0.65, atr14 * 0.6, minTpStep);
+        const cTp2 = roundPrice(Math.max(0.0001, tp1 - stepTp));
+        tp2 = cTp2 < tp1 ? cTp2 : null;
+        if (tp2 !== null) {
+          const cTp3 = roundPrice(Math.max(0.0001, tp2 - stepTp));
+          tp3 = cTp3 < tp2 ? cTp3 : null;
+        }
+        riskRewardRatio = Number(((trig - tp1) / Math.max(1e-9, candSl - trig)).toFixed(2));
+        tacticalScoreOverride = Math.min(86, Math.max(74, 62 + bearMeanRevSignals * 7));
+        supportingConcepts.push("Short-Term Profit (20–50p Range Short)");
+        reasonsFor.push(
+          `Neutral/range tactical SELL in Premium: ${recentInternalBear ? "Unmitigated Bearish POI" : "StochRSI/Range resistance"} targeting ${Number(((trig - tp1) / specsForTargets.pipSize).toFixed(1))} pips/pts.`
+        );
+      }
+    }
+
+    if (setupCategory === "short_term_profit" && triggerPrice !== null) {
+      dealingZone = calculateDealingZone({
+        swingHigh: premiumDiscount.dealingRangeHigh,
+        swingLow: premiumDiscount.dealingRangeLow,
+        currentPrice: lastPrice,
+        directionBias: tacticalDirectionBias,
+        proposedEntryLow: entryLow,
+        proposedEntryHigh: entryHigh,
+        proposedTriggerPrice: triggerPrice,
+      });
+    }
+  }
+
   premiumDiscount.currentPriceLocation = dealingZone.currentPriceLocation;
   premiumDiscount.proposedZoneLocation = dealingZone.proposedZoneLocation;
   premiumDiscount.rangeValid = dealingZone.rangeValid;
 
+  const shortTermProfit = evaluateShortTermProfitTarget({
+    symbol: instrument.display,
+    assetClass: instrument.assetClass,
+    pipSize: specsForTargets.pipSize,
+    entryPrice: triggerPrice,
+    takeProfit1: tp1,
+    atr14,
+    timeframe,
+    setupCategory,
+    neutralMarketAllowed: marketDirection === "Neutral",
+  });
+
+  if (
+    setupCategory === "directional_trend" &&
+    shortTermProfit.withinShortTermBand &&
+    (timeframe === "1m" || timeframe === "3m" || timeframe === "5m" || timeframe === "15m")
+  ) {
+    supportingConcepts.push(`Short-Term Target (${shortTermProfit.targetBandLabel})`);
+  }
+
   const hasStructureEvidence =
-    structure.events.length > 0 || (smcAnalysis.structureBreaks?.length ?? 0) > 0;
+    structure.events.some((ev) => computeBarsAgo(ev.time, ev.idx) <= 45) ||
+    (smcAnalysis.structureBreaks?.length ?? 0) > 0 ||
+    (setupCategory === "short_term_profit" && (recentSweepValid || structure.swings.length >= 2));
   const hasFvgOrZoneEvidence =
-    supportingConcepts.some((c) => /FVG|Order Block|Breaker|Demand Zone|Supply Zone|OTE/i.test(c));
+    supportingConcepts.some((c) => /FVG|Order Block|Breaker|Demand Zone|Supply Zone|OTE|Short-Term Profit/i.test(c));
   const hasLiquidityEvidence =
-    Boolean(latestSweep) || Boolean(liquidity.nearestBsl) || Boolean(liquidity.nearestSsl);
+    Boolean(recentSweepValid && latestSweep) || Boolean(liquidity.nearestBsl) || Boolean(liquidity.nearestSsl);
 
   const proposedDir: "BUY" | "SELL" | "NO TRADE" =
-    marketDirection === "Bullish" && triggerPrice !== null
+    tacticalDirectionBias === "Bullish" && triggerPrice !== null
       ? "BUY"
-      : marketDirection === "Bearish" && triggerPrice !== null
+      : tacticalDirectionBias === "Bearish" && triggerPrice !== null
         ? "SELL"
         : "NO TRADE";
+
+  const targetDirKey = tacticalDirectionBias === "Bearish" ? "Bearish" : tacticalDirectionBias === "Bullish" ? "Bullish" : null;
+  const directionalFactors: ScoreFactorContribution[] = [
+    {
+      id: "htf_bias",
+      label: setupCategory === "short_term_profit" ? "HTF / Range Neutrality Check" : `HTF (${htfTimeframe.toUpperCase()}) Bias`,
+      points:
+        targetDirKey && htfBias === targetDirKey
+          ? 25
+          : setupCategory === "short_term_profit" && htfBias === "Neutral"
+            ? 20
+            : 0,
+      maxPoints: 25,
+      passed: Boolean(
+        (targetDirKey && htfBias === targetDirKey) ||
+          (setupCategory === "short_term_profit" && htfBias === "Neutral")
+      ),
+      detail: `${htfTimeframe.toUpperCase()}: ${htfBias}${setupCategory === "short_term_profit" ? " (Range Scalp Allowed)" : ""}`,
+    },
+    {
+      id: "daily_bias",
+      label: "Daily / Session Context",
+      points: targetDirKey && dailyBias === targetDirKey ? 15 : setupCategory === "short_term_profit" ? 10 : 0,
+      maxPoints: 15,
+      passed: Boolean((targetDirKey && dailyBias === targetDirKey) || setupCategory === "short_term_profit"),
+      detail: `Daily ${dailyBias} / Weekly ${weeklyBias}`,
+    },
+    {
+      id: "ltf_structure",
+      label: "Market Structure (BOS/MSS/CHOCH)",
+      points:
+        targetDirKey &&
+        (structure.trend.startsWith(targetDirKey) ||
+          structure.events.slice(-1)[0]?.direction === (targetDirKey === "Bullish" ? "bullish" : "bearish") ||
+          setupCategory === "short_term_profit")
+          ? 20
+          : 0,
+      maxPoints: 20,
+      passed: Boolean(
+        targetDirKey &&
+          (structure.trend.startsWith(targetDirKey) ||
+            structure.events.slice(-1)[0]?.direction === (targetDirKey === "Bullish" ? "bullish" : "bearish") ||
+            setupCategory === "short_term_profit")
+      ),
+      detail: structure.latestEvent,
+    },
+    {
+      id: "liquidity_sweep",
+      label: "Recent Liquidity Sweep",
+      points:
+        targetDirKey && recentSweepValid && latestSweep?.direction === (targetDirKey === "Bullish" ? "bullish" : "bearish")
+          ? 18
+          : hasLiquidityEvidence && setupCategory === "short_term_profit"
+            ? 14
+            : 0,
+      maxPoints: 18,
+      passed: Boolean(
+        (targetDirKey && recentSweepValid && latestSweep?.direction === (targetDirKey === "Bullish" ? "bullish" : "bearish")) ||
+          (hasLiquidityEvidence && setupCategory === "short_term_profit")
+      ),
+      detail: latestSweep ? latestSweep.reason : liquidity.nearestTarget || "No recent liquidity sweep",
+    },
+    {
+      id: "displacement",
+      label: "Displacement / Short-Term Momentum",
+      points:
+        targetDirKey && recentDispValid && latestDisp?.direction === (targetDirKey === "Bullish" ? "bullish" : "bearish")
+          ? 12
+          : setupCategory === "short_term_profit" && shortTermProfit.meetsMinShortTermProfit
+            ? 12
+            : 0,
+      maxPoints: 12,
+      passed: Boolean(
+        (targetDirKey && recentDispValid && latestDisp?.direction === (targetDirKey === "Bullish" ? "bullish" : "bearish")) ||
+          (setupCategory === "short_term_profit" && shortTermProfit.meetsMinShortTermProfit)
+      ),
+      detail:
+        setupCategory === "short_term_profit"
+          ? shortTermProfit.targetBandLabel
+          : latestDisp
+            ? latestDisp.reason
+            : "No recent >=1.45x ATR displacement candle",
+    },
+    {
+      id: "methodology_agreement",
+      label: "ICT / SMC / Quant Consensus",
+      points: methodologyConflictBlocked ? 0 : Math.max(setupCategory === "short_term_profit" ? 6 : 0, agreements.length * 5),
+      maxPoints: 10,
+      passed: !methodologyConflictBlocked && (agreements.length > 0 || setupCategory === "short_term_profit"),
+      detail: methodologyConflictBlocked
+        ? disagreements[0] || "Cross-methodology conflict"
+        : agreements[0] || `ICT ${ictBias} · SMC ${smcBias} · Quant ${existingBias}`,
+    },
+  ];
+
+  const effectiveDirectionalScore = tacticalScoreOverride ?? confidenceScore;
 
   const qualification = qualifyTradingAnalysis({
     directionBias: marketDirection,
     proposedDirection: proposedDir,
-    directionalConfidence: confidenceScore,
+    directionalConfidence: effectiveDirectionalScore,
+    directionalFactors,
     htfBias,
     timeframe,
     htfTimeframe,
@@ -2733,28 +3302,38 @@ export function analyzeIctOnBars(params: {
     hasFvgOrZoneEvidence,
     hasLiquidityEvidence,
     entryPrice: triggerPrice,
+    entryLow: triggerPrice !== null ? entryLow : null,
+    entryHigh: triggerPrice !== null ? entryHigh : null,
     stopLoss,
     takeProfit1: tp1,
     takeProfit2: tp2,
     takeProfit3: tp3,
     invalidationLevel: keyInvalidation,
     methodologyConflictBlocked,
+    minDirectionalConfidence,
+    minSetupQuality,
+    setupCategory,
+    shortTermProfit,
   });
 
   if (qualification.finalStatus === "QUALIFIED" && (proposedDir === "BUY" || proposedDir === "SELL")) {
     action = proposedDir;
-    setupType =
-      proposedDir === "BUY"
-        ? supportingConcepts.some((c) => c.includes("FVG"))
-          ? "ICT Liquidity Sweep / Discount FVG Continuation (80%+ Verified)"
-          : supportingConcepts.some((c) => c.includes("Order Block"))
-            ? "ICT Bullish Order Block + Structure Reversal (80%+ Verified)"
-            : "ICT OTE Discount Long (80%+ Verified)"
-        : supportingConcepts.some((c) => c.includes("FVG"))
-          ? "ICT Liquidity Sweep / Premium FVG Short (80%+ Verified)"
-          : supportingConcepts.some((c) => c.includes("Order Block"))
-            ? "ICT Bearish Order Block Breakdown (80%+ Verified)"
-            : "ICT OTE Premium Short (80%+ Verified)";
+    if (setupCategory === "short_term_profit") {
+      setupType = `Short-Term Profit Scalp (${shortTermProfit.tp1DistancePips}p · Neutral/Range Target)`;
+    } else {
+      setupType =
+        proposedDir === "BUY"
+          ? supportingConcepts.some((c) => c.includes("FVG"))
+            ? "ICT Liquidity Sweep / Discount FVG Continuation (80%+ Verified)"
+            : supportingConcepts.some((c) => c.includes("Order Block"))
+              ? "ICT Bullish Order Block + Structure Reversal (80%+ Verified)"
+              : "ICT OTE Discount Long (80%+ Verified)"
+          : supportingConcepts.some((c) => c.includes("FVG"))
+            ? "ICT Liquidity Sweep / Premium FVG Short (80%+ Verified)"
+            : supportingConcepts.some((c) => c.includes("Order Block"))
+              ? "ICT Bearish Order Block Breakdown (80%+ Verified)"
+              : "ICT OTE Premium Short (80%+ Verified)";
+    }
     if (proposedDir === "BUY") {
       entryConfirmations.push(
         `Wait for LTF tap into ${entryLow}–${entryHigh}`,
@@ -2813,7 +3392,13 @@ export function analyzeIctOnBars(params: {
   let longTermExplanation: string | undefined;
 
   if (action !== "NO TRADE") {
-    if (timeframe === "5m") {
+    if (timeframe === "1m") {
+      horizonCategory = "scalp_10_30m";
+      estimatedDuration = "3–12 minutes (micro scalp)";
+    } else if (timeframe === "3m") {
+      horizonCategory = "scalp_10_30m";
+      estimatedDuration = "5–20 minutes (short-term scalp)";
+    } else if (timeframe === "5m") {
       horizonCategory = "scalp_10_30m";
       estimatedDuration = "10–30 minutes (short-term scalp)";
     } else if (timeframe === "15m") {
@@ -2886,6 +3471,9 @@ export function analyzeIctOnBars(params: {
     confidenceScore: qualification.directionalConfidence,
     directionalConfidence: qualification.directionalConfidence,
     setupQuality: qualification.setupQuality,
+    setupCategory,
+    shortTermProfit,
+    scoreFactors: qualification.scoreFactors,
     institutionalGate: qualification.institutionalGate,
     dataQuality: qualification.dataQuality,
     dealingZone: qualification.dealingZone,
@@ -3047,9 +3635,91 @@ export function analyzeIctOnBars(params: {
     riskRule: `Never risk more than ${riskPct}% of your account (${accountBalance > 0 ? `$${((accountBalance * riskPct) / 100).toFixed(2)}` : "1% max"}) on a single setup.`,
   };
 
+  const mtfTiers: Array<{
+    tier: "HTF" | "Intermediate" | "LTF";
+    timeframe: Timeframe;
+    bias: IctBias;
+    trend: string;
+    zone: string;
+  }> = [
+    {
+      tier: "HTF",
+      timeframe: htfTimeframe,
+      bias: htfBias,
+      trend: htfTrend,
+      zone: htfZone,
+    },
+  ];
+  if (intermediateTimeframe && intermediateTimeframe !== htfTimeframe && intermediateTimeframe !== timeframe && intermediateBias !== null) {
+    mtfTiers.push({
+      tier: "Intermediate",
+      timeframe: intermediateTimeframe,
+      bias: intermediateBias,
+      trend: intermediateTrend || quant.structure.trend,
+      zone: intermediateZone || quant.structure.priceZone,
+    });
+  } else {
+    mtfTiers.push({
+      tier: "Intermediate",
+      timeframe: intermediateTimeframe || timeframe,
+      bias: dailyBias,
+      trend: quant.structure.trend,
+      zone: quant.structure.priceZone,
+    });
+  }
+  const ltfBiasVal: IctBias = marketDirection !== "Neutral" ? marketDirection : quant.quantBias;
+  mtfTiers.push({
+    tier: "LTF",
+    timeframe,
+    bias: ltfBiasVal,
+    trend: structure.trend,
+    zone: `${premiumDiscount.currentZone} (EQ ${premiumDiscount.equilibrium50})`,
+  });
+
+  const mtfAgreements: string[] = [];
+  const mtfConflicts: string[] = [];
+  const primaryBiasTarget = ltfBiasVal !== "Neutral" ? ltfBiasVal : htfBias;
+  for (const t of mtfTiers) {
+    if (primaryBiasTarget !== "Neutral" && t.bias === primaryBiasTarget) {
+      mtfAgreements.push(`${t.tier} (${t.timeframe.toUpperCase()}): ${t.bias}`);
+    } else if (primaryBiasTarget !== "Neutral" && t.bias !== "Neutral" && t.bias !== primaryBiasTarget) {
+      mtfConflicts.push(`${t.tier} (${t.timeframe.toUpperCase()}): ${t.bias} vs ${primaryBiasTarget}`);
+    }
+  }
+  const alignedTiersCount = mtfTiers.filter((t) => primaryBiasTarget !== "Neutral" && t.bias === primaryBiasTarget).length;
+
+  const analysisTimestamp = new Date().toISOString();
+  const tfMs = expectedTimeframeIntervalMs(timeframe);
+  const firstBar = bars[0] ?? lastBar;
+  const completedCandidate = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
+  const nowRef = referenceNowMs ?? Date.now();
+  const includesFormingBar = Math.max(0, nowRef - lastBar.time) < tfMs;
+  const latestCompletedBar = includesFormingBar ? completedCandidate : lastBar;
+  const snapshotHash = crypto
+    .createHash("sha256")
+    .update(
+      `${instrument.display}|${timeframe}|${source}|${firstBar.time}|${lastBar.time}|${lastBar.close}|${bars.length}`
+    )
+    .digest("hex")
+    .slice(0, 12);
+  const snapshot: AnalysisSnapshotMetadata = {
+    snapshotId: `snap_${snapshotHash}`,
+    instrument: instrument.display,
+    timeframe,
+    provider: source,
+    candleStartTimestamp: new Date(firstBar.time).toISOString(),
+    candleEndTimestamp: new Date(lastBar.time).toISOString(),
+    latestCompletedCandleTime: new Date(latestCompletedBar.time).toISOString(),
+    latestBarTime: new Date(lastBar.time).toISOString(),
+    includesFormingBar,
+    barsCount: bars.length,
+    analysisTimestamp,
+    dataFreshness: qualification.dataQuality.freshness,
+  };
+
   return {
     id: `ict_${Date.now().toString(36)}`,
-    createdAt: new Date().toISOString(),
+    createdAt: analysisTimestamp,
     symbol: instrument.display,
     timeframe,
     source,
@@ -3096,12 +3766,30 @@ export function analyzeIctOnBars(params: {
     beginnerSummary,
     directionalConfidence: qualification.directionalConfidence,
     setupQuality: qualification.setupQuality,
+    setupCategory,
+    shortTermProfit,
+    scoreFactors: qualification.scoreFactors,
+    snapshot,
+    evidenceLifecycle,
     institutionalGate: qualification.institutionalGate,
     dataQuality: qualification.dataQuality,
     dealingZone: qualification.dealingZone,
     finalStatus: qualification.finalStatus,
     publicationEligibility: qualification.publicationEligibility,
     scoringMethodology: SCORING_METHODOLOGY,
+    multiTimeframeContext: {
+      tiers: mtfTiers,
+      agreements: mtfAgreements,
+      conflicts: mtfConflicts,
+      alignedCount: alignedTiersCount,
+      totalTiers: mtfTiers.length,
+      alignmentLabel:
+        mtfConflicts.length === 0 && alignedTiersCount === mtfTiers.length && primaryBiasTarget !== "Neutral"
+          ? `Full ${mtfTiers.length}-Tier ${primaryBiasTarget} Alignment`
+          : mtfConflicts.length > 0
+            ? `Conflict (${alignedTiersCount}/${mtfTiers.length} aligned)`
+            : `Partial (${alignedTiersCount}/${mtfTiers.length} aligned)`,
+    },
   };
 }
 
@@ -3116,29 +3804,51 @@ export async function runLiveIctAnalysis(params: {
   accountCurrency?: string;
   includeSmt?: boolean;
   analysisMode?: AnalysisMode;
+  minDirectionalConfidence?: number;
+  minSetupQuality?: number;
+  includeCrossProviderCheck?: boolean;
+  bypassCache?: boolean;
 }): Promise<IctAnalysisReport> {
   const tf = normalizeTimeframe(params.timeframe || "1h");
   const exchange = params.exchange ?? "auto";
+  const bypass = Boolean(params.bypassCache);
+  const tiers = threeTierTimeframesOf(tf);
   const [market, microstructure] = await Promise.all([
-    fetchMarketOHLCV(params.symbol, tf, 260, exchange),
+    fetchMarketOHLCV(params.symbol, tf, 260, exchange, bypass),
     fetchLiveMarketMicrostructure(params.symbol, exchange).catch(() => undefined),
   ]);
 
-  const htfTf: Timeframe =
-    tf === "5m" ? "1h" : tf === "15m" || tf === "30m" ? "4h" : tf === "1h" || tf === "4h" ? "1d" : tf === "1d" ? "1w" : "1M";
+  const htfTf = tiers.htf;
+  const intTf = tiers.intermediate;
 
-  let htfBars: OHLCVBar[] | undefined;
-  if (htfTf !== tf) {
-    try {
-      const htfMarket = await fetchMarketOHLCV(params.symbol, htfTf, 180, exchange);
-      htfBars = htfMarket.bars;
-    } catch {
-      htfBars = undefined;
-    }
-  }
+  const [htfRes, intRes, crossCheck] = await Promise.all([
+    htfTf !== tf
+      ? fetchMarketOHLCV(params.symbol, htfTf, 180, exchange, bypass).catch(() => null)
+      : Promise.resolve(null),
+    intTf !== tf && intTf !== htfTf
+      ? fetchMarketOHLCV(params.symbol, intTf, 180, exchange, bypass).catch(() => null)
+      : Promise.resolve(null),
+    params.includeCrossProviderCheck
+      ? compareCrossProviderPrice(
+          params.symbol,
+          market.bars[market.bars.length - 1]?.close ?? 0,
+          market.source
+        ).catch(() => undefined)
+      : Promise.resolve(undefined),
+  ]);
+
+  const htfBars = htfRes?.bars;
+  const intermediateBars = intRes?.bars;
+
+  const mergedFeedStatus: MarketFeedStatus | undefined = market.feedStatus
+    ? {
+        ...market.feedStatus,
+        ...(crossCheck ? { crossProviderCheck: crossCheck } : {}),
+      }
+    : undefined;
 
   const smt = params.includeSmt !== false
-    ? await checkSmtDivergence(market.instrument.display, market.bars, tf, exchange)
+    ? await checkSmtDivergence(market.instrument.display, market.bars, tf, exchange, bypass)
     : null;
 
   return analyzeIctOnBars({
@@ -3148,18 +3858,22 @@ export async function runLiveIctAnalysis(params: {
     bars: market.bars,
     htfBars,
     htfTimeframe: htfTf,
+    intermediateBars,
+    intermediateTimeframe: intTf,
     accountBalance: params.accountBalance,
     riskPct: params.riskPct,
     accountCurrency: params.accountCurrency,
     smtDivergence: smt,
     analysisMode: params.analysisMode ?? "ict_smc",
-    feedStatus: market.feedStatus,
+    feedStatus: mergedFeedStatus,
     microstructure,
     enforceLiveFreshness: true,
+    minDirectionalConfidence: params.minDirectionalConfidence,
+    minSetupQuality: params.minSetupQuality,
   });
 }
 
-const TF_ORDER: Timeframe[] = ["1M", "1w", "1d", "4h", "1h", "15m", "5m"];
+const TF_ORDER: Timeframe[] = ["1M", "1w", "1d", "4h", "1h", "30m", "15m", "5m", "3m", "1m"];
 
 export async function runMultiTimeframeIctAnalysis(params: {
   symbol: string;

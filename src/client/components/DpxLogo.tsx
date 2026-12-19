@@ -100,15 +100,15 @@ export const DpxLogo: React.FC<DpxLogoProps> = ({
       {!compact && (
         <div className="leading-tight min-w-0">
           <div
-            className={`${textSize} font-display font-bold text-[#0D1016] dark:text-[#F3F5F8] flex items-center gap-1.5 whitespace-nowrap`}
+            className={`${textSize} font-display font-extrabold text-[#0D1016] dark:text-[#F3F5F8] flex items-center gap-1.5 whitespace-nowrap`}
           >
             <span className="text-[#0A7E74] dark:text-[#17C6B8]">DPX</span>
-            <span className="font-medium text-[#5A6270] dark:text-[#8D95A3] text-xs sm:text-sm hidden min-[420px]:inline">
+            <span className="font-semibold text-[#4B5563] dark:text-[#9BA3B0] text-xs sm:text-sm hidden min-[420px]:inline">
               Academy &amp; Signals
             </span>
           </div>
           {showSubtitle && (
-            <div className="text-[11px] font-medium text-[#5A6270] dark:text-[#8D95A3] whitespace-nowrap truncate">
+            <div className="text-[11px] font-medium text-[#4B5563] dark:text-[#9BA3B0] whitespace-nowrap truncate">
               {subtitle}
             </div>
           )}

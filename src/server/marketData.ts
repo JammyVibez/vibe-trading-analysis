@@ -8,12 +8,13 @@ export interface OHLCVBar {
   volume: number;
 }
 
-export type Timeframe = "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1w" | "1M";
+export type Timeframe = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1w" | "1M";
 export type PreferredExchange =
   | "auto"
   | "binance"
   | "okx"
   | "bybit"
+  | "coinbase"
   | "gate"
   | "oanda"
   | "finnhub"
@@ -35,11 +36,48 @@ export interface NormalizedInstrument {
   binanceSymbol?: string;
   okxInstId?: string;
   bybitSymbol?: string;
+  coinbasePair?: string;
   gatePair?: string;
   oandaInstrument?: string;
   finnhubSymbol?: string;
   twelveDataSymbol?: string;
   yahooSymbol: string;
+}
+
+export interface InstrumentMarketMetadata {
+  display: string;
+  assetClass: NormalizedInstrument["assetClass"];
+  pipSize: number;
+  tickSize: number;
+  priceDecimals: number;
+  tradingSession: string;
+  isSessionLikelyOpen: boolean;
+  weekendClosed: boolean;
+  sessionNote: string;
+}
+
+export interface CrossProviderCheckResult {
+  primaryProvider: string;
+  secondaryProvider: string | null;
+  primaryPrice: number;
+  secondaryPrice: number | null;
+  divergencePct: number | null;
+  status: "aligned" | "minor_drift" | "divergent" | "unavailable";
+  note: string;
+}
+
+export interface ProviderHealthEntry {
+  provider: Exclude<PreferredExchange, "auto">;
+  requests: number;
+  successes: number;
+  failures: number;
+  successRatePct: number;
+  avgLatencyMs: number;
+  lastLatencyMs: number | null;
+  lastError: string | null;
+  lastUsedAt: string | null;
+  configured: boolean;
+  status: "healthy" | "degraded" | "unconfigured";
 }
 
 export interface MarketFeedStatus {
@@ -48,6 +86,11 @@ export interface MarketFeedStatus {
   lastUpdatedAt: string;
   wsSupported: boolean;
   incompleteAggregatedBars?: number;
+  missingCandleGaps?: number;
+  priceSpikeAnomalies?: number;
+  sessionOpen?: boolean;
+  sessionNote?: string;
+  crossProviderCheck?: CrossProviderCheckResult;
   warning?: string;
 }
 
@@ -121,6 +164,8 @@ export function normalizeTimeframe(raw?: string | null): Timeframe {
   const rawTrim = (raw || "4h").trim().replace(/\s+/g, "");
   if (rawTrim === "1M" || rawTrim === "M" || rawTrim === "M1") return "1M";
   const s = rawTrim.toLowerCase();
+  if (s === "1m" || s === "1min" || s === "m1") return "1m";
+  if (s === "3m" || s === "3min" || s === "m3") return "3m";
   if (s === "5m" || s === "5min" || s === "m5") return "5m";
   if (s === "15m" || s === "15min" || s === "m15") return "15m";
   if (s === "30m" || s === "30min" || s === "m30") return "30m";
@@ -134,6 +179,9 @@ export function normalizeTimeframe(raw?: string | null): Timeframe {
 
 export function higherTimeframeOf(tf: Timeframe): Timeframe {
   switch (tf) {
+    case "1m":
+      return "15m";
+    case "3m":
     case "5m":
       return "1h";
     case "15m":
@@ -147,6 +195,34 @@ export function higherTimeframeOf(tf: Timeframe): Timeframe {
     case "1w":
     case "1M":
       return "1M";
+  }
+}
+
+export function threeTierTimeframesOf(tf: Timeframe): {
+  ltf: Timeframe;
+  intermediate: Timeframe;
+  htf: Timeframe;
+} {
+  switch (tf) {
+    case "1m":
+      return { ltf: "1m", intermediate: "5m", htf: "15m" };
+    case "3m":
+      return { ltf: "3m", intermediate: "15m", htf: "1h" };
+    case "5m":
+      return { ltf: "5m", intermediate: "15m", htf: "1h" };
+    case "15m":
+      return { ltf: "15m", intermediate: "1h", htf: "4h" };
+    case "30m":
+      return { ltf: "30m", intermediate: "4h", htf: "1d" };
+    case "1h":
+      return { ltf: "1h", intermediate: "4h", htf: "1d" };
+    case "4h":
+      return { ltf: "4h", intermediate: "1d", htf: "1w" };
+    case "1d":
+      return { ltf: "1d", intermediate: "1w", htf: "1M" };
+    case "1w":
+    case "1M":
+      return { ltf: tf, intermediate: "1w", htf: "1M" };
   }
 }
 
@@ -167,6 +243,7 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
         binanceSymbol: `${base}${quote}`,
         okxInstId: `${base}-${quote}`,
         bybitSymbol: `${base}${quote}`,
+        coinbasePair: `${base}-USD`,
         gatePair: `${base}_${quote}`,
         oandaInstrument: base === "BTC" || base === "ETH" || base === "LTC" || base === "BCH" ? `${base}_USD` : undefined,
         finnhubSymbol: `BINANCE:${base}${quote}`,
@@ -187,6 +264,7 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
       binanceSymbol: `${base}USDT`,
       okxInstId: `${base}-USDT`,
       bybitSymbol: `${base}USDT`,
+      coinbasePair: `${base}-USD`,
       gatePair: `${base}_USDT`,
       oandaInstrument: base === "BTC" || base === "ETH" || base === "LTC" || base === "BCH" ? `${base}_USD` : undefined,
       finnhubSymbol: `BINANCE:${base}USDT`,
@@ -370,6 +448,33 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
       yahooSymbol: "^HSI",
     };
   }
+  if (compact === "AUS200" || compact === "ASX200" || compact === "^AXJO") {
+    return {
+      raw: rawInput,
+      display: "AUS200",
+      assetClass: "index",
+      oandaInstrument: "AU200_AUD",
+      yahooSymbol: "^AXJO",
+    };
+  }
+  if (compact === "EU50" || compact === "EURO50" || compact === "^STOXX50E") {
+    return {
+      raw: rawInput,
+      display: "EU50",
+      assetClass: "index",
+      oandaInstrument: "EU50_EUR",
+      yahooSymbol: "^STOXX50E",
+    };
+  }
+  if (compact === "US2000" || compact === "RUT" || compact === "^RUT") {
+    return {
+      raw: rawInput,
+      display: "US2000",
+      assetClass: "index",
+      oandaInstrument: "US2000_USD",
+      yahooSymbol: "^RUT",
+    };
+  }
   if (compact === "DXY" || compact === "DX-Y.NYB") {
     return {
       raw: rawInput,
@@ -459,19 +564,24 @@ export function normalizeSymbol(rawInput: string): NormalizedInstrument {
     };
   }
 
-  // Major FX pairs
-  if (/^(EUR|GBP|AUD|NZD|USD|CAD|CHF|JPY){2}$/.test(compact) && compact.length === 6) {
+  // Majors, Minors & Selected Exotic FX pairs
+  if (
+    /^(EUR|GBP|AUD|NZD|USD|CAD|CHF|JPY|SGD|MXN|ZAR|TRY|SEK|NOK|HKD|CNH|PLN){2}$/.test(compact) &&
+    compact.length === 6
+  ) {
     const base = compact.slice(0, 3);
     const quote = compact.slice(3, 6);
-    return {
-      raw: rawInput,
-      display: compact,
-      assetClass: "forex",
-      oandaInstrument: `${base}_${quote}`,
-      finnhubSymbol: `OANDA:${base}_${quote}`,
-      twelveDataSymbol: `${base}/${quote}`,
-      yahooSymbol: `${compact}=X`,
-    };
+    if (base !== quote) {
+      return {
+        raw: rawInput,
+        display: compact,
+        assetClass: "forex",
+        oandaInstrument: `${base}_${quote}`,
+        finnhubSymbol: `OANDA:${base}_${quote}`,
+        twelveDataSymbol: `${base}/${quote}`,
+        yahooSymbol: `${compact}=X`,
+      };
+    }
   }
 
   // China A-shares
@@ -553,6 +663,8 @@ async function fetchBinanceKlines(
   limit: number
 ): Promise<{ source: string; bars: OHLCVBar[] }> {
   const intervalMap: Record<Timeframe, string> = {
+    "1m": "1m",
+    "3m": "3m",
     "5m": "5m",
     "15m": "15m",
     "30m": "30m",
@@ -610,6 +722,8 @@ async function fetchOkxKlines(
   limit: number
 ): Promise<{ source: string; bars: OHLCVBar[] }> {
   const barMap: Record<Timeframe, string> = {
+    "1m": "1m",
+    "3m": "3m",
     "5m": "5m",
     "15m": "15m",
     "30m": "30m",
@@ -668,6 +782,8 @@ async function fetchBybitKlines(
   limit: number
 ): Promise<{ source: string; bars: OHLCVBar[] }> {
   const intervalMap: Record<Timeframe, string> = {
+    "1m": "1",
+    "3m": "3",
     "5m": "5",
     "15m": "15",
     "30m": "30",
@@ -695,7 +811,6 @@ async function fetchBybitKlines(
     const list = payload?.result?.list ?? [];
     if (list.length === 0) break;
 
-    // Bybit returns newest first: [startTime, open, high, low, close, volume, turnover]
     const batch: OHLCVBar[] = list
       .slice()
       .reverse()
@@ -721,12 +836,103 @@ async function fetchBybitKlines(
   return { source: "Bybit Spot", bars: sorted };
 }
 
+function aggregateBarsToBucket(bars: OHLCVBar[], bucketMs: number, outTf: Timeframe): {
+  bars: OHLCVBar[];
+  incompleteBuckets: number;
+} {
+  const clean = dedupeSortBars(bars);
+  const buckets = new Map<number, { bar: OHLCVBar; count: number }>();
+  for (const bar of clean) {
+    const bucket = Math.floor(bar.time / bucketMs) * bucketMs;
+    const existing = buckets.get(bucket);
+    if (!existing) {
+      buckets.set(bucket, {
+        count: 1,
+        bar: {
+          time: bucket,
+          date: formatBarDate(bucket, outTf),
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume,
+        },
+      });
+    } else {
+      existing.count += 1;
+      existing.bar.high = Math.max(existing.bar.high, bar.high);
+      existing.bar.low = Math.min(existing.bar.low, bar.low);
+      existing.bar.close = bar.close;
+      existing.bar.volume += bar.volume;
+    }
+  }
+  const sortedEntries = Array.from(buckets.values()).sort((a, b) => a.bar.time - b.bar.time);
+  return {
+    bars: sortedEntries.map((e) => e.bar),
+    incompleteBuckets: 0,
+  };
+}
+
+async function fetchCoinbaseKlines(
+  productId: string,
+  tf: Timeframe,
+  limit: number
+): Promise<{ source: string; bars: OHLCVBar[] }> {
+  const granCfg: Record<Timeframe, { granularity: number; bucketMs?: number }> = {
+    "1m": { granularity: 60 },
+    "3m": { granularity: 60, bucketMs: 3 * 60_000 },
+    "5m": { granularity: 300 },
+    "15m": { granularity: 900 },
+    "30m": { granularity: 900, bucketMs: 30 * 60_000 },
+    "1h": { granularity: 3600 },
+    "4h": { granularity: 3600, bucketMs: 4 * 3600_000 },
+    "1d": { granularity: 86400 },
+    "1w": { granularity: 86400, bucketMs: 7 * 86400_000 },
+    "1M": { granularity: 86400, bucketMs: 30 * 86400_000 },
+  };
+  const cfg = granCfg[tf];
+  const mult = cfg.bucketMs ? Math.max(1, Math.round(cfg.bucketMs / (cfg.granularity * 1000))) : 1;
+  const needed = Math.min(300, limit * mult);
+  const endSec = Math.floor(Date.now() / 1000);
+  const startSec = endSec - needed * cfg.granularity;
+  const url = `https://api.exchange.coinbase.com/products/${encodeURIComponent(productId)}/candles?granularity=${cfg.granularity}&start=${new Date(startSec * 1000).toISOString()}&end=${new Date(endSec * 1000).toISOString()}`;
+  const resp = await fetch(url, {
+    headers: { "User-Agent": "DPX-Intelligence/2.0", Accept: "application/json" },
+    signal: AbortSignal.timeout(4500),
+  });
+  if (!resp.ok) throw new Error(`Coinbase ${resp.status}`);
+  const rows = (await resp.json()) as any[];
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error("Empty Coinbase response");
+
+  // Coinbase returns [timestamp_sec, low, high, open, close, volume] newest first
+  const bars: OHLCVBar[] = rows.map((r) => {
+    const time = Number(r[0]) * 1000;
+    return {
+      time,
+      date: formatBarDate(time, tf),
+      open: Number(r[3]),
+      high: Number(r[2]),
+      low: Number(r[1]),
+      close: Number(r[4]),
+      volume: Number(r[5] ?? 0),
+    };
+  });
+  const sorted = dedupeSortBars(bars);
+  if (sorted.length === 0) throw new Error("No valid Coinbase bars");
+  return {
+    source: cfg.bucketMs ? "Coinbase Exchange (aggregated)" : "Coinbase Exchange",
+    bars: cfg.bucketMs ? aggregateBarsToBucket(sorted, cfg.bucketMs, tf).bars : sorted,
+  };
+}
+
 async function fetchGateKlines(
   pair: string,
   tf: Timeframe,
   limit: number
 ): Promise<{ source: string; bars: OHLCVBar[] }> {
   const intervalMap: Record<Timeframe, string> = {
+    "1m": "1m",
+    "3m": "1m",
     "5m": "5m",
     "15m": "15m",
     "30m": "30m",
@@ -736,7 +942,8 @@ async function fetchGateKlines(
     "1w": "7d",
     "1M": "30d",
   };
-  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${encodeURIComponent(pair)}&interval=${intervalMap[tf]}&limit=${Math.min(limit, 1000)}`;
+  const fetchLimit = tf === "3m" ? Math.min(limit * 3, 1000) : Math.min(limit, 1000);
+  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${encodeURIComponent(pair)}&interval=${intervalMap[tf]}&limit=${fetchLimit}`;
   const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
   if (!resp.ok) throw new Error(`Gate.io ${resp.status}`);
   const rows = (await resp.json()) as any[];
@@ -755,7 +962,11 @@ async function fetchGateKlines(
       volume: Number(r[6] ?? r[1] ?? 0),
     };
   });
-  return { source: "Gate.io", bars: dedupeSortBars(bars) };
+  const sorted = dedupeSortBars(bars);
+  return {
+    source: "Gate.io",
+    bars: tf === "3m" ? aggregateBarsToBucket(sorted, 3 * 60_000, "3m").bars : sorted,
+  };
 }
 
 export function aggregateHourlyTo4hWithMeta(hourly: OHLCVBar[]): {
@@ -792,7 +1003,6 @@ export function aggregateHourlyTo4hWithMeta(hourly: OHLCVBar[]): {
   const sortedEntries = Array.from(buckets.values()).sort((a, b) => a.bar.time - b.bar.time);
   let incompleteBuckets = 0;
   for (let i = 0; i < sortedEntries.length; i++) {
-    // Allow only the actively forming tail candle to have < 4 hourly constituent bars without penalty
     if (i < sortedEntries.length - 1 && sortedEntries[i].count < 4) {
       incompleteBuckets += 1;
     }
@@ -820,7 +1030,9 @@ async function fetchYahooKlines(
   incompleteAggregatedBars?: number;
 }> {
   const extended = limit > 350;
-  const configMap: Record<Timeframe, { interval: string; range: string; aggregate4h?: boolean }> = {
+  const configMap: Record<Timeframe, { interval: string; range: string; aggregate4h?: boolean; aggregate3m?: boolean }> = {
+    "1m": { interval: "1m", range: "1d" },
+    "3m": { interval: "1m", range: "2d", aggregate3m: true },
     "5m": { interval: "5m", range: extended ? "1mo" : "5d" },
     "15m": { interval: "15m", range: extended ? "1mo" : "1mo" },
     "30m": { interval: "30m", range: extended ? "1mo" : "1mo" },
@@ -875,6 +1087,15 @@ async function fetchYahooKlines(
       const marketTimeMs = Number.isFinite(Number(meta.regularMarketTime))
         ? Number(meta.regularMarketTime) * 1000
         : undefined;
+      if (cfg.aggregate3m) {
+        const agg = aggregateBarsToBucket(bars, 3 * 60_000, "3m");
+        return {
+          source: "Yahoo Finance (1m->3m aggregated)",
+          bars: agg.bars,
+          marketTimeMs,
+          regularMarketPrice,
+        };
+      }
       if (cfg.aggregate4h) {
         const agg = aggregateHourlyTo4hWithMeta(bars);
         return {
@@ -911,6 +1132,8 @@ async function fetchOandaKlines(
   if (!apiKey) throw new Error("OANDA_API_KEY not configured");
 
   const granMap: Record<Timeframe, string> = {
+    "1m": "M1",
+    "3m": "M1",
     "5m": "M5",
     "15m": "M15",
     "30m": "M30",
@@ -920,7 +1143,7 @@ async function fetchOandaKlines(
     "1w": "W",
     "1M": "M",
   };
-  const count = Math.min(Math.max(limit, 10), 2000);
+  const count = Math.min(Math.max(tf === "3m" ? limit * 3 : limit, 10), 2000);
   const url = `${getOandaBaseUrl()}/v3/instruments/${encodeURIComponent(oandaInstrument)}/candles?granularity=${granMap[tf]}&count=${count}&price=M`;
   const resp = await fetch(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -944,7 +1167,10 @@ async function fetchOandaKlines(
     });
   const sorted = dedupeSortBars(bars);
   if (sorted.length === 0) throw new Error("Empty OANDA candle response");
-  return { source: "OANDA v20 Live", bars: sorted };
+  return {
+    source: "OANDA v20 Live",
+    bars: tf === "3m" ? aggregateBarsToBucket(sorted, 3 * 60_000, "3m").bars : sorted,
+  };
 }
 
 async function fetchTwelveDataKlines(
@@ -956,6 +1182,8 @@ async function fetchTwelveDataKlines(
   if (!apiKey) throw new Error("TWELVEDATA_API_KEY not configured");
 
   const intervalMap: Record<Timeframe, string> = {
+    "1m": "1min",
+    "3m": "1min",
     "5m": "5min",
     "15m": "15min",
     "30m": "30min",
@@ -965,7 +1193,7 @@ async function fetchTwelveDataKlines(
     "1w": "1week",
     "1M": "1month",
   };
-  const outputsize = Math.min(Math.max(limit, 10), 1500);
+  const outputsize = Math.min(Math.max(tf === "3m" ? limit * 3 : limit, 10), 1500);
   const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(twelveSymbol)}&interval=${intervalMap[tf]}&outputsize=${outputsize}&apikey=${encodeURIComponent(apiKey)}`;
   const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
   if (!resp.ok) throw new Error(`TwelveData ${resp.status}`);
@@ -992,7 +1220,10 @@ async function fetchTwelveDataKlines(
     });
   const sorted = dedupeSortBars(bars);
   if (sorted.length === 0) throw new Error("Empty TwelveData bars");
-  return { source: "TwelveData Live", bars: sorted };
+  return {
+    source: "TwelveData Live",
+    bars: tf === "3m" ? aggregateBarsToBucket(sorted, 3 * 60_000, "3m").bars : sorted,
+  };
 }
 
 async function fetchFinnhubKlines(
@@ -1005,6 +1236,8 @@ async function fetchFinnhubKlines(
   if (!apiKey) throw new Error("FINNHUB_API_KEY not configured");
 
   const resMap: Record<Timeframe, { res: string; secPerBar: number }> = {
+    "1m": { res: "1", secPerBar: 60 },
+    "3m": { res: "1", secPerBar: 60 },
     "5m": { res: "5", secPerBar: 300 },
     "15m": { res: "15", secPerBar: 900 },
     "30m": { res: "30", secPerBar: 1800 },
@@ -1015,7 +1248,7 @@ async function fetchFinnhubKlines(
     "1M": { res: "M", secPerBar: 2592000 },
   };
   const cfg = resMap[tf];
-  const barMult = tf === "4h" ? 4 : 1;
+  const barMult = tf === "4h" ? 4 : tf === "3m" ? 3 : 1;
   const toSec = Math.floor(Date.now() / 1000);
   const fromSec = toSec - cfg.secPerBar * Math.min(limit * barMult + 20, 1800);
   const endpoint =
@@ -1048,8 +1281,510 @@ async function fetchFinnhubKlines(
   if (sorted.length === 0) throw new Error("Empty Finnhub bars");
   return {
     source: "Finnhub Live",
-    bars: tf === "4h" ? aggregateHourlyTo4h(sorted) : sorted,
+    bars:
+      tf === "4h"
+        ? aggregateHourlyTo4h(sorted)
+        : tf === "3m"
+          ? aggregateBarsToBucket(sorted, 3 * 60_000, "3m").bars
+          : sorted,
   };
+}
+
+// --- Provider Telemetry & Exchange Rate-Limit Queue ---
+interface ProviderTelemetryMutable {
+  requests: number;
+  successes: number;
+  failures: number;
+  totalLatencyMs: number;
+  lastLatencyMs: number | null;
+  lastError: string | null;
+  lastUsedAt: string | null;
+  nextAllowedAtMs: number;
+}
+
+const providerTelemetryMap = new Map<Exclude<PreferredExchange, "auto">, ProviderTelemetryMutable>();
+const ALL_MARKET_PROVIDERS: Array<Exclude<PreferredExchange, "auto">> = [
+  "binance",
+  "bybit",
+  "okx",
+  "coinbase",
+  "gate",
+  "oanda",
+  "finnhub",
+  "twelvedata",
+  "yahoo",
+];
+
+function getProviderTelemetry(provider: Exclude<PreferredExchange, "auto">): ProviderTelemetryMutable {
+  let row = providerTelemetryMap.get(provider);
+  if (!row) {
+    row = {
+      requests: 0,
+      successes: 0,
+      failures: 0,
+      totalLatencyMs: 0,
+      lastLatencyMs: null,
+      lastError: null,
+      lastUsedAt: null,
+      nextAllowedAtMs: 0,
+    };
+    providerTelemetryMap.set(provider, row);
+  }
+  return row;
+}
+
+async function runWithProviderTelemetry<T>(
+  provider: Exclude<PreferredExchange, "auto">,
+  fn: () => Promise<T>
+): Promise<T> {
+  const row = getProviderTelemetry(provider);
+  const minSpacingMs =
+    provider === "yahoo" || provider === "twelvedata" || provider === "finnhub" ? 180 : 90;
+  const now = Date.now();
+  if (row.nextAllowedAtMs > now) {
+    const waitMs = Math.min(400, row.nextAllowedAtMs - now);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  row.nextAllowedAtMs = Date.now() + minSpacingMs;
+  row.requests += 1;
+  row.lastUsedAt = new Date().toISOString();
+  const started = Date.now();
+  try {
+    const res = await fn();
+    const latency = Math.max(1, Date.now() - started);
+    row.successes += 1;
+    row.totalLatencyMs += latency;
+    row.lastLatencyMs = latency;
+    row.lastError = null;
+    return res;
+  } catch (err) {
+    const latency = Math.max(1, Date.now() - started);
+    row.failures += 1;
+    row.totalLatencyMs += latency;
+    row.lastLatencyMs = latency;
+    row.lastError = err instanceof Error ? err.message : String(err);
+    throw err;
+  }
+}
+
+export function getMarketDataProviderHealth(): ProviderHealthEntry[] {
+  const hasOanda = Boolean((process.env.OANDA_API_KEY || "").trim());
+  const hasFinnhub = Boolean((process.env.FINNHUB_API_KEY || "").trim());
+  const hasTwelveData = Boolean((process.env.TWELVEDATA_API_KEY || "").trim());
+
+  return ALL_MARKET_PROVIDERS.map((provider) => {
+    const row = getProviderTelemetry(provider);
+    const configured =
+      provider === "oanda"
+        ? hasOanda
+        : provider === "finnhub"
+          ? hasFinnhub
+          : provider === "twelvedata"
+            ? hasTwelveData
+            : true;
+    const successRatePct =
+      row.requests > 0 ? Math.round((row.successes / row.requests) * 100) : 100;
+    const avgLatencyMs = row.requests > 0 ? Math.round(row.totalLatencyMs / row.requests) : 0;
+    const status: ProviderHealthEntry["status"] = !configured
+      ? "unconfigured"
+      : row.requests > 0 && successRatePct < 60
+        ? "degraded"
+        : "healthy";
+    return {
+      provider,
+      requests: row.requests,
+      successes: row.successes,
+      failures: row.failures,
+      successRatePct,
+      avgLatencyMs,
+      lastLatencyMs: row.lastLatencyMs,
+      lastError: row.lastError,
+      lastUsedAt: row.lastUsedAt,
+      configured,
+      status,
+    };
+  });
+}
+
+// --- Session Awareness, Tick/Pip Metadata, Gap & Price Anomaly Detectors ---
+export function getInstrumentMarketMetadata(
+  rawSymbol: string,
+  referenceDate = new Date()
+): InstrumentMarketMetadata {
+  const inst = normalizeSymbol(rawSymbol);
+  const utcDay = referenceDate.getUTCDay(); // 0=Sun..6=Sat
+  const utcHour = referenceDate.getUTCHours() + referenceDate.getUTCMinutes() / 60;
+
+  let pipSize = 0.01;
+  let tickSize = 0.01;
+  let priceDecimals = 2;
+
+  if (inst.assetClass === "forex") {
+    const isJpy = inst.display.includes("JPY");
+    pipSize = isJpy ? 0.01 : 0.0001;
+    tickSize = isJpy ? 0.001 : 0.00001;
+    priceDecimals = isJpy ? 3 : 5;
+  } else if (inst.assetClass === "commodity") {
+    if (inst.display === "XAUUSD") {
+      pipSize = 0.1;
+      tickSize = 0.01;
+      priceDecimals = 2;
+    } else if (inst.display === "XAGUSD") {
+      pipSize = 0.01;
+      tickSize = 0.001;
+      priceDecimals = 3;
+    } else {
+      pipSize = 0.01;
+      tickSize = 0.01;
+      priceDecimals = 2;
+    }
+  } else if (inst.assetClass === "index" || inst.assetClass === "bond") {
+    pipSize = 1;
+    tickSize = inst.assetClass === "bond" ? 0.001 : 0.1;
+    priceDecimals = inst.assetClass === "bond" ? 3 : 2;
+  } else if (inst.assetClass === "crypto") {
+    pipSize = 0.01;
+    tickSize = 0.01;
+    priceDecimals = 2;
+  }
+
+  if (inst.assetClass === "crypto") {
+    return {
+      display: inst.display,
+      assetClass: inst.assetClass,
+      pipSize,
+      tickSize,
+      priceDecimals,
+      tradingSession: "24/7 Continuous Spot & Perpetuals",
+      isSessionLikelyOpen: true,
+      weekendClosed: false,
+      sessionNote: "Crypto market trades 24/7 continuously.",
+    };
+  }
+
+  // Traditional FX / Indices / Commodities / Bonds close Fri ~22:00 UTC until Sun ~22:00 UTC
+  const weekendClosed =
+    (utcDay === 5 && utcHour >= 22) ||
+    utcDay === 6 ||
+    (utcDay === 0 && utcHour < 22);
+
+  let tradingSession = "Off-Peak Rollover";
+  if (weekendClosed) {
+    tradingSession = "Weekend Market Closure";
+  } else if (utcHour >= 0 && utcHour < 7) {
+    tradingSession = "Tokyo / Asian Session";
+  } else if (utcHour >= 7 && utcHour < 12) {
+    tradingSession = "London Session";
+  } else if (utcHour >= 12 && utcHour < 16) {
+    tradingSession = "London–New York Overlap";
+  } else if (utcHour >= 16 && utcHour < 21) {
+    tradingSession = "New York Afternoon";
+  }
+
+  return {
+    display: inst.display,
+    assetClass: inst.assetClass,
+    pipSize,
+    tickSize,
+    priceDecimals,
+    tradingSession,
+    isSessionLikelyOpen: !weekendClosed,
+    weekendClosed,
+    sessionNote: weekendClosed
+      ? `${inst.display} (${inst.assetClass}) is currently in weekend closure (last Friday settlement price).`
+      : `${inst.display} active during ${tradingSession} (UTC ${Math.floor(utcHour)}:00).`,
+  };
+}
+
+export function timeframeIntervalMs(tf: Timeframe): number {
+  switch (tf) {
+    case "1m":
+      return 60_000;
+    case "3m":
+      return 3 * 60_000;
+    case "5m":
+      return 5 * 60_000;
+    case "15m":
+      return 15 * 60_000;
+    case "30m":
+      return 30 * 60_000;
+    case "1h":
+      return 3_600_000;
+    case "4h":
+      return 4 * 3_600_000;
+    case "1d":
+      return 24 * 3_600_000;
+    case "1w":
+      return 7 * 24 * 3_600_000;
+    case "1M":
+      return 30 * 24 * 3_600_000;
+  }
+}
+
+export function detectMissingCandleGaps(
+  bars: OHLCVBar[],
+  tf: Timeframe,
+  assetClass: NormalizedInstrument["assetClass"] = "crypto"
+): number {
+  if (bars.length < 3) return 0;
+  const expectedMs = timeframeIntervalMs(tf);
+  const lookback = bars.slice(-Math.min(bars.length, 60));
+  let gapCount = 0;
+
+  for (let i = 1; i < lookback.length; i++) {
+    const dt = lookback[i].time - lookback[i - 1].time;
+    if (dt <= expectedMs * 1.75) continue;
+
+    // For non-crypto intraday markets, skip legitimate Fri->Sun weekend or overnight session breaks
+    if (assetClass !== "crypto" && tf !== "1w" && tf !== "1M") {
+      const prevDay = new Date(lookback[i - 1].time).getUTCDay();
+      const curDay = new Date(lookback[i].time).getUTCDay();
+      const spansWeekend = (prevDay === 5 || prevDay === 6) && (curDay === 0 || curDay === 1) && dt <= 60 * 3_600_000;
+      const overnightEquityOrBond =
+        (assetClass === "equity" || assetClass === "index" || assetClass === "bond") && dt <= 18 * 3_600_000;
+      if (spansWeekend || overnightEquityOrBond) continue;
+    }
+
+    gapCount += 1;
+  }
+  return gapCount;
+}
+
+export function detectPriceSpikeAnomalies(
+  bars: OHLCVBar[],
+  assetClass: NormalizedInstrument["assetClass"] = "crypto"
+): number {
+  if (bars.length < 10) return 0;
+  const recent = bars.slice(-Math.min(bars.length, 60));
+  const maxBarMovePct = assetClass === "crypto" ? 28 : 14;
+  let anomalyCount = 0;
+  for (let i = 1; i < recent.length; i++) {
+    const prevClose = recent[i - 1].close;
+    if (prevClose <= 0) continue;
+    const closeMovePct = Math.abs((recent[i].close - prevClose) / prevClose) * 100;
+    const rangePct = ((recent[i].high - recent[i].low) / prevClose) * 100;
+    if (closeMovePct > maxBarMovePct || rangePct > maxBarMovePct * 1.4) {
+      anomalyCount += 1;
+    }
+  }
+  return anomalyCount;
+}
+
+const spotCheckCache = new Map<string, { expiresAt: number; data: CrossProviderCheckResult }>();
+
+export async function compareCrossProviderPrice(
+  rawSymbol: string,
+  primaryPrice: number,
+  primaryProvider: string
+): Promise<CrossProviderCheckResult> {
+  const inst = normalizeSymbol(rawSymbol);
+  const cacheKey = `${inst.display}::${primaryProvider}`;
+  const cached = spotCheckCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() && primaryPrice > 0) {
+    const div =
+      cached.data.secondaryPrice && cached.data.secondaryPrice > 0
+        ? Number((Math.abs(primaryPrice - cached.data.secondaryPrice) / primaryPrice * 100).toFixed(3))
+        : cached.data.divergencePct;
+    return { ...cached.data, primaryPrice, divergencePct: div };
+  }
+
+  let secondaryProvider: string | null = null;
+  let secondaryPrice: number | null = null;
+
+  const isPrimary = (name: string) => primaryProvider.toLowerCase().includes(name);
+
+  if (inst.assetClass === "crypto") {
+    const candidates: Array<() => Promise<{ provider: string; price: number } | null>> = [];
+    if (!isPrimary("bybit") && inst.bybitSymbol) {
+      candidates.push(async () => {
+        const r = await runWithProviderTelemetry("bybit", async () => {
+          const resp = await fetch(
+            `https://api.bybit.com/v5/market/tickers?category=spot&symbol=${encodeURIComponent(inst.bybitSymbol!)}`,
+            { signal: AbortSignal.timeout(3000) }
+          );
+          if (!resp.ok) throw new Error(`Bybit ticker ${resp.status}`);
+          return resp.json() as Promise<any>;
+        });
+        const p = Number(r?.result?.list?.[0]?.lastPrice);
+        return Number.isFinite(p) && p > 0 ? { provider: "Bybit Spot", price: p } : null;
+      });
+    }
+    if (!isPrimary("okx") && inst.okxInstId) {
+      candidates.push(async () => {
+        const r = await runWithProviderTelemetry("okx", async () => {
+          const resp = await fetch(
+            `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(inst.okxInstId!)}`,
+            { signal: AbortSignal.timeout(3000) }
+          );
+          if (!resp.ok) throw new Error(`OKX ticker ${resp.status}`);
+          return resp.json() as Promise<any>;
+        });
+        const p = Number(r?.data?.[0]?.last);
+        return Number.isFinite(p) && p > 0 ? { provider: "OKX", price: p } : null;
+      });
+    }
+    if (!isPrimary("coinbase") && inst.coinbasePair) {
+      candidates.push(async () => {
+        const r = await runWithProviderTelemetry("coinbase", async () => {
+          const resp = await fetch(
+            `https://api.exchange.coinbase.com/products/${encodeURIComponent(inst.coinbasePair!)}/ticker`,
+            { headers: { "User-Agent": "DPX-Intelligence/2.0" }, signal: AbortSignal.timeout(3000) }
+          );
+          if (!resp.ok) throw new Error(`Coinbase ticker ${resp.status}`);
+          return resp.json() as Promise<any>;
+        });
+        const p = Number(r?.price);
+        return Number.isFinite(p) && p > 0 ? { provider: "Coinbase Exchange", price: p } : null;
+      });
+    }
+
+    for (const runCheck of candidates) {
+      try {
+        const hit = await runCheck();
+        if (hit) {
+          secondaryProvider = hit.provider;
+          secondaryPrice = hit.price;
+          break;
+        }
+      } catch {
+        // try next secondary venue
+      }
+    }
+  } else if (!isPrimary("yahoo")) {
+    try {
+      const y = await runWithProviderTelemetry("yahoo", () => fetchYahooKlines(inst.yahooSymbol, "15m", 10));
+      const p = y.regularMarketPrice ?? y.bars[y.bars.length - 1]?.close;
+      if (Number.isFinite(p) && p > 0) {
+        secondaryProvider = "Yahoo Finance";
+        secondaryPrice = p;
+      }
+    } catch {
+      // unavailable
+    }
+  }
+
+  let out: CrossProviderCheckResult;
+  if (secondaryPrice !== null && secondaryProvider && primaryPrice > 0) {
+    const divPct = Number(((Math.abs(primaryPrice - secondaryPrice) / primaryPrice) * 100).toFixed(3));
+    const maxAligned = inst.assetClass === "crypto" ? 0.8 : 0.4;
+    const maxMinor = inst.assetClass === "crypto" ? 2.5 : 1.5;
+    const status: CrossProviderCheckResult["status"] =
+      divPct <= maxAligned ? "aligned" : divPct <= maxMinor ? "minor_drift" : "divergent";
+    out = {
+      primaryProvider,
+      secondaryProvider,
+      primaryPrice,
+      secondaryPrice,
+      divergencePct: divPct,
+      status,
+      note: `${primaryProvider} (${primaryPrice}) vs ${secondaryProvider} (${secondaryPrice}): ${divPct}% spread (${status}).`,
+    };
+  } else {
+    out = {
+      primaryProvider,
+      secondaryProvider: null,
+      primaryPrice,
+      secondaryPrice: null,
+      divergencePct: null,
+      status: "unavailable",
+      note: "Secondary cross-provider quote unavailable at check time.",
+    };
+  }
+
+  spotCheckCache.set(cacheKey, { expiresAt: Date.now() + 20_000, data: out });
+  return out;
+}
+
+// --- Dynamic Liquid Crypto Pair Discovery ---
+const CORE_CRYPTO_PAIRS = [
+  "BTCUSDT",
+  "ETHUSDT",
+  "SOLUSDT",
+  "BNBUSDT",
+  "XRPUSDT",
+  "ADAUSDT",
+  "AVAXUSDT",
+  "LINKUSDT",
+  "DOGEUSDT",
+  "SUIUSDT",
+  "DOTUSDT",
+  "LTCUSDT",
+];
+
+const STABLE_OR_LEVERAGED_RE =
+  /^(USDC|FDUSD|TUSD|BUSD|USDP|DAI|USDE|EUR|AEUR|EURI|GBP|PAXG)|(?:UP|DOWN|BULL|BEAR|3L|3S|5L|5S)USDT$/;
+
+let cryptoDiscoveryCache: { expiresAt: number; pairs: string[]; source: string } | null = null;
+
+export async function discoverLiquidCryptoPairs(limit = 16): Promise<{
+  pairs: string[];
+  source: string;
+}> {
+  if (cryptoDiscoveryCache && cryptoDiscoveryCache.expiresAt > Date.now()) {
+    return { pairs: cryptoDiscoveryCache.pairs.slice(0, limit), source: cryptoDiscoveryCache.source };
+  }
+
+  const collected: Array<{ symbol: string; quoteVol: number }> = [];
+  let source = "Core Liquid Fallback";
+
+  try {
+    const rows = await runWithProviderTelemetry("binance", async () => {
+      const resp = await fetch("https://data-api.binance.vision/api/v3/ticker/24hr", {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!resp.ok) throw new Error(`Binance ticker/24hr ${resp.status}`);
+      return (await resp.json()) as any[];
+    });
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const sym = String(r?.symbol || "").toUpperCase();
+        const qVol = Number(r?.quoteVolume || 0);
+        if (!sym.endsWith("USDT")) continue;
+        if (STABLE_OR_LEVERAGED_RE.test(sym)) continue;
+        if (qVol >= 15_000_000) {
+          collected.push({ symbol: sym, quoteVol: qVol });
+        }
+      }
+      source = "Binance Live 24h Discovery";
+    }
+  } catch {
+    // fallback to Bybit tickers
+    try {
+      const json = await runWithProviderTelemetry("bybit", async () => {
+        const resp = await fetch("https://api.bybit.com/v5/market/tickers?category=spot", {
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!resp.ok) throw new Error(`Bybit tickers ${resp.status}`);
+        return (await resp.json()) as any;
+      });
+      const list = json?.result?.list ?? [];
+      for (const r of list) {
+        const sym = String(r?.symbol || "").toUpperCase();
+        const qVol = Number(r?.turnover24h || 0);
+        if (!sym.endsWith("USDT") || STABLE_OR_LEVERAGED_RE.test(sym)) continue;
+        if (qVol >= 10_000_000) {
+          collected.push({ symbol: sym, quoteVol: qVol });
+        }
+      }
+      source = "Bybit Live 24h Discovery";
+    } catch {
+      // use core liquid fallback
+    }
+  }
+
+  collected.sort((a, b) => b.quoteVol - a.quoteVol);
+  const discovered = collected.map((c) => c.symbol);
+  const merged = Array.from(new Set([...CORE_CRYPTO_PAIRS.slice(0, 5), ...discovered, ...CORE_CRYPTO_PAIRS])).slice(
+    0,
+    Math.max(limit, 24)
+  );
+
+  cryptoDiscoveryCache = {
+    expiresAt: Date.now() + 5 * 60_000,
+    pairs: merged,
+    source,
+  };
+  return { pairs: merged.slice(0, limit), source };
 }
 
 export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSupport {
@@ -1059,7 +1794,7 @@ export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSu
   const hasTwelveData = Boolean((process.env.TWELVEDATA_API_KEY || "").trim());
 
   if (inst.assetClass === "crypto") {
-    const providers: Array<Exclude<PreferredExchange, "auto">> = ["binance", "bybit", "okx", "gate"];
+    const providers: Array<Exclude<PreferredExchange, "auto">> = ["binance", "bybit", "okx", "coinbase", "gate"];
     if (hasTwelveData && inst.twelveDataSymbol) providers.push("twelvedata");
     providers.push("yahoo");
     return {
@@ -1068,7 +1803,7 @@ export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSu
       supportedProviders: providers,
       recommendedProvider: "binance",
       wsSupported: true,
-      reason: "Crypto spot & perpetual derivatives supported via Binance/Bybit WebSocket & REST.",
+      reason: "Crypto spot & perpetual derivatives supported via Binance/Bybit/OKX/Coinbase live feeds.",
     };
   }
 
@@ -1133,35 +1868,42 @@ export async function fetchMarketOHLCV(
   if (
     preferredExchange !== "auto" &&
     instrument.assetClass !== "crypto" &&
-    ["binance", "bybit", "okx", "gate"].includes(preferredExchange)
+    ["binance", "bybit", "okx", "coinbase", "gate"].includes(preferredExchange)
   ) {
     providerWarning = `${preferredExchange.toUpperCase()} does not cover ${instrument.display} (${instrument.assetClass}). Routed automatically to ${getProviderSupportForSymbol(rawSymbol).recommendedProvider.toUpperCase()}.`;
   }
 
   const tryProvider = async (provider: Exclude<PreferredExchange, "auto">) => {
     if (provider === "binance" && instrument.binanceSymbol) {
-      return await fetchBinanceKlines(instrument.binanceSymbol, tf, limit);
+      return await runWithProviderTelemetry("binance", () => fetchBinanceKlines(instrument.binanceSymbol!, tf, limit));
     }
     if (provider === "okx" && instrument.okxInstId) {
-      return await fetchOkxKlines(instrument.okxInstId, tf, limit);
+      return await runWithProviderTelemetry("okx", () => fetchOkxKlines(instrument.okxInstId!, tf, limit));
     }
     if (provider === "bybit" && instrument.bybitSymbol) {
-      return await fetchBybitKlines(instrument.bybitSymbol, tf, limit);
+      return await runWithProviderTelemetry("bybit", () => fetchBybitKlines(instrument.bybitSymbol!, tf, limit));
+    }
+    if (provider === "coinbase" && instrument.coinbasePair) {
+      return await runWithProviderTelemetry("coinbase", () => fetchCoinbaseKlines(instrument.coinbasePair!, tf, limit));
     }
     if (provider === "gate" && instrument.gatePair) {
-      return await fetchGateKlines(instrument.gatePair, tf, limit);
+      return await runWithProviderTelemetry("gate", () => fetchGateKlines(instrument.gatePair!, tf, limit));
     }
     if (provider === "oanda" && instrument.oandaInstrument && (process.env.OANDA_API_KEY || "").trim()) {
-      return await fetchOandaKlines(instrument.oandaInstrument, tf, limit);
+      return await runWithProviderTelemetry("oanda", () => fetchOandaKlines(instrument.oandaInstrument!, tf, limit));
     }
     if (provider === "finnhub" && instrument.finnhubSymbol && (process.env.FINNHUB_API_KEY || "").trim()) {
-      return await fetchFinnhubKlines(instrument.finnhubSymbol, tf, limit, instrument.assetClass);
+      return await runWithProviderTelemetry("finnhub", () =>
+        fetchFinnhubKlines(instrument.finnhubSymbol!, tf, limit, instrument.assetClass)
+      );
     }
     if (provider === "twelvedata" && instrument.twelveDataSymbol && (process.env.TWELVEDATA_API_KEY || "").trim()) {
-      return await fetchTwelveDataKlines(instrument.twelveDataSymbol, tf, limit);
+      return await runWithProviderTelemetry("twelvedata", () =>
+        fetchTwelveDataKlines(instrument.twelveDataSymbol!, tf, limit)
+      );
     }
     if (provider === "yahoo") {
-      return await fetchYahooKlines(instrument.yahooSymbol, tf, limit);
+      return await runWithProviderTelemetry("yahoo", () => fetchYahooKlines(instrument.yahooSymbol, tf, limit));
     }
     return null;
   };
@@ -1174,9 +1916,9 @@ export async function fetchMarketOHLCV(
 
   const order: Array<Exclude<PreferredExchange, "auto">> =
     preferredExchange !== "auto"
-      ? [preferredExchange, "binance", "bybit", "okx", "gate", ...configuredNonCrypto]
+      ? [preferredExchange, "binance", "bybit", "okx", "coinbase", "gate", ...configuredNonCrypto]
       : instrument.assetClass === "crypto"
-        ? ["binance", "bybit", "okx", "gate", "yahoo"]
+        ? ["binance", "bybit", "okx", "coinbase", "gate", "yahoo"]
         : configuredNonCrypto;
 
   const tried = new Set<string>();
@@ -1202,10 +1944,16 @@ export async function fetchMarketOHLCV(
 
   const trimmed = dedupeSortBars(res.bars).slice(-limit);
   const incompleteAggregatedBars = Number((res as any).incompleteAggregatedBars || 0);
+  const missingCandleGaps = detectMissingCandleGaps(trimmed, tf, instrument.assetClass);
+  const priceSpikeAnomalies = detectPriceSpikeAnomalies(trimmed, instrument.assetClass);
+  const marketMeta = getInstrumentMarketMetadata(instrument.display);
+
   const isYahoo = res.source.toLowerCase().includes("yahoo");
   const yahooFresh = Boolean(isYahoo && res.marketTimeMs && Date.now() - res.marketTimeMs < 120_000);
   const lastBarMs = trimmed[trimmed.length - 1]?.time ?? 0;
   const maxStaleByTfMs: Record<Timeframe, number> = {
+    "1m": 30 * 60_000,
+    "3m": 45 * 60_000,
     "5m": 60 * 60_000,
     "15m": 2 * 3_600_000,
     "30m": 4 * 3_600_000,
@@ -1226,7 +1974,10 @@ export async function fetchMarketOHLCV(
       : "live_rest";
   const combinedWarning = [
     providerWarning,
+    marketMeta.weekendClosed ? marketMeta.sessionNote : undefined,
     isStale ? `Latest ${tf.toUpperCase()} candle is stale (${Math.round(barAgeMs / 60_000)}m old).` : undefined,
+    missingCandleGaps > 0 ? `${missingCandleGaps} missing-candle timestamp gap(s) detected.` : undefined,
+    priceSpikeAnomalies > 0 ? `${priceSpikeAnomalies} extreme price-spike candle(s) detected.` : undefined,
     incompleteAggregatedBars > 0
       ? `${incompleteAggregatedBars} historical 4H buckets had fewer than 4 constituent 1H candles.`
       : undefined,
@@ -1247,6 +1998,10 @@ export async function fetchMarketOHLCV(
       lastUpdatedAt: new Date().toISOString(),
       wsSupported: support.wsSupported,
       incompleteAggregatedBars,
+      missingCandleGaps,
+      priceSpikeAnomalies,
+      sessionOpen: marketMeta.isSessionLikelyOpen,
+      sessionNote: marketMeta.sessionNote,
       warning: combinedWarning || undefined,
     },
   };

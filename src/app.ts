@@ -4,6 +4,7 @@ import cors from "cors";
 import express, { Express, NextFunction, Request, Response } from "express";
 
 import { alphaRouter } from "./routes/alpha.js";
+import { intelligenceRouter } from "./routes/intelligence.js";
 import { marketIntelligenceRouter } from "./routes/marketIntelligence.js";
 import { optionsRouter } from "./routes/options.js";
 import { platformRouter } from "./routes/platform.js";
@@ -184,6 +185,7 @@ const VALID_EXCHANGES = new Set<PreferredExchange>([
   "binance",
   "okx",
   "bybit",
+  "coinbase",
   "gate",
   "oanda",
   "finnhub",
@@ -2812,6 +2814,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   // --- DPX Financial Education & Community Platform Router ---
   app.use(platformRouter);
   app.use(marketIntelligenceRouter);
+  app.use(intelligenceRouter);
 
   // --- Existing Vibe-Trading Core Routers ---
   app.use(systemRouter);

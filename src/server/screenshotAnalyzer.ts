@@ -836,9 +836,9 @@ Examine the chart screenshot and output the structured technical + fundamental r
           `FIRM NO TRADE: Directional score ${rawConfidence}/100 (below strict 80–100 threshold).`
         );
       }
-      if (qualification.setupQuality < 75) {
+      if (qualification.setupQuality < 80) {
         extraRejectReasons.push(
-          `FIRM NO TRADE: Setup quality ${qualification.setupQuality}/100 (below strict 75/100 threshold).`
+          `FIRM NO TRADE: Setup quality ${qualification.setupQuality}/100 (below strict 80/100 threshold).`
         );
       }
       if (riskRewardRatio === null || riskRewardRatio < 2.0) {
@@ -890,17 +890,21 @@ Examine the chart screenshot and output the structured technical + fundamental r
     action === "NO TRADE"
       ? "No Active Trade — Stand Aside"
       : String(vision.estimatedDuration || "").trim() ||
-        (resolvedTf === "5m"
-          ? "10–30 minutes (short-term scalp)"
-          : resolvedTf === "15m"
-            ? "15–45 minutes (up to 1.5 hours max)"
-            : resolvedTf === "30m"
-              ? "30 minutes – 2.5 hours"
-              : resolvedTf === "1h"
-                ? "1–4 hours max"
-                : resolvedTf === "4h" && !isLongTermSetup
-                  ? "2–4 hours (upper limit for normal setup)"
-                  : "Long-Term Setup · 6–24 hours+");
+        (resolvedTf === "1m"
+          ? "3–12 minutes (micro scalp)"
+          : resolvedTf === "3m"
+            ? "5–20 minutes (short-term scalp)"
+            : resolvedTf === "5m"
+              ? "10–30 minutes (short-term scalp)"
+              : resolvedTf === "15m"
+                ? "15–45 minutes (up to 1.5 hours max)"
+                : resolvedTf === "30m"
+                  ? "30 minutes – 2.5 hours"
+                  : resolvedTf === "1h"
+                    ? "1–4 hours max"
+                    : resolvedTf === "4h" && !isLongTermSetup
+                      ? "2–4 hours (upper limit for normal setup)"
+                      : "Long-Term Setup · 6–24 hours+");
 
   const longTermExplanation = isLongTermSetup
     ? String(vision.longTermExplanation || "").trim() ||
@@ -943,7 +947,7 @@ Examine the chart screenshot and output the structured technical + fundamental r
         ? "no_trade"
         : isLongTermSetup
           ? "long_term_gt_4h"
-          : resolvedTf === "5m" || resolvedTf === "15m"
+          : resolvedTf === "1m" || resolvedTf === "3m" || resolvedTf === "5m" || resolvedTf === "15m"
             ? "scalp_10_30m"
             : "intraday_1_4h",
     isLongTermSetup,

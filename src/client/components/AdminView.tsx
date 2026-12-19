@@ -25,6 +25,7 @@ import {
   Megaphone,
   MessageSquare,
   MessageSquarePlus,
+  Radar,
   Radio,
   RefreshCw,
   Search,
@@ -106,6 +107,7 @@ import {
   ProposedEconomicSignalView,
   PublicationEligibility,
   PublicationTrack,
+  PublicationWorkflowState,
   StreamVideoView,
   TradingMemory,
   UpcomingClassItem,
@@ -114,6 +116,7 @@ import {
   UserRole,
 } from "../types";
 import { IctAnalysisView } from "./IctAnalysisView";
+import { IntelligenceDeskView } from "./IntelligenceDeskView";
 import { MemoryView } from "./MemoryView";
 import { QuantStudioView } from "./QuantStudioView";
 import { ReportsHistoryView } from "./ReportsHistoryView";
@@ -156,6 +159,7 @@ export interface AdminViewProps {
 type AdminModuleTab =
   | "overview"
   | "ai_studio"
+  | "intelligence_desk"
   | "signals"
   | "market_intel"
   | "academy"
@@ -746,6 +750,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
       } else {
         flashNotice("Signal status updated.");
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSignalTransition = async (
+    signalId: string,
+    nextState: PublicationWorkflowState,
+    reason?: string
+  ) => {
+    setError(null);
+    try {
+      await apiRequest<{ signal: AdminSignalRecord }>(
+        `/api/admin/signals/${encodeURIComponent(signalId)}/transition`,
+        "POST",
+        { nextState, reason }
+      );
+      await loadAllAdminData(true);
+      flashNotice(`Signal transitioned to ${nextState}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1647,6 +1670,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       badge: mediaAssets.length + streamVideos.length + adminNotes.length,
     },
     { id: "ai_studio", label: "Private AI Studio", icon: CandlestickChart, execOnly: true },
+    { id: "intelligence_desk", label: "AI Scanner & Intel", icon: Radar, execOnly: true },
     { id: "signals", label: "Signals CMS", icon: Radio, badge: signals.length },
     {
       id: "market_intel",
@@ -2175,6 +2199,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
             />
           )}
         </div>
+      )}
+
+      {/* MODULE 2B: MULTI-MARKET INTELLIGENCE DESK & SCANNER (EXECUTIVE ADMIN ONLY) */}
+      {moduleTab === "intelligence_desk" && isExecutive && (
+        <IntelligenceDeskView
+          onSignalsChanged={() => loadAllAdminData(true)}
+          onFlashNotice={flashNotice}
+          onReportError={(msg) => setError(msg)}
+        />
       )}
 
       {/* MODULE 3: SIGNALS CMS */}
@@ -3034,12 +3067,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           {sig.estimatedDuration ? ` · ${sig.estimatedDuration}` : ""}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {sig.versionNumber && (
+                          <span className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] text-dpx-teal">
+                            v{sig.versionNumber}
+                          </span>
+                        )}
                         <span className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
                           {track.replace("_", " ")}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-dpx-elevated font-mono text-[10px] uppercase">
-                          {sig.status}
+                        <span className="px-2 py-0.5 rounded border border-neutral-300 dark:border-dpx-border font-mono text-[10px] uppercase font-bold">
+                          {sig.workflowState ||
+                            (sig.outcomeStatus === "INVALIDATED" || sig.outcomeStatus === "EXPIRED"
+                              ? sig.outcomeStatus
+                              : sig.status.toUpperCase())}
                         </span>
                         <span className="px-2 py-0.5 rounded bg-dpx-teal/15 text-dpx-teal font-mono text-[10px]">
                           {sig.outcomeStatus}
@@ -3075,7 +3116,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <strong>{sig.dealingZone.proposedZoneLocation || "N/A"}</strong>
                         </span>
                       )}
+                      {sig.snapshotId && (
+                        <span className="text-neutral-400">Snap {sig.snapshotId.slice(0, 12)}</span>
+                      )}
                     </div>
+
+                    {sig.historicalSnapshotFrozen && (
+                      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                        Historical Record Frozen ({sig.historicalSnapshotFrozen.reason || "Snapshot locked"}) · Original Entry {sig.historicalSnapshotFrozen.entryZone}, SL {sig.historicalSnapshotFrozen.stopLoss}, TP1 {sig.historicalSnapshotFrozen.takeProfit1}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 font-mono text-[11px] text-neutral-600 dark:text-neutral-300 tabular-nums">
                       <div>Entry: {sig.entryZone}</div>
@@ -3114,92 +3164,169 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {sig.status !== "published" && (
-                        <button
-                          type="button"
-                          disabled={!canPublishSigApproved}
-                          title={
-                            canPublishSigApproved
-                              ? "Publish as Approved Signal"
-                              : sig.publicationEligibility?.blockedReason ||
-                                `Blocked: ${effStatus} setups cannot publish as Approved Signal`
-                          }
-                          onClick={() =>
-                            void handleSignalQuickPatch(sig.id, { status: "published" })
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          {canPublishSigApproved ? "Publish Approved Signal" : "Signal Publish Blocked"}
-                        </button>
-                      )}
-                      {sig.status === "published" && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSignalQuickPatch(sig.id, { status: "archived" })}
-                          className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
-                        >
-                          Archive
-                        </button>
-                      )}
-                      {(["TP_HIT", "SL_HIT", "INVALIDATED", "CLOSED"] as const).map((out) => (
-                        <button
-                          key={out}
-                          type="button"
-                          onClick={() => void handleSignalQuickPatch(sig.id, { outcomeStatus: out })}
-                          className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[10px] font-mono cursor-pointer hover:border-dpx-teal"
-                        >
-                          Mark {out}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const sigIsCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
-                          setEditingSignalId(sig.id);
-                          setSigSymbol(sig.symbol);
-                          setSigCategory(sig.category);
-                          setSigDirection(sig.direction);
-                          setSigTimeframe(sig.timeframe);
-                          setSigTier(sig.tier);
-                          setSigConfidence(sig.directionalConfidence ?? sig.confidenceScore);
-                          setSigPublicationTrack(
-                            sig.publicationTrack || (sig.status === "draft" ? "private_review" : "approved_signal")
-                          );
-                          setSigAnalysisStatus(sig.analysisStatus);
-                          setSigSetupQuality(sig.setupQuality);
-                          setSigInstitutionalGate(sig.institutionalGate);
-                          setSigDataQuality(sig.dataQuality);
-                          setSigDealingZone(sig.dealingZone);
-                          setSigPublicationEligibility(sig.publicationEligibility);
-                          setSigEntry(sig.entryZone);
-                          setSigSl(sig.stopLoss);
-                          setSigTp1(sig.takeProfit1);
-                          setSigTp2(sig.takeProfit2 || "");
-                          setSigTp3(sig.takeProfit3 || "");
-                          setSigLeverage(sigIsCrypto ? sig.leverage || "" : "");
-                          setSigBreakevenRule(
-                            !sigIsCrypto
-                              ? sig.breakevenRule ||
-                                  buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1)
-                              : ""
-                          );
-                          setSigCapitalPct(sig.capitalAllocationPct || "");
-                          setSigExecutionNote(sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE);
-                          setSigDuration(sig.estimatedDuration || "1–4 hours");
-                          setSigIsLongTerm(Boolean(sig.isLongTermSetup));
-                          setSigRr(sig.riskRewardRatio);
-                          setSigInvalidation(sig.invalidationLevel);
-                          setSigSummary(sig.previewSummary);
-                          setSigContext(sig.marketContext);
-                          setSigEdu(sig.educationalExplanation);
-                          setSigEvidence(sig.ictSmcEvidence.join("\n"));
-                          setSigChartUrl(sig.chartImageUrl || "");
-                        }}
-                        className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
-                      >
-                        Edit
-                      </button>
+                    {(() => {
+                      const wf: PublicationWorkflowState =
+                        sig.workflowState ||
+                        (sig.outcomeStatus === "INVALIDATED"
+                          ? "INVALIDATED"
+                          : sig.outcomeStatus === "EXPIRED"
+                            ? "EXPIRED"
+                            : sig.status === "under_review"
+                              ? "UNDER_REVIEW"
+                              : sig.status === "approved"
+                                ? "APPROVED"
+                                : sig.status === "published"
+                                  ? "PUBLISHED"
+                                  : sig.status === "archived"
+                                    ? "ARCHIVED"
+                                    : "DRAFT");
+                      const isPublishedLocked = wf === "PUBLISHED" || wf === "INVALIDATED" || wf === "EXPIRED";
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {wf === "DRAFT" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSignalTransition(sig.id, "UNDER_REVIEW")}
+                              className="px-2.5 py-1 rounded-lg border border-dpx-teal/50 text-dpx-teal font-semibold cursor-pointer"
+                            >
+                              Send to Review
+                            </button>
+                          )}
+                          {wf === "UNDER_REVIEW" && (
+                            <button
+                              type="button"
+                              disabled={!canPublishSigApproved && track === "approved_signal"}
+                              title={
+                                canPublishSigApproved || track !== "approved_signal"
+                                  ? "Approve setup for publication"
+                                  : sig.publicationEligibility?.blockedReason ||
+                                    `Blocked: ${effStatus} setups cannot be approved`
+                              }
+                              onClick={() => void handleSignalTransition(sig.id, "APPROVED")}
+                              className="px-2.5 py-1 rounded-lg border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              Approve Setup
+                            </button>
+                          )}
+                          {wf === "APPROVED" && (
+                            <button
+                              type="button"
+                              disabled={!canPublishSigApproved && track === "approved_signal"}
+                              title={
+                                canPublishSigApproved || track !== "approved_signal"
+                                  ? "Publish Approved Signal"
+                                  : sig.publicationEligibility?.blockedReason ||
+                                    `Blocked: ${effStatus} setups cannot publish as Approved Signal`
+                              }
+                              onClick={() => void handleSignalTransition(sig.id, "PUBLISHED")}
+                              className="px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              {canPublishSigApproved || track !== "approved_signal"
+                                ? "Publish Signal"
+                                : "Signal Publish Blocked"}
+                            </button>
+                          )}
+                          {wf === "PUBLISHED" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSignalTransition(
+                                    sig.id,
+                                    "INVALIDATED",
+                                    "Marked invalidated by admin"
+                                  )
+                                }
+                                className="px-2 py-1 rounded-lg border border-rose-500/40 text-rose-500 text-[10px] font-mono cursor-pointer"
+                              >
+                                Mark Invalidated
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSignalTransition(
+                                    sig.id,
+                                    "EXPIRED",
+                                    "Marked expired by admin"
+                                  )
+                                }
+                                className="px-2 py-1 rounded-lg border border-amber-500/40 text-amber-500 text-[10px] font-mono cursor-pointer"
+                              >
+                                Mark Expired
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleSignalTransition(sig.id, "ARCHIVED")}
+                                className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer"
+                              >
+                                Archive
+                              </button>
+                            </>
+                          )}
+                          {(["TP_HIT", "SL_HIT", "CLOSED"] as const).map((out) => (
+                            <button
+                              key={out}
+                              type="button"
+                              onClick={() => void handleSignalQuickPatch(sig.id, { outcomeStatus: out })}
+                              className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border text-[10px] font-mono cursor-pointer hover:border-dpx-teal"
+                            >
+                              Mark {out}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            disabled={isPublishedLocked}
+                            title={
+                              isPublishedLocked
+                                ? "Published/frozen historical signals cannot have geometry overwritten"
+                                : "Edit draft/review setup"
+                            }
+                            onClick={() => {
+                              const sigIsCrypto = isCryptoSignalCategory(sig.category, sig.symbol);
+                              setEditingSignalId(sig.id);
+                              setSigSymbol(sig.symbol);
+                              setSigCategory(sig.category);
+                              setSigDirection(sig.direction);
+                              setSigTimeframe(sig.timeframe);
+                              setSigTier(sig.tier);
+                              setSigConfidence(sig.directionalConfidence ?? sig.confidenceScore);
+                              setSigPublicationTrack(
+                                sig.publicationTrack || (sig.status === "draft" ? "private_review" : "approved_signal")
+                              );
+                              setSigAnalysisStatus(sig.analysisStatus);
+                              setSigSetupQuality(sig.setupQuality);
+                              setSigInstitutionalGate(sig.institutionalGate);
+                              setSigDataQuality(sig.dataQuality);
+                              setSigDealingZone(sig.dealingZone);
+                              setSigPublicationEligibility(sig.publicationEligibility);
+                              setSigEntry(sig.entryZone);
+                              setSigSl(sig.stopLoss);
+                              setSigTp1(sig.takeProfit1);
+                              setSigTp2(sig.takeProfit2 || "");
+                              setSigTp3(sig.takeProfit3 || "");
+                              setSigLeverage(sigIsCrypto ? sig.leverage || "" : "");
+                              setSigBreakevenRule(
+                                !sigIsCrypto
+                                  ? sig.breakevenRule ||
+                                      buildDefaultBreakevenRule(sig.entryZone, sig.takeProfit1)
+                                  : ""
+                              );
+                              setSigCapitalPct(sig.capitalAllocationPct || "");
+                              setSigExecutionNote(sig.executionNote || DEFAULT_SIGNAL_EXECUTION_NOTE);
+                              setSigDuration(sig.estimatedDuration || "1–4 hours");
+                              setSigIsLongTerm(Boolean(sig.isLongTermSetup));
+                              setSigRr(sig.riskRewardRatio);
+                              setSigInvalidation(sig.invalidationLevel);
+                              setSigSummary(sig.previewSummary);
+                              setSigContext(sig.marketContext);
+                              setSigEdu(sig.educationalExplanation);
+                              setSigEvidence(sig.ictSmcEvidence.join("\n"));
+                              setSigChartUrl(sig.chartImageUrl || "");
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-dpx-border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            {isPublishedLocked ? "Locked (Frozen)" : "Edit"}
+                          </button>
                       <button
                         type="button"
                         onClick={() => void handleDeleteSignal(sig.id)}
@@ -3208,6 +3335,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         Delete
                       </button>
                     </div>
+                      );
+                    })()}
                   </div>
                 );
               })

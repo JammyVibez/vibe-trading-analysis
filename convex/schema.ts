@@ -901,4 +901,58 @@ export default defineSchema({
   })
     .index("by_delivery_id", ["deliveryId"])
     .index("by_created_at", ["createdAt"]),
+
+  intelligenceScanRuns: defineTable({
+    scanId: v.string(),
+    triggerKind: v.string(),
+    marketsJson: v.string(),
+    timeframe: v.string(),
+    minQualificationScore: v.number(),
+    scannedCount: v.number(),
+    qualifiedCount: v.number(),
+    highestQualityCount: v.number(),
+    dataErrorCount: v.number(),
+    resultsJson: v.string(),
+    heatmapJson: v.string(),
+    createdById: v.string(),
+    createdByName: v.string(),
+    durationMs: v.number(),
+    createdAt: v.string(),
+  })
+    .index("by_scan_id", ["scanId"])
+    .index("by_created_at", ["createdAt"]),
+
+  intelligenceScannerConfig: defineTable({
+    configId: v.string(),
+    autoScanEnabled: v.boolean(),
+    intervalMinutes: v.number(),
+    minQualificationScore: v.number(),
+    enabledMarketsJson: v.string(),
+    defaultTimeframe: v.string(),
+    cryptoDiscoveryLimit: v.number(),
+    aiReasoningEnabled: v.boolean(),
+    lastAutoScanAt: v.optional(v.string()),
+    updatedById: v.optional(v.string()),
+    updatedAt: v.string(),
+  }).index("by_config_id", ["configId"]),
+
+  intelligenceAdminDecisions: defineTable({
+    decisionId: v.string(),
+    scanId: v.string(),
+    symbol: v.string(),
+    timeframe: v.string(),
+    decision: v.string(),
+    finalStatus: v.string(),
+    directionalConfidence: v.number(),
+    setupQuality: v.number(),
+    rankCategory: v.string(),
+    publishedSignalId: v.optional(v.string()),
+    note: v.optional(v.string()),
+    decidedById: v.string(),
+    decidedByName: v.string(),
+    createdAt: v.string(),
+  })
+    .index("by_decision_id", ["decisionId"])
+    .index("by_symbol", ["symbol"])
+    .index("by_created_at", ["createdAt"]),
 });

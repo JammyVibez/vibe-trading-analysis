@@ -26,7 +26,10 @@ import {
   isCryptoSignalCategory,
   resolveSignalCategory,
 } from "../shared/cryptoSignalFormat.js";
-import { SCORING_METHODOLOGY } from "./analysisQualification.js";
+import {
+  SCORING_METHODOLOGY,
+  validateRiskRewardAndGeometry,
+} from "./analysisQualification.js";
 
 const MARKET_UNIVERSE: Record<
   "crypto" | "forex" | "indices" | "commodities" | "bonds" | "stocks",
@@ -270,9 +273,74 @@ interface CandidateSetup {
   direction: "Bullish" | "Bearish" | "Neutral";
   action: "BUY" | "SELL" | "WAIT";
   kind: "trade_signal" | "market_opportunity";
+  setupCategory: "directional_trend" | "short_term_profit";
   score: number;
   summaryLine: string;
   isPrivateReviewOnly?: boolean;
+}
+
+export interface PreSendAnalysisVerification {
+  allowed: boolean;
+  reasons: string[];
+  snapshotId: string | null;
+  analysisTimestamp: string | null;
+  setupCategory: "directional_trend" | "short_term_profit";
+}
+
+export function verifyPreSendAnalysisGate(
+  report: IctAnalysisReport,
+  candidate: Pick<CandidateSetup, "action" | "kind" | "isPrivateReviewOnly" | "setupCategory">
+): PreSendAnalysisVerification {
+  const reasons: string[] = [];
+  const snapshotId = report.snapshot?.snapshotId ?? null;
+  const analysisTimestamp = report.snapshot?.analysisTimestamp ?? report.createdAt ?? null;
+  const setupCategory = candidate.setupCategory ?? report.setupCategory ?? "directional_trend";
+
+  if (!snapshotId && !report.createdAt) {
+    reasons.push("Analysis snapshot is missing — full OHLCV analysis must run before sending.");
+  }
+  if (report.dataQuality && !report.dataQuality.isTradableData && !candidate.isPrivateReviewOnly) {
+    reasons.push("Market data failed tradability/freshness check.");
+  }
+  if (!report.institutionalGate || !report.dealingZone) {
+    reasons.push("Deterministic institutional gate & dealing-zone validation must finish before dispatch.");
+  }
+
+  if (candidate.kind === "trade_signal" && !candidate.isPrivateReviewOnly) {
+    if (report.finalStatus !== "QUALIFIED" || report.institutionalGate?.passed !== true) {
+      reasons.push(`Setup status is ${report.finalStatus ?? "UNQUALIFIED"} — only QUALIFIED setups may dispatch trade alerts.`);
+    }
+    if (candidate.action !== "BUY" && candidate.action !== "SELL") {
+      reasons.push("Trade signal dispatch requires BUY or SELL action.");
+    } else {
+      const geom = validateRiskRewardAndGeometry({
+        direction: candidate.action,
+        entryPrice: report.setup.entryZone.triggerPrice ?? report.lastPrice,
+        entryLow: report.setup.entryZone.low,
+        entryHigh: report.setup.entryZone.high,
+        stopLoss: report.setup.stopLoss,
+        takeProfit1: report.setup.takeProfit1,
+        takeProfit2: report.setup.takeProfit2,
+        takeProfit3: report.setup.takeProfit3,
+        invalidationLevel: report.setup.keyInvalidationLevel,
+        minRiskReward: setupCategory === "short_term_profit" ? 1.5 : 2.0,
+      });
+      if (!geom.validGeometry || !geom.meetsMinimumRr) {
+        reasons.push(...geom.errors);
+      }
+    }
+    if (setupCategory === "short_term_profit" && report.shortTermProfit && !report.shortTermProfit.meetsMinShortTermProfit) {
+      reasons.push(`Short-term profit runway (${report.shortTermProfit.targetBandLabel}) is below 20-pip minimum.`);
+    }
+  }
+
+  return {
+    allowed: reasons.length === 0,
+    reasons,
+    snapshotId,
+    analysisTimestamp,
+    setupCategory,
+  };
 }
 
 function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: number): CandidateSetup | null {
@@ -284,18 +352,25 @@ function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: num
   const setupQual = report.setupQuality ?? s.setupQuality ?? s.confidenceScore;
   const gatePassed = report.institutionalGate ? report.institutionalGate.passed : true;
   const tradableData = report.dataQuality ? report.dataQuality.isTradableData : true;
+  const setupCategory = report.setupCategory ?? s.setupCategory ?? "directional_trend";
+  const isShortTerm = setupCategory === "short_term_profit";
 
   const direction: "Bullish" | "Bearish" | "Neutral" =
     s.marketDirection !== "Neutral"
       ? s.marketDirection
-      : q.quantBias !== "Neutral"
-        ? q.quantBias
-        : report.htfBias !== "Neutral"
-          ? report.htfBias
-          : "Neutral";
+      : s.action === "BUY"
+        ? "Bullish"
+        : s.action === "SELL"
+          ? "Bearish"
+          : q.quantBias !== "Neutral"
+            ? q.quantBias
+            : report.htfBias !== "Neutral"
+              ? report.htfBias
+              : "Neutral";
 
-  // Case 1: Strictly QUALIFIED deterministic gate + tradable data + BUY/SELL + R:R >= 2.0
+  // Case 1A: Strictly QUALIFIED directional trend setup (R:R >= 2.0)
   if (
+    !isShortTerm &&
     tradableData &&
     status === "QUALIFIED" &&
     gatePassed &&
@@ -311,8 +386,32 @@ function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: num
       direction,
       action: s.action,
       kind: "trade_signal",
+      setupCategory: "directional_trend",
       score: Math.round((dirConf + setupQual) / 2) + (s.riskRewardRatio && s.riskRewardRatio >= 2.5 ? 5 : 0),
       summaryLine: `${report.symbol} ${report.timeframe} ${s.action} [QUALIFIED] (Dir ${dirConf} / Setup ${setupQual}): ${s.setupType} at ${formatPriceClean(report.lastPrice)}`,
+    };
+  }
+
+  // Case 1B: Strictly QUALIFIED Short-Term Profit (20-50 pip / range scalp) even in Neutral macro markets
+  if (
+    isShortTerm &&
+    tradableData &&
+    status === "QUALIFIED" &&
+    gatePassed &&
+    (s.action === "BUY" || s.action === "SELL") &&
+    dirConf >= 72 &&
+    setupQual >= 75 &&
+    (s.riskRewardRatio ?? 0) >= 1.5 &&
+    report.shortTermProfit?.meetsMinShortTermProfit === true
+  ) {
+    return {
+      report,
+      direction: s.action === "BUY" ? "Bullish" : "Bearish",
+      action: s.action,
+      kind: "trade_signal",
+      setupCategory: "short_term_profit",
+      score: Math.round((dirConf + setupQual) / 2) + (report.shortTermProfit.withinShortTermBand ? 4 : 0),
+      summaryLine: `${report.symbol} ${report.timeframe} ${s.action} [SHORT-TERM PROFIT · ${report.shortTermProfit.targetBandLabel}] (Dir ${dirConf} / Setup ${setupQual})`,
     };
   }
 
@@ -328,6 +427,7 @@ function evaluateReportAsCandidate(report: IctAnalysisReport, minConfidence: num
       direction,
       action: "WAIT",
       kind: "market_opportunity",
+      setupCategory,
       score: dirConf - 5,
       summaryLine: `${report.symbol} ${report.timeframe} ${direction} [AWAITING_CONFIRMATION] (Dir ${dirConf} / Setup ${setupQual}): ${report.marketStructure.latestEvent}`,
     };
@@ -353,6 +453,7 @@ function buildPrivateReviewCandidate(report: IctAnalysisReport): CandidateSetup 
     direction,
     action: "WAIT",
     kind: "market_opportunity",
+    setupCategory: report.setupCategory ?? s.setupCategory ?? "directional_trend",
     score: dirConf,
     isPrivateReviewOnly: true,
     summaryLine: `${report.symbol} ${report.timeframe} [${status}] (Dir ${dirConf} / Setup ${setupQual}): ${report.institutionalGate?.failedCriteria[0] || s.reasonsAgainst[0] || "Did not meet deterministic qualification rules."}`,
@@ -624,6 +725,12 @@ export async function runAutonomousAiMarketScanForUser(
         const s = r.setup;
         const key = `${r.symbol.toUpperCase()}::${r.timeframe.toLowerCase()}`;
         const aiVerdict = aiDecisionsByKey.get(key);
+
+        // Enforce Pre-Send Analysis Gate BEFORE dispatching any notification
+        const preSendGate = verifyPreSendAnalysisGate(r, c);
+        if (!preSendGate.allowed) {
+          continue;
+        }
 
         // If AI explicitly reviewed a qualified candidate and voted notify: false, respect AI judgment
         if (!c.isPrivateReviewOnly && aiReviewed && aiVerdict && !aiVerdict.notify) {

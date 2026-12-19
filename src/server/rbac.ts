@@ -6,6 +6,8 @@ import type {
   InstitutionalGateResult,
   PublicationEligibility,
   PublicationTrack,
+  PublicationWorkflowState,
+  ScoreFactorsBreakdown,
   ScoringMethodologyDoc,
 } from "./analysisQualification.js";
 
@@ -140,6 +142,27 @@ export function roleDisplayLabel(role: UserRole | string | undefined): string {
   }
 }
 
+export interface SignalFrozenSnapshot {
+  frozenAt: string;
+  direction: "BUY" | "SELL";
+  entryZone: string;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2?: string;
+  takeProfit3?: string;
+  reason?: string;
+}
+
+export interface SignalSnapshotMetadataSummary {
+  snapshotId: string;
+  timeframe: string;
+  provider: string;
+  candleStartTimestamp: string;
+  candleEndTimestamp: string;
+  latestCompletedCandleTime: string;
+  analysisTimestamp: string;
+}
+
 export interface PublishedSignalRecord {
   id: string;
   symbol: string;
@@ -147,13 +170,19 @@ export interface PublishedSignalRecord {
   direction: "BUY" | "SELL";
   timeframe: string;
   tier: "free" | "premium";
-  status: "draft" | "approved" | "published" | "archived";
-  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "CLOSED";
+  status: "draft" | "under_review" | "approved" | "published" | "archived";
+  workflowState?: PublicationWorkflowState;
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED";
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number;
   directionalConfidence?: number;
   setupQuality?: number;
+  scoreFactors?: ScoreFactorsBreakdown;
+  snapshotId?: string;
+  versionNumber?: number;
+  snapshotMetadata?: SignalSnapshotMetadataSummary;
+  historicalSnapshotFrozen?: SignalFrozenSnapshot;
   institutionalGate?: InstitutionalGateResult;
   dataQuality?: DataQualityReport;
   dealingZone?: DealingZoneReport;
@@ -202,12 +231,18 @@ export interface PublicSignalView {
   timeframe: string;
   tier: "free" | "premium";
   status: PublishedSignalRecord["status"];
+  workflowState?: PublicationWorkflowState;
   outcomeStatus: PublishedSignalRecord["outcomeStatus"];
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number | null;
   directionalConfidence: number | null;
   setupQuality: number | null;
+  scoreFactors: ScoreFactorsBreakdown | null;
+  snapshotId?: string;
+  versionNumber?: number;
+  snapshotMetadata?: SignalSnapshotMetadataSummary | null;
+  historicalSnapshotFrozen?: SignalFrozenSnapshot | null;
   institutionalGate: InstitutionalGateResult | null;
   dataQuality: DataQualityReport | null;
   dealingZone: DealingZoneReport | null;
@@ -256,12 +291,18 @@ export function sanitizeSignalForUser(
       timeframe: signal.timeframe,
       tier: signal.tier,
       status: signal.status,
+      workflowState: signal.workflowState,
       outcomeStatus: signal.outcomeStatus,
       publicationTrack: signal.publicationTrack ?? "approved_signal",
       analysisStatus: signal.analysisStatus,
       confidenceScore: null,
       directionalConfidence: null,
       setupQuality: null,
+      scoreFactors: null,
+      snapshotId: signal.snapshotId,
+      versionNumber: signal.versionNumber,
+      snapshotMetadata: null,
+      historicalSnapshotFrozen: null,
       institutionalGate: null,
       dataQuality: null,
       dealingZone: null,
@@ -301,12 +342,18 @@ export function sanitizeSignalForUser(
     timeframe: signal.timeframe,
     tier: signal.tier,
     status: signal.status,
+    workflowState: signal.workflowState,
     outcomeStatus: signal.outcomeStatus,
     publicationTrack: signal.publicationTrack ?? "approved_signal",
     analysisStatus: signal.analysisStatus,
     confidenceScore: signal.confidenceScore,
     directionalConfidence: signal.directionalConfidence ?? signal.confidenceScore,
     setupQuality: signal.setupQuality ?? null,
+    scoreFactors: signal.scoreFactors ?? null,
+    snapshotId: signal.snapshotId,
+    versionNumber: signal.versionNumber,
+    snapshotMetadata: signal.snapshotMetadata ?? null,
+    historicalSnapshotFrozen: signal.historicalSnapshotFrozen ?? null,
     institutionalGate: signal.institutionalGate ?? null,
     dataQuality: signal.dataQuality ?? null,
     dealingZone: signal.dealingZone ?? null,

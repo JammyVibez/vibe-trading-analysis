@@ -27,8 +27,8 @@
   --dpx-gold: var(--dpx-teal);
   --dpx-gold-soft: var(--dpx-teal-soft);
   --dpx-text-primary: #0d1016;
-  --dpx-text-secondary: #5a6270;
-  --dpx-border: #e4e7ec;
+  --dpx-text-secondary: #4b5563;
+  --dpx-border: #e2e6ec;
   --dpx-success: #169c65;
   --dpx-warning: #c88d1d;
   --dpx-error: #cf444e;
@@ -45,7 +45,7 @@
   --dpx-gold: var(--dpx-teal);
   --dpx-gold-soft: var(--dpx-teal-soft);
   --dpx-text-primary: #f3f5f8;
-  --dpx-text-secondary: #8d95a3;
+  --dpx-text-secondary: #9ba3b0;
   --dpx-border: #1e242e;
   --dpx-success: #20b879;
   --dpx-warning: #e6ad43;
@@ -76,6 +76,8 @@
 
   body {
     font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    font-weight: 450;
+    letter-spacing: -0.005em;
   }
 
   h1,
@@ -83,6 +85,7 @@
   h3,
   .font-display {
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.015em;
   }
 
   code,
