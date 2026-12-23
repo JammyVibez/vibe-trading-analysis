@@ -1169,7 +1169,7 @@ const analyzeMarketSymbolDeclaration: FunctionDeclaration = {
       },
       exchange: {
         type: Type.STRING,
-        enum: ["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "yahoo"],
+        enum: ["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "tradingview"],
         description: "Optional preferred live market data exchange.",
       },
     },
@@ -1616,7 +1616,7 @@ Rules:
       if (name === "analyze_market_symbol") {
         const sym = String(args.symbol || "BTCUSDT").trim();
         const tf = normalizeTimeframe(String(args.timeframe || "1h"));
-        const ex = (["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "yahoo"].includes(String(args.exchange))
+        const ex = (["auto", "binance", "okx", "bybit", "gate", "oanda", "finnhub", "twelvedata", "tradingview"].includes(String(args.exchange))
           ? String(args.exchange)
           : "auto") as PreferredExchange;
         const [baseData, htfData, fundData] = await Promise.all([

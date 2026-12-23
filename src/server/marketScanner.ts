@@ -86,7 +86,7 @@ export async function scanMarketWatchlist(
 
   const settled = await Promise.allSettled(
     symbols.map(async (sym) => {
-      // Stocks on Yahoo don't always have long 4h history; use 1d for stocks if 4h fails or small
+      // Fetch live OHLCV via Binance / Bybit / TradingView routing
       const market = await fetchMarketOHLCV(sym, tf, 180);
       const report = analyzeConfluence({
         symbol: market.instrument.display,

@@ -270,7 +270,7 @@ export const QuantStudioView: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-end gap-3">
             <div className="flex-1">
               <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                Live Asset Codes (Binance / OKX / Bybit / Yahoo)
+                Live Asset Codes (Binance / Bybit / TradingView)
               </label>
               <input
                 type="text"

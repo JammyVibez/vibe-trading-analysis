@@ -190,7 +190,7 @@ const VALID_EXCHANGES = new Set<PreferredExchange>([
   "oanda",
   "finnhub",
   "twelvedata",
-  "yahoo",
+  "tradingview",
 ]);
 
 function parsePreferredExchange(raw: unknown): PreferredExchange {
@@ -637,7 +637,9 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
         return;
       }
       if (!canAssignUserRoles(current.role)) {
-        res.status(403).json({ detail: "Super Admin privileges required to assign or change user roles." });
+        res.status(403).json({
+          detail: "Senior Admin (Super Admin / CEO) privileges required to assign or change user roles.",
+        });
         return;
       }
       const targetUserId = String(req.params.id || "").trim();
@@ -2228,7 +2230,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
     if (n.kind === "trade_signal" && !n.targetTab) {
       return Boolean(
         n.source &&
-          (/AI \(/i.test(n.source) || /^(Binance|Yahoo|OANDA|Finnhub|Twelve)/i.test(n.source))
+          (/AI \(/i.test(n.source) || /^(Binance|Bybit|TradingView|OANDA|Finnhub|Twelve)/i.test(n.source))
       );
     }
     return false;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -16,9 +16,12 @@ import {
 import { fetchJsonWithWarmup } from "../apiClient";
 import { WatchlistScanItem } from "../types";
 import { DpxLogo } from "./DpxLogo";
-import { LiveLandingChart } from "./LiveLandingChart";
 import heroTerminalImg from "../../assets/images/hero_dpx_terminal_1796772164141.jpg";
 import capitalPrecisionImg from "../../assets/images/dpx_capital_precision_1796772163555.jpg";
+
+const LiveLandingChart = lazy(() =>
+  import("./LiveLandingChart").then((m) => ({ default: m.LiveLandingChart }))
+);
 
 interface LandingPageProps {
   dark: boolean;
@@ -253,6 +256,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     src={heroTerminalImg}
                     alt="DPX financial education and chart intelligence workspace"
                     referrerPolicy="no-referrer"
+                    decoding="async"
+                    fetchPriority="high"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -414,6 +419,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 src={capitalPrecisionImg}
                 alt="Disciplined capital risk sizing and educational trade review"
                 referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -481,7 +488,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="lg:col-span-5 min-w-0">
-            <LiveLandingChart />
+            <Suspense
+              fallback={
+                <div className="h-[320px] rounded-lg border border-[#E4E7EC] dark:border-[#1E242E] bg-white dark:bg-[#0D1015] flex items-center justify-center text-xs text-[#5A6270] dark:text-[#8E96A4]">
+                  Loading live chart…
+                </div>
+              }
+            >
+              <LiveLandingChart />
+            </Suspense>
           </div>
         </div>
       </section>

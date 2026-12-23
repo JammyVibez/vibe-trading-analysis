@@ -143,7 +143,7 @@ describe("Unified ICT + SMC + Market Data Engine", () => {
     }
   });
 
-  it("routes crypto symbols to Binance/Bybit WS feeds and forex/equities honestly to Yahoo", () => {
+  it("routes crypto symbols to Binance/Bybit WS feeds and forex/equities to TradingView WS", () => {
     const btc = getProviderSupportForSymbol("BTCUSDT");
     assert.equal(btc.assetClass, "crypto");
     assert.ok(btc.supportedProviders.includes("binance"));
@@ -152,13 +152,13 @@ describe("Unified ICT + SMC + Market Data Engine", () => {
 
     const fx = getProviderSupportForSymbol("USDCAD");
     assert.equal(fx.assetClass, "forex");
-    assert.equal(fx.recommendedProvider, "yahoo");
-    assert.equal(fx.wsSupported, false);
+    assert.equal(fx.recommendedProvider, "tradingview");
+    assert.equal(fx.wsSupported, true);
 
     const eq = getProviderSupportForSymbol("AAPL");
     assert.equal(eq.assetClass, "equity");
-    assert.equal(eq.recommendedProvider, "yahoo");
-    assert.equal(eq.wsSupported, false);
+    assert.equal(eq.recommendedProvider, "tradingview");
+    assert.equal(eq.wsSupported, true);
   });
 
   it("flags stale screenshot vs live market feed drift >= 0.8% accurately", () => {

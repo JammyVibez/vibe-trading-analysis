@@ -43,6 +43,16 @@ export const EXECUTIVE_ADMIN_ROLES: ReadonlySet<UserRole> = new Set([
   "ceo",
 ]);
 
+export const SENIOR_ADMIN_ROLES: ReadonlySet<UserRole> = new Set([
+  "super_admin",
+  "ceo",
+]);
+
+export function isSeniorAdminRole(role: UserRole | string | undefined): boolean {
+  if (!role) return false;
+  return SENIOR_ADMIN_ROLES.has(normalizeUserRole(role));
+}
+
 export function normalizeUserRole(
   rawRole: unknown,
   opts?: { isFirstUser?: boolean; hasActivePremium?: boolean }
@@ -103,7 +113,7 @@ export function canManageUsersAndBilling(role: UserRole | string | undefined): b
 }
 
 export function canAssignUserRoles(role: UserRole | string | undefined): boolean {
-  return normalizeUserRole(role) === "super_admin";
+  return isSeniorAdminRole(role);
 }
 
 export function canAccessPremiumContent(input: {

@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canAccessPremiumContent,
+  canAssignUserRoles,
+  canManageUsersAndBilling,
   canUsePrivateAdminAi,
   isExecutiveAdminRole,
+  isSeniorAdminRole,
   isStaffRole,
   normalizeUserRole,
   PublishedSignalRecord,
@@ -37,6 +40,23 @@ test("RBAC staff & private AI gates isolate students from Admin AI Studio", () =
 
   assert.equal(isExecutiveAdminRole("ceo"), true);
   assert.equal(isExecutiveAdminRole("instructor"), false);
+});
+
+test("CEO holds full senior admin functionality alongside Super Admin", () => {
+  assert.equal(isSeniorAdminRole("super_admin"), true);
+  assert.equal(isSeniorAdminRole("ceo"), true);
+  assert.equal(isSeniorAdminRole("admin"), false);
+  assert.equal(isSeniorAdminRole("instructor"), false);
+  assert.equal(isSeniorAdminRole("free_student"), false);
+
+  assert.equal(canAssignUserRoles("super_admin"), true);
+  assert.equal(canAssignUserRoles("ceo"), true);
+  assert.equal(canAssignUserRoles("admin"), false);
+  assert.equal(canAssignUserRoles("instructor"), false);
+  assert.equal(canAssignUserRoles("premium_student"), false);
+
+  assert.equal(canManageUsersAndBilling("ceo"), true);
+  assert.equal(canManageUsersAndBilling("super_admin"), true);
 });
 
 test("canAccessPremiumContent enforces expiry timestamp dynamically", () => {

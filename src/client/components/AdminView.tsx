@@ -13,6 +13,7 @@ import {
   Compass,
   Cpu,
   CreditCard,
+  Crosshair,
   Edit3,
   FileText,
   Film,
@@ -121,6 +122,7 @@ import { MemoryView } from "./MemoryView";
 import { QuantStudioView } from "./QuantStudioView";
 import { ReportsHistoryView } from "./ReportsHistoryView";
 import { RoleBadge } from "./RoleBadge";
+import { SniperScannerView } from "./SniperScannerView";
 import { UnifiedAiStudio } from "./UnifiedAiStudio";
 
 export interface AdminViewProps {
@@ -160,6 +162,7 @@ type AdminModuleTab =
   | "overview"
   | "ai_studio"
   | "intelligence_desk"
+  | "sniper_scanner"
   | "signals"
   | "market_intel"
   | "academy"
@@ -562,10 +565,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (navContext?.subtab === "sniper_scanner" && isExecutive) {
+      setModuleTab("sniper_scanner");
+      return;
+    }
     if (navContext?.subtab === "signals" || navContext?.signalId || navContext?.journalEntryId) {
       setModuleTab("signals");
     }
-  }, [navContext?.subtab, navContext?.signalId, navContext?.journalEntryId]);
+  }, [navContext?.subtab, navContext?.signalId, navContext?.journalEntryId, isExecutive]);
 
   useEffect(() => {
     if (!selectedCourseId) {
@@ -1671,6 +1678,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     },
     { id: "ai_studio", label: "Private AI Studio", icon: CandlestickChart, execOnly: true },
     { id: "intelligence_desk", label: "AI Scanner & Intel", icon: Radar, execOnly: true },
+    { id: "sniper_scanner", label: "Sniper Scanner (Admin)", icon: Crosshair, execOnly: true },
     { id: "signals", label: "Signals CMS", icon: Radio, badge: signals.length },
     {
       id: "market_intel",
@@ -2207,6 +2215,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
           onSignalsChanged={() => loadAllAdminData(true)}
           onFlashNotice={flashNotice}
           onReportError={(msg) => setError(msg)}
+        />
+      )}
+
+      {/* MODULE 2C: ADMIN-ONLY MULTI-SOURCE SNIPER SCANNER (BINANCE / BYBIT / TRADINGVIEW) */}
+      {moduleTab === "sniper_scanner" && isExecutive && (
+        <SniperScannerView
+          onFlashNotice={flashNotice}
+          onReportError={(msg) => setError(msg)}
+          onRefreshMemories={onRefreshMemories}
         />
       )}
 

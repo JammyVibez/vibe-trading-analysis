@@ -167,7 +167,7 @@ class MarketStreamManager {
         timeframe: channel.timeframe,
         provider: channel.provider,
         connectionState: isWsBacked ? "reconnecting" : "polling_rest",
-        dataFreshness: chosenProvider === "yahoo" ? "delayed" : "live_rest",
+        dataFreshness: "live_rest",
         lastPrice: null,
         message: isWsBacked
           ? `Connecting to ${chosenProvider.toUpperCase()} live stream...`
@@ -230,7 +230,7 @@ class MarketStreamManager {
       this.startMicrostructurePolling(channel, 10_000);
       return;
     }
-    // Non-WS feeds (OKX/Gate/TwelveData/Yahoo) poll live 1m REST quotes every 3.5s when subscribed
+    // Non-WS feeds (OKX/Gate/TwelveData/TradingView quotes) poll live 1m REST quotes every 3.5s when subscribed
     this.startRestQuotePolling(channel, 3_500);
   }
 

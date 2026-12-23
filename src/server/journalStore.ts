@@ -11,6 +11,7 @@ import {
   canAssignUserRoles,
   isDirectMessageExec,
   isExecutiveAdminRole,
+  isSeniorAdminRole,
   isStaffRole,
   normalizeUserRole,
   type UserRole,
@@ -4906,7 +4907,7 @@ export function setUserRoleByAdmin(
 ): { user: UserProfile; overview: AdminOverviewData } {
   const actor = usersById.get(actingAdminId);
   if (!actor || !canAssignUserRoles(actor.role)) {
-    throw new Error("Super Admin privileges required to assign or modify user roles.");
+    throw new Error("Senior Admin (Super Admin / CEO) privileges required to assign or modify user roles.");
   }
   if (!ALL_USER_ROLES.includes(nextRole)) {
     throw new Error(`Invalid role '${nextRole}'.`);
@@ -4915,13 +4916,13 @@ export function setUserRoleByAdmin(
   if (!target || target.id === DEFAULT_USER_ID) {
     throw new Error("Target user account was not found.");
   }
-  if (target.id === actor.id && nextRole !== "super_admin") {
-    throw new Error("You cannot demote your own Super Admin role while signed in.");
+  if (target.id === actor.id && !isSeniorAdminRole(nextRole)) {
+    throw new Error("You cannot demote your own Senior Admin role while signed in.");
   }
-  if (target.role === "super_admin" && nextRole !== "super_admin") {
-    const superCount = getRealUsers().filter((u) => u.role === "super_admin").length;
-    if (superCount <= 1) {
-      throw new Error("At least one Super Admin must remain on DPX.");
+  if (isSeniorAdminRole(target.role) && !isSeniorAdminRole(nextRole)) {
+    const seniorCount = getRealUsers().filter((u) => isSeniorAdminRole(u.role)).length;
+    if (seniorCount <= 1) {
+      throw new Error("At least one Senior Admin (Super Admin or CEO) must remain on DPX.");
     }
   }
 
@@ -5000,17 +5001,17 @@ export function banUserByAdmin(
     throw new Error("You cannot ban your own account.");
   }
   if (
-    actor.role !== "super_admin" &&
+    !isSeniorAdminRole(actor.role) &&
     (target.role === "super_admin" || target.role === "admin" || target.role === "ceo")
   ) {
-    throw new Error("Only Super Admin can ban executive staff accounts.");
+    throw new Error("Only Senior Admin (Super Admin or CEO) can ban executive staff accounts.");
   }
-  if (banned && target.role === "super_admin") {
-    const activeSuperAdmins = getRealUsers().filter(
-      (u) => u.role === "super_admin" && !u.isBanned && u.id !== target.id
+  if (banned && isSeniorAdminRole(target.role)) {
+    const activeSeniorAdmins = getRealUsers().filter(
+      (u) => isSeniorAdminRole(u.role) && !u.isBanned && u.id !== target.id
     );
-    if (activeSuperAdmins.length === 0) {
-      throw new Error("At least one active Super Admin must remain on DPX.");
+    if (activeSeniorAdmins.length === 0) {
+      throw new Error("At least one active Senior Admin (Super Admin or CEO) must remain on DPX.");
     }
   }
 
@@ -5054,7 +5055,7 @@ export function muteUserByAdmin(
     throw new Error("You cannot mute your own account.");
   }
   if (
-    actor.role !== "super_admin" &&
+    !isSeniorAdminRole(actor.role) &&
     (target.role === "super_admin" || target.role === "ceo" || (!isExecutiveAdminRole(actor.role) && target.role === "admin"))
   ) {
     throw new Error("Insufficient privileges to mute this staff member.");
@@ -5161,17 +5162,17 @@ export function deleteUserByAdmin(
     throw new Error("You cannot delete your own signed-in account.");
   }
   if (
-    actor.role !== "super_admin" &&
+    !isSeniorAdminRole(actor.role) &&
     (target.role === "super_admin" || target.role === "admin" || target.role === "ceo")
   ) {
-    throw new Error("Only Super Admin can delete executive staff accounts.");
+    throw new Error("Only Senior Admin (Super Admin or CEO) can delete executive staff accounts.");
   }
-  if (target.role === "super_admin") {
-    const otherSupers = getRealUsers().filter(
-      (u) => u.role === "super_admin" && u.id !== target.id
+  if (isSeniorAdminRole(target.role)) {
+    const otherSeniors = getRealUsers().filter(
+      (u) => isSeniorAdminRole(u.role) && u.id !== target.id
     );
-    if (otherSupers.length === 0) {
-      throw new Error("At least one Super Admin must remain on DPX.");
+    if (otherSeniors.length === 0) {
+      throw new Error("At least one Senior Admin (Super Admin or CEO) must remain on DPX.");
     }
   }
 
@@ -5209,7 +5210,7 @@ export function deleteUsersByAdmin(
     throw new Error("Select at least one valid user to delete.");
   }
 
-  let remainingSuperAdmins = getRealUsers().filter((u) => u.role === "super_admin").length;
+  let remainingSeniorAdmins = getRealUsers().filter((u) => isSeniorAdminRole(u.role)).length;
   const deletedUserIdsResult: string[] = [];
   const failed: Array<{ userId: string; reason: string }> = [];
 
@@ -5224,18 +5225,18 @@ export function deleteUsersByAdmin(
       continue;
     }
     if (
-      actor.role !== "super_admin" &&
+      !isSeniorAdminRole(actor.role) &&
       (target.role === "super_admin" || target.role === "admin" || target.role === "ceo")
     ) {
-      failed.push({ userId: uid, reason: "Only Super Admin can delete executive staff." });
+      failed.push({ userId: uid, reason: "Only Senior Admin (Super Admin or CEO) can delete executive staff." });
       continue;
     }
-    if (target.role === "super_admin") {
-      if (remainingSuperAdmins <= 1) {
-        failed.push({ userId: uid, reason: "At least one Super Admin must remain on DPX." });
+    if (isSeniorAdminRole(target.role)) {
+      if (remainingSeniorAdmins <= 1) {
+        failed.push({ userId: uid, reason: "At least one Senior Admin (Super Admin or CEO) must remain on DPX." });
         continue;
       }
-      remainingSuperAdmins -= 1;
+      remainingSeniorAdmins -= 1;
     }
 
     purgeLocalAndRemoteUserRecord(target);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import {
   Activity,
   Award,
@@ -29,10 +29,12 @@ import {
   fetchJsonWithWarmup,
   formatRoleLabel,
   getAuthToken,
+  getCachedUserProfile,
   isClientExecutiveAdmin,
   isClientPremium,
   isClientStaffRole,
   setAuthToken,
+  setCachedUserProfile,
   setStoredAiRouting,
 } from "./apiClient";
 import {
@@ -41,31 +43,75 @@ import {
   isCryptoSignalCategory,
   resolveSignalCategory,
 } from "../shared/cryptoSignalFormat";
-import { AcademyView } from "./components/AcademyView";
-import { AdminView } from "./components/AdminView";
-import { AiRoutingModal } from "./components/AiRoutingModal";
 import { AuthView } from "./components/AuthView";
-import { BacktestView } from "./components/BacktestView";
-import { ChallengesView } from "./components/ChallengesView";
-import { CommunityView } from "./components/CommunityView";
 import { DpxLogo } from "./components/DpxLogo";
 import { HomeDashboardView } from "./components/HomeDashboardView";
 import { LandingPage } from "./components/LandingPage";
-import { MarketIntelligenceView } from "./components/MarketIntelligenceView";
-import { MemberProfilePage } from "./components/MemberProfilePage";
-import { MembershipView } from "./components/MembershipView";
+import { OfflineIndicator, PWAInstallButton } from "./components/NetworkStatusBanner";
 import { NotificationCenter, NotificationToast } from "./components/NotificationCenter";
-import { OnboardingFlow } from "./components/OnboardingFlow";
-import { PaperJournalView } from "./components/PaperJournalView";
-import { PreAuthOnboarding, PreAuthOnboardingData } from "./components/PreAuthOnboarding";
+import type { PreAuthOnboardingData } from "./components/PreAuthOnboarding";
 import { PremiumGateCard } from "./components/PremiumGateCard";
-import { ProfileSettingsView } from "./components/ProfileSettingsView";
 import { RoleBadge } from "./components/RoleBadge";
-import { SignalsCentreView } from "./components/SignalsCentreView";
-import { StreamView } from "./components/StreamView";
-import { StudentAiView } from "./components/StudentAiView";
-import { TeamAndMessagesView } from "./components/TeamAndMessagesView";
-import { AdminSignalDraft } from "./signalExtractor";
+import type { AdminSignalDraft } from "./signalExtractor";
+
+const AcademyView = lazy(() =>
+  import("./components/AcademyView").then((m) => ({ default: m.AcademyView }))
+);
+const AdminView = lazy(() =>
+  import("./components/AdminView").then((m) => ({ default: m.AdminView }))
+);
+const AiRoutingModal = lazy(() =>
+  import("./components/AiRoutingModal").then((m) => ({ default: m.AiRoutingModal }))
+);
+const BacktestView = lazy(() =>
+  import("./components/BacktestView").then((m) => ({ default: m.BacktestView }))
+);
+const ChallengesView = lazy(() =>
+  import("./components/ChallengesView").then((m) => ({ default: m.ChallengesView }))
+);
+const CommunityView = lazy(() =>
+  import("./components/CommunityView").then((m) => ({ default: m.CommunityView }))
+);
+const MarketIntelligenceView = lazy(() =>
+  import("./components/MarketIntelligenceView").then((m) => ({ default: m.MarketIntelligenceView }))
+);
+const MemberProfilePage = lazy(() =>
+  import("./components/MemberProfilePage").then((m) => ({ default: m.MemberProfilePage }))
+);
+const MembershipView = lazy(() =>
+  import("./components/MembershipView").then((m) => ({ default: m.MembershipView }))
+);
+const OnboardingFlow = lazy(() =>
+  import("./components/OnboardingFlow").then((m) => ({ default: m.OnboardingFlow }))
+);
+const PaperJournalView = lazy(() =>
+  import("./components/PaperJournalView").then((m) => ({ default: m.PaperJournalView }))
+);
+const PreAuthOnboarding = lazy(() =>
+  import("./components/PreAuthOnboarding").then((m) => ({ default: m.PreAuthOnboarding }))
+);
+const ProfileSettingsView = lazy(() =>
+  import("./components/ProfileSettingsView").then((m) => ({ default: m.ProfileSettingsView }))
+);
+const SignalsCentreView = lazy(() =>
+  import("./components/SignalsCentreView").then((m) => ({ default: m.SignalsCentreView }))
+);
+const StreamView = lazy(() =>
+  import("./components/StreamView").then((m) => ({ default: m.StreamView }))
+);
+const StudentAiView = lazy(() =>
+  import("./components/StudentAiView").then((m) => ({ default: m.StudentAiView }))
+);
+const TeamAndMessagesView = lazy(() =>
+  import("./components/TeamAndMessagesView").then((m) => ({ default: m.TeamAndMessagesView }))
+);
+
+const ViewChunkFallback: React.FC = () => (
+  <div className="min-h-[42dvh] flex flex-col items-center justify-center gap-2.5 p-6 text-xs text-neutral-500 dark:text-dpx-muted">
+    <Loader2 className="w-5 h-5 animate-spin text-dpx-teal" />
+    <span>Loading view…</span>
+  </div>
+);
 import {
   AgentSession,
   AiProviderStatusResponse,
@@ -184,13 +230,16 @@ export const App: React.FC = () => {
     }
   });
 
+  const [user, setUser] = useState<UserProfile | null>(() =>
+    getAuthToken() ? getCachedUserProfile<UserProfile>() : null
+  );
   const [authBooting, setAuthBooting] = useState<boolean>(() => {
     try {
       if (window.location.hash.startsWith("#dpx_oauth=")) return true;
     } catch {
       // ignore hash check errors
     }
-    return Boolean(getAuthToken());
+    return Boolean(getAuthToken() && !getCachedUserProfile<UserProfile>());
   });
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [unauthView, setUnauthView] = useState<"landing" | "onboarding" | "auth">(() =>
@@ -203,7 +252,10 @@ export const App: React.FC = () => {
   const [verificationNotice, setVerificationNotice] = useState<AuthResponse["verification"] | null>(
     null
   );
-  const [user, setUser] = useState<UserProfile | null>(null);
+
+  useEffect(() => {
+    if (user) setCachedUserProfile(user);
+  }, [user]);
 
   // Clean URL query params on mount
   useEffect(() => {
@@ -473,27 +525,33 @@ export const App: React.FC = () => {
     }
     (async () => {
       try {
-        const { ok, status, data } = await fetchJsonWithWarmup<AuthResponse>("/api/auth/me");
+        const { ok, status, data } = await fetchJsonWithWarmup<AuthResponse>("/api/auth/me", {
+          maxWarmupRetries: 3,
+          timeoutMs: 12000,
+        });
         if (cancelled) return;
-        if (!ok || status === 401 || !data?.user) {
+        if (status === 401) {
           clearAuthToken();
           setUser(null);
           return;
         }
+        if (!ok || !data?.user) {
+          // Keep cached user & token during transient server/network blips
+          return;
+        }
         setUser(data.user);
+        setCachedUserProfile(data.user);
         if (data.wallet) {
           setWallet(data.wallet);
           setAccountBalance(data.wallet.balance);
         }
         if (data.liveReadiness) setLiveReadiness(data.liveReadiness);
+        setAuthBooting(false);
         if (data.user.onboardingCompleted) {
-          await reloadAllState(data.user.role, data.user);
+          void reloadAllState(data.user.role, data.user);
         }
       } catch {
-        if (!cancelled) {
-          clearAuthToken();
-          setUser(null);
-        }
+        // Keep cached session on flaky/offline connections so users aren't kicked out
       } finally {
         if (!cancelled) setAuthBooting(false);
       }
@@ -1141,15 +1199,18 @@ export const App: React.FC = () => {
   // Boot spinner
   if (authBooting) {
     return (
-      <div className="min-h-[100dvh] bg-neutral-50 text-neutral-950 dark:bg-dpx-bg dark:text-neutral-100 flex items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-4">
-          <DpxLogo size="lg" stacked />
-          <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-dpx-muted">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" />
-            Restoring your DPX workspace...
+      <>
+        <div className="min-h-[100dvh] bg-neutral-50 text-neutral-950 dark:bg-dpx-bg dark:text-neutral-100 flex items-center justify-center p-6">
+          <div className="flex flex-col items-center gap-4">
+            <DpxLogo size="lg" stacked />
+            <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-dpx-muted">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" />
+              Restoring your DPX workspace...
+            </div>
           </div>
         </div>
-      </div>
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -1157,61 +1218,77 @@ export const App: React.FC = () => {
   if (!user) {
     if (unauthView === "onboarding") {
       return (
-        <PreAuthOnboarding
-          dark={dark}
-          onToggleTheme={() => setDark((d) => !d)}
-          onBackToLanding={() => setUnauthView("landing")}
-          onSignIn={() => {
-            setAuthInitialMode("login");
-            setUnauthView("auth");
-          }}
-          onCompletePreAuth={(data) => {
-            setPreAuthData(data);
-            setAuthInitialMode("register");
-            setUnauthView("auth");
-          }}
-        />
+        <>
+          <Suspense fallback={<ViewChunkFallback />}>
+            <PreAuthOnboarding
+              dark={dark}
+              onToggleTheme={() => setDark((d) => !d)}
+              onBackToLanding={() => setUnauthView("landing")}
+              onSignIn={() => {
+                setAuthInitialMode("login");
+                setUnauthView("auth");
+              }}
+              onCompletePreAuth={(data) => {
+                setPreAuthData(data);
+                setAuthInitialMode("register");
+                setUnauthView("auth");
+              }}
+            />
+          </Suspense>
+          <OfflineIndicator />
+        </>
       );
     }
     if (unauthView === "auth") {
       return (
-        <AuthView
-          initialMode={authInitialMode}
-          preAuthData={preAuthData}
-          initialResetToken={initialResetToken}
-          onConsumeResetToken={() => setInitialResetToken("")}
-          initialOAuthError={oauthError}
-          onConsumeOAuthError={() => setOauthError(null)}
-          dark={dark}
-          onToggleTheme={() => setDark((d) => !d)}
-          onBackToLanding={() => setUnauthView("landing")}
-          onAuthenticated={handleAuthenticated}
-        />
+        <>
+          <AuthView
+            initialMode={authInitialMode}
+            preAuthData={preAuthData}
+            initialResetToken={initialResetToken}
+            onConsumeResetToken={() => setInitialResetToken("")}
+            initialOAuthError={oauthError}
+            onConsumeOAuthError={() => setOauthError(null)}
+            dark={dark}
+            onToggleTheme={() => setDark((d) => !d)}
+            onBackToLanding={() => setUnauthView("landing")}
+            onAuthenticated={handleAuthenticated}
+          />
+          <OfflineIndicator />
+        </>
       );
     }
     return (
-      <LandingPage
-        dark={dark}
-        onToggleTheme={() => setDark((d) => !d)}
-        onStartOnboarding={() => setUnauthView("onboarding")}
-        onOpenAuth={(mode) => {
-          setAuthInitialMode(mode);
-          setUnauthView("auth");
-        }}
-      />
+      <>
+        <LandingPage
+          dark={dark}
+          onToggleTheme={() => setDark((d) => !d)}
+          onStartOnboarding={() => setUnauthView("onboarding")}
+          onOpenAuth={(mode) => {
+            setAuthInitialMode(mode);
+            setUnauthView("auth");
+          }}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
   // Post-Auth Gate (Screens 9-11: Email Verification, Profile Setup, Welcome)
   if (!user.onboardingCompleted) {
     return (
-      <OnboardingFlow
-        user={user}
-        verificationNotice={verificationNotice}
-        onUserUpdated={(updated) => setUser(updated)}
-        onCompleted={handleOnboardingCompleted}
-        onLogout={handleLogout}
-      />
+      <>
+        <Suspense fallback={<ViewChunkFallback />}>
+          <OnboardingFlow
+            user={user}
+            verificationNotice={verificationNotice}
+            onUserUpdated={(updated) => setUser(updated)}
+            onCompleted={handleOnboardingCompleted}
+            onLogout={handleLogout}
+          />
+        </Suspense>
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -1305,7 +1382,8 @@ export const App: React.FC = () => {
         </div>
 
         {/* User Footer Card */}
-        <div className="p-2.5 border-t border-dpx-border">
+        <div className="p-2.5 border-t border-dpx-border space-y-2">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={() => handleNavigate("profile")}
@@ -1426,16 +1504,18 @@ export const App: React.FC = () => {
         </header>
 
         {/* Modals & Drawers */}
-        {isExec && (
-          <AiRoutingModal
-            open={aiModalOpen}
-            status={aiProvidersStatus}
-            onClose={() => setAiModalOpen(false)}
-            onUpdated={(next) => {
-              setAiProvidersStatus(next);
-              if (next.routing) setStoredAiRouting(next.routing);
-            }}
-          />
+        {isExec && aiModalOpen && (
+          <Suspense fallback={null}>
+            <AiRoutingModal
+              open={aiModalOpen}
+              status={aiProvidersStatus}
+              onClose={() => setAiModalOpen(false)}
+              onUpdated={(next) => {
+                setAiProvidersStatus(next);
+                if (next.routing) setStoredAiRouting(next.routing);
+              }}
+            />
+          </Suspense>
         )}
 
         <NotificationCenter
@@ -1482,6 +1562,7 @@ export const App: React.FC = () => {
                 : "flex-1 w-full min-w-0 px-3 sm:px-5 lg:px-8 pt-4 pb-24 lg:pb-8 max-w-7xl mx-auto"
           }
         >
+          <Suspense fallback={<ViewChunkFallback />}>
           {nav === "home" && (
             <HomeDashboardView
               user={user}
@@ -1658,6 +1739,7 @@ export const App: React.FC = () => {
               onNavigate={handleNavigate}
             />
           )}
+          </Suspense>
         </main>
       </div>
 
@@ -1737,15 +1819,18 @@ export const App: React.FC = () => {
                 })}
             </div>
 
-            <div className="pt-2 border-t border-dpx-border flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setDark((d) => !d)}
-                className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                {dark ? "Light Mode" : "Dark Mode"}
-              </button>
+            <div className="pt-2 border-t border-dpx-border flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDark((d) => !d)}
+                  className="min-h-[38px] px-3 rounded-md border border-dpx-border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                  {dark ? "Light Mode" : "Dark Mode"}
+                </button>
+                <PWAInstallButton compact />
+              </div>
               <button
                 type="button"
                 onClick={() => void handleLogout()}
@@ -1758,6 +1843,8 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 };

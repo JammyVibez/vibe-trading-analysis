@@ -1,6 +1,7 @@
 import "dotenv/config";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import compression from "compression";
 import express, { NextFunction, Request, Response } from "express";
 
 import { attachFinalErrorHandler, createApiApp } from "./src/app.js";
@@ -8,6 +9,7 @@ import { runDueAutonomousScans } from "./src/server/aiAlertEngine.js";
 import { runDueIntelligenceAutoScan } from "./src/server/intelligenceScanner.js";
 import { startMarketIntelligenceScheduler } from "./src/server/marketIntelligence.js";
 import { checkAllUsersOpenJournalSetups } from "./src/server/outcomeTracker.js";
+import { runDueAdminSniperAutoScan } from "./src/server/sniperScanner.js";
 import { runScheduledPositionMonitorSweep } from "./src/server/tradePositionMonitor.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +20,14 @@ const HOST = "0.0.0.0";
 
 async function startServer() {
   const app = await createApiApp({ attachErrorHandler: false });
+
+  // Gzip-compress all text responses (JS, CSS, HTML, JSON, SVG) for weak/mobile networks
+  app.use(
+    compression({
+      threshold: 1024,
+      level: 6,
+    })
+  );
 
   app.use("/api", (_req: Request, res: Response) => {
     res.status(404).json({ detail: "API endpoint not found" });
@@ -48,8 +58,24 @@ async function startServer() {
       }
     });
   } else {
-    app.use(express.static(DIST_DIR));
+    app.use(
+      express.static(DIST_DIR, {
+        etag: true,
+        lastModified: true,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, "/");
+          if (normalized.endsWith("/index.html") || normalized.endsWith("/sw.js") || normalized.endsWith(".webmanifest")) {
+            res.setHeader("Cache-Control", "no-cache, must-revalidate");
+          } else if (normalized.includes("/assets/") && /-[A-Za-z0-9_-]{8}\.(js|css|jpg|jpeg|png|svg|woff2?)$/i.test(normalized)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else if (/\.(jpg|jpeg|png|svg|webp|ico|woff2?)$/i.test(normalized)) {
+            res.setHeader("Cache-Control", "public, max-age=604800");
+          }
+        },
+      })
+    );
     app.get("*", (_req: Request, res: Response) => {
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
       res.sendFile(path.join(DIST_DIR, "index.html"));
     });
   }
@@ -127,6 +153,23 @@ async function startServer() {
   };
   setTimeout(triggerPositionGuard, 35_000);
   setInterval(triggerPositionGuard, 90_000);
+
+  // Admin-only Multi-Source Sniper Scanner Auto-Scan toggle scheduler (checks every 30s for 3-5m intervals)
+  const triggerSniperAutoScan = () => {
+    void runDueAdminSniperAutoScan()
+      .then((res) => {
+        if (res.ran) {
+          console.log(
+            `[SniperScanner Auto] Run ${res.scanId} completed -> dispatched ${res.alertsDispatched ?? 0} admin-only alert(s).`
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn("[SniperScanner Auto] Scheduler warning:", err instanceof Error ? err.message : String(err));
+      });
+  };
+  setTimeout(triggerSniperAutoScan, 20_000);
+  setInterval(triggerSniperAutoScan, 30_000);
 }
 
 startServer().catch((err) => {

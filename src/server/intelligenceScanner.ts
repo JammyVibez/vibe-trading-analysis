@@ -25,8 +25,10 @@ import {
 import {
   getPlatformConvexSync,
   isMissingConvexFunctionError,
+  listMemories,
   type UserProfile,
 } from "./journalStore.js";
+import { formatMistakeGuardrailsForPrompt } from "./mistakeLearning.js";
 import {
   discoverLiquidCryptoPairs,
   fetchMarketOHLCV,
@@ -756,7 +758,13 @@ async function enrichItemWithOptionalAiReasoning(
 
   try {
     const st = item.shortTermReport;
-    const prompt = `You are a disciplined senior market analyst with 15 years of short-term trading experience reviewing a strictly educational/paper-trading report.
+    let memoryGuardrails = "";
+    try {
+      memoryGuardrails = formatMistakeGuardrailsForPrompt(listMemories(), item.symbol);
+    } catch {
+      memoryGuardrails = "";
+    }
+    const prompt = `You are a disciplined senior market analyst with 20+ years of institutional trading experience reviewing a strictly educational/paper-trading report.
 Reason objectively with NO predetermined bullish or bearish bias. Do NOT invent or alter ANY numerical level, pip distance, or score. Do NOT promise profits or claim unverified win rates.
 
 Symbol: ${item.symbol} (${item.assetClass}) | Timeframe: ${item.timeframe} | Session: ${item.tradingSession}
@@ -769,7 +777,8 @@ MTF Context: ${st?.mtfStack.summary ?? item.multiTimeframeContext.alignmentLabel
 ICT/SMC: ${item.ictSmcSummary.trend}, Latest Event: ${item.ictSmcSummary.latestEvent}, Zone: ${item.ictSmcSummary.currentZone} (Proposed: ${item.ictSmcSummary.proposedZoneLocation ?? "N/A"})
 Classical TA: ${item.classicalSummary.channelState}, Pattern: ${item.classicalSummary.candlestickPattern}, Divergences: ${item.classicalSummary.divergenceSummary}
 Levels: Entry ${item.entryZoneText}, SL ${item.stopLoss ?? "N/A"}, TP1 ${item.takeProfit1 ?? "N/A"}, R:R ${item.riskRewardRatio ?? "N/A"}:1
-Macro Risk: ${st?.macroEventRisk.uncertaintyWarning ?? item.macroContext.cautionReason ?? "None imminent"}`;
+Macro Risk: ${st?.macroEventRisk.uncertaintyWarning ?? item.macroContext.cautionReason ?? "None imminent"}
+${memoryGuardrails ? `\n${memoryGuardrails}\nExplicitly note if this setup respects or violates any past mistake guardrail.` : ""}`;
 
     const aiRes = await runProviderStructuredJson<{
       reasoning?: string;

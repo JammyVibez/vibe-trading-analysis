@@ -26,6 +26,16 @@ import {
   aggregatePaperTradingStats,
   runLiveShortTermEvaluation,
 } from "../server/shortTermEvaluator.js";
+import {
+  getSniperScannerOverview,
+  markFillRecordStatus,
+  runAdminSniperScan,
+  runOnlineResearchForSymbol,
+  saveLearnedLessonForAdmin,
+  updateSniperAutoScanConfig,
+} from "../server/sniperScanner.js";
+import type { FillQualityStatus } from "../server/institutionalDiscipline.js";
+import type { MemoryCategory } from "../server/journalStore.js";
 
 const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
@@ -278,3 +288,157 @@ intelligenceRouter.post("/api/admin/intelligence/decision", async (req: Request,
     res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
   }
 });
+
+// --- Admin-Only Multi-Source Sniper Scanner (Binance + Bybit + TradingView) ---
+intelligenceRouter.get("/api/admin/sniper-scanner/overview", (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    res.json(getSniperScannerOverview(admin));
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+intelligenceRouter.post("/api/admin/sniper-scanner/scan", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const body = (req.body || {}) as {
+      symbols?: string[];
+      timeframe?: string;
+      dispatchAdminAlerts?: boolean;
+      includeAiReasoning?: boolean;
+    };
+    const run = await runAdminSniperScan({
+      actingUser: admin,
+      symbols: Array.isArray(body.symbols) ? body.symbols : undefined,
+      timeframe: typeof body.timeframe === "string" ? body.timeframe : "15m",
+      dispatchAdminAlerts: body.dispatchAdminAlerts !== false,
+      includeAiReasoning: body.includeAiReasoning !== false,
+    });
+    await flushIfServerless();
+    res.status(201).json({
+      run,
+      overview: getSniperScannerOverview(admin),
+    });
+  } catch (err) {
+    res.status(500).json({ detail: formatProviderErrorMessage(err) });
+  }
+});
+
+intelligenceRouter.post(
+  "/api/admin/sniper-scanner/online-brief",
+  async (req: Request, res: Response) => {
+    try {
+      const admin = requireExecutiveAdmin(res);
+      if (!admin) return;
+      const body = (req.body || {}) as { symbol?: string; timeframe?: string };
+      const symbol = String(body.symbol || "").trim();
+      if (!symbol) {
+        res.status(400).json({ detail: "Instrument symbol is required for online research." });
+        return;
+      }
+      const brief = await runOnlineResearchForSymbol({
+        actingUser: admin,
+        symbol,
+        timeframe: typeof body.timeframe === "string" ? body.timeframe : "15m",
+      });
+      await flushIfServerless();
+      res.json({ brief });
+    } catch (err) {
+      res.status(400).json({ detail: formatProviderErrorMessage(err) });
+    }
+  }
+);
+
+intelligenceRouter.post(
+  "/api/admin/sniper-scanner/save-lesson",
+  async (req: Request, res: Response) => {
+    try {
+      const admin = requireExecutiveAdmin(res);
+      if (!admin) return;
+      const body = (req.body || {}) as {
+        symbol?: string;
+        timeframe?: string;
+        category?: MemoryCategory;
+        title?: string;
+        lesson?: string;
+        mistakeTag?: string;
+        importance?: number;
+      };
+      const memory = saveLearnedLessonForAdmin({
+        actingUser: admin,
+        symbol: String(body.symbol || "GLOBAL"),
+        timeframe: typeof body.timeframe === "string" ? body.timeframe : "15m",
+        category: body.category || "mistake_lesson",
+        title: String(body.title || ""),
+        lesson: String(body.lesson || ""),
+        mistakeTag: typeof body.mistakeTag === "string" ? body.mistakeTag : undefined,
+        importance: typeof body.importance === "number" ? body.importance : 4,
+      });
+      await flushIfServerless();
+      res.status(201).json({ memory });
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
+
+intelligenceRouter.put(
+  "/api/admin/sniper-scanner/auto-scan",
+  async (req: Request, res: Response) => {
+    try {
+      const admin = requireExecutiveAdmin(res);
+      if (!admin) return;
+      const body = (req.body || {}) as {
+        enabled?: boolean;
+        intervalMinutes?: number;
+        timeframe?: string;
+        symbols?: string[];
+        dispatchAdminAlerts?: boolean;
+        includeAiReasoning?: boolean;
+      };
+      const autoScanConfig = updateSniperAutoScanConfig(admin, body);
+      await flushIfServerless();
+      res.json({
+        autoScanConfig,
+        overview: getSniperScannerOverview(admin),
+      });
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
+
+intelligenceRouter.post(
+  "/api/admin/sniper-scanner/fill-status",
+  async (req: Request, res: Response) => {
+    try {
+      const admin = requireExecutiveAdmin(res);
+      if (!admin) return;
+      const body = (req.body || {}) as {
+        recordId?: string;
+        status?: FillQualityStatus;
+        slippagePips?: number | null;
+        note?: string;
+      };
+      if (!body.recordId || !body.status) {
+        res.status(400).json({ detail: "Both recordId and status are required." });
+        return;
+      }
+      const result = markFillRecordStatus({
+        actingUser: admin,
+        recordId: String(body.recordId),
+        status: body.status,
+        slippagePips: typeof body.slippagePips === "number" ? body.slippagePips : null,
+        note: typeof body.note === "string" ? body.note : undefined,
+      });
+      await flushIfServerless();
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
+

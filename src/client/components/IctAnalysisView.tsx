@@ -295,7 +295,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
   const activeModeMeta = ANALYSIS_MODES.find((m) => m.id === analysisMode) ?? ANALYSIS_MODES[0];
   const exchangeRoutingHint =
     (exchange === "binance" || exchange === "bybit" || exchange === "okx") && isNonCryptoTicker(symbol)
-      ? `${symbol.toUpperCase()} is not listed on ${exchange.toUpperCase()} spot/perps. Analysis automatically routes to Yahoo Finance.`
+      ? `${symbol.toUpperCase()} is not listed on ${exchange.toUpperCase()} spot/perps. Analysis automatically routes to TradingView live charts.`
       : null;
 
   return (
@@ -439,7 +439,7 @@ export const IctAnalysisView: React.FC<IctAnalysisViewProps> = ({
               <option value="binance">Binance</option>
               <option value="bybit">Bybit</option>
               <option value="okx">OKX</option>
-              <option value="yahoo">Yahoo Finance</option>
+              <option value="tradingview">TradingView</option>
             </select>
           </div>
           <div className="col-span-1 sm:col-span-2 lg:col-span-1">

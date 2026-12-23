@@ -1,3 +1,8 @@
+import {
+  fetchTradingViewKlines,
+  fetchTradingViewLiveQuote,
+} from "./tradingViewFeed.js";
+
 export interface OHLCVBar {
   time: number; // unix ms
   date: string; // ISO string or YYYY-MM-DD HH:mm
@@ -19,7 +24,7 @@ export type PreferredExchange =
   | "oanda"
   | "finnhub"
   | "twelvedata"
-  | "yahoo";
+  | "tradingview";
 
 export type MarketDataFreshness =
   | "live_ws"
@@ -1017,106 +1022,7 @@ function aggregateHourlyTo4h(hourly: OHLCVBar[]): OHLCVBar[] {
   return aggregateHourlyTo4hWithMeta(hourly).bars;
 }
 
-async function fetchYahooKlines(
-  yahooSymbol: string,
-  tf: Timeframe,
-  limit = 260
-): Promise<{
-  source: string;
-  bars: OHLCVBar[];
-  note?: string;
-  marketTimeMs?: number;
-  regularMarketPrice?: number;
-  incompleteAggregatedBars?: number;
-}> {
-  const extended = limit > 350;
-  const configMap: Record<Timeframe, { interval: string; range: string; aggregate4h?: boolean; aggregate3m?: boolean }> = {
-    "1m": { interval: "1m", range: "1d" },
-    "3m": { interval: "1m", range: "2d", aggregate3m: true },
-    "5m": { interval: "5m", range: extended ? "1mo" : "5d" },
-    "15m": { interval: "15m", range: extended ? "1mo" : "1mo" },
-    "30m": { interval: "30m", range: extended ? "1mo" : "1mo" },
-    "1h": { interval: "60m", range: extended ? "6mo" : "3mo" },
-    "4h": { interval: "60m", range: extended ? "1y" : "6mo", aggregate4h: true },
-    "1d": { interval: "1d", range: limit > 1100 ? "10y" : extended ? "5y" : "2y" },
-    "1w": { interval: "1wk", range: extended ? "10y" : "5y" },
-    "1M": { interval: "1mo", range: "10y" },
-  };
-  const cfg = configMap[tf];
-  const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
-
-  let lastErr: Error | null = null;
-  for (const host of hosts) {
-    try {
-      const url = `${host}/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${cfg.interval}&range=${cfg.range}`;
-      const resp = await fetch(url, {
-        headers: { "User-Agent": "Mozilla/5.0" },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!resp.ok) throw new Error(`Yahoo ${resp.status}`);
-      const json = (await resp.json()) as any;
-      const result = json?.chart?.result?.[0];
-      if (!result || !Array.isArray(result.timestamp)) {
-        throw new Error(json?.chart?.error?.description || "Symbol not found on Yahoo Finance");
-      }
-      const quote = result.indicators?.quote?.[0] || {};
-      const bars: OHLCVBar[] = [];
-      for (let i = 0; i < result.timestamp.length; i++) {
-        const o = quote.open?.[i];
-        const h = quote.high?.[i];
-        const l = quote.low?.[i];
-        const c = quote.close?.[i];
-        const v = quote.volume?.[i] ?? 0;
-        if (o == null || h == null || l == null || c == null) continue;
-        const ms = Number(result.timestamp[i]) * 1000;
-        bars.push({
-          time: ms,
-          date: formatBarDate(ms, cfg.aggregate4h ? "1h" : tf),
-          open: Number(o),
-          high: Number(h),
-          low: Number(l),
-          close: Number(c),
-          volume: Number(v) || 0,
-        });
-      }
-      if (bars.length === 0) throw new Error("No valid OHLCV bars returned");
-      const meta = result.meta || {};
-      const regularMarketPrice = Number.isFinite(Number(meta.regularMarketPrice))
-        ? Number(meta.regularMarketPrice)
-        : undefined;
-      const marketTimeMs = Number.isFinite(Number(meta.regularMarketTime))
-        ? Number(meta.regularMarketTime) * 1000
-        : undefined;
-      if (cfg.aggregate3m) {
-        const agg = aggregateBarsToBucket(bars, 3 * 60_000, "3m");
-        return {
-          source: "Yahoo Finance (1m->3m aggregated)",
-          bars: agg.bars,
-          marketTimeMs,
-          regularMarketPrice,
-        };
-      }
-      if (cfg.aggregate4h) {
-        const agg = aggregateHourlyTo4hWithMeta(bars);
-        return {
-          source: "Yahoo Finance (1H->4H aggregated)",
-          bars: agg.bars,
-          incompleteAggregatedBars: agg.incompleteBuckets,
-          note:
-            agg.incompleteBuckets > 0
-              ? `4H bars aggregated from Yahoo Finance 1H series (${agg.incompleteBuckets} historical buckets had < 4 hourly bars).`
-              : "4H bars aggregated from Yahoo Finance 1H series.",
-          marketTimeMs,
-          regularMarketPrice,
-        };
-      }
-      return { source: "Yahoo Finance", bars: dedupeSortBars(bars), marketTimeMs, regularMarketPrice };
-    } catch (err) {
-      lastErr = err instanceof Error ? err : new Error(String(err));
-    }
-  }
-  throw lastErr ?? new Error("Yahoo Finance unavailable");
-}
+// Yahoo Finance removed — all non-crypto & fallback candles stream live via TradingView (tradingViewFeed.ts).
 
 function getOandaBaseUrl(): string {
   const env = (process.env.OANDA_ENV || "practice").trim().toLowerCase();
@@ -1312,7 +1218,7 @@ const ALL_MARKET_PROVIDERS: Array<Exclude<PreferredExchange, "auto">> = [
   "oanda",
   "finnhub",
   "twelvedata",
-  "yahoo",
+  "tradingview",
 ];
 
 function getProviderTelemetry(provider: Exclude<PreferredExchange, "auto">): ProviderTelemetryMutable {
@@ -1339,7 +1245,7 @@ async function runWithProviderTelemetry<T>(
 ): Promise<T> {
   const row = getProviderTelemetry(provider);
   const minSpacingMs =
-    provider === "yahoo" || provider === "twelvedata" || provider === "finnhub" ? 180 : 90;
+    provider === "tradingview" || provider === "twelvedata" || provider === "finnhub" ? 180 : 90;
   const now = Date.now();
   if (row.nextAllowedAtMs > now) {
     const waitMs = Math.min(400, row.nextAllowedAtMs - now);
@@ -1650,13 +1556,14 @@ export async function compareCrossProviderPrice(
         // try next secondary venue
       }
     }
-  } else if (!isPrimary("yahoo")) {
+  } else if (!isPrimary("tradingview")) {
     try {
-      const y = await runWithProviderTelemetry("yahoo", () => fetchYahooKlines(inst.yahooSymbol, "15m", 10));
-      const p = y.regularMarketPrice ?? y.bars[y.bars.length - 1]?.close;
-      if (Number.isFinite(p) && p > 0) {
-        secondaryProvider = "Yahoo Finance";
-        secondaryPrice = p;
+      const q = await runWithProviderTelemetry("tradingview", () =>
+        fetchTradingViewLiveQuote(inst.display, inst.assetClass)
+      );
+      if (typeof q.close === "number" && Number.isFinite(q.close) && q.close > 0) {
+        secondaryProvider = `TradingView (${q.ticker})`;
+        secondaryPrice = q.close;
       }
     } catch {
       // unavailable
@@ -1794,16 +1701,15 @@ export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSu
   const hasTwelveData = Boolean((process.env.TWELVEDATA_API_KEY || "").trim());
 
   if (inst.assetClass === "crypto") {
-    const providers: Array<Exclude<PreferredExchange, "auto">> = ["binance", "bybit", "okx", "coinbase", "gate"];
+    const providers: Array<Exclude<PreferredExchange, "auto">> = ["binance", "bybit", "okx", "coinbase", "gate", "tradingview"];
     if (hasTwelveData && inst.twelveDataSymbol) providers.push("twelvedata");
-    providers.push("yahoo");
     return {
       symbol: inst.display,
       assetClass: "crypto",
       supportedProviders: providers,
       recommendedProvider: "binance",
       wsSupported: true,
-      reason: "Crypto spot & perpetual derivatives supported via Binance/Bybit/OKX/Coinbase live feeds.",
+      reason: "Crypto spot & perpetual derivatives supported via Binance, Bybit, and TradingView live feeds.",
     };
   }
 
@@ -1811,11 +1717,12 @@ export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSu
   if (hasOanda && inst.oandaInstrument) providers.push("oanda");
   if (hasFinnhub && inst.finnhubSymbol) providers.push("finnhub");
   if (hasTwelveData && inst.twelveDataSymbol) providers.push("twelvedata");
-  providers.push("yahoo");
+  providers.push("tradingview");
 
   const recommended = providers[0];
   const wsActive = Boolean(
-    (hasOanda && (process.env.OANDA_ACCOUNT_ID || "").trim() && inst.oandaInstrument) ||
+    recommended === "tradingview" ||
+      (hasOanda && (process.env.OANDA_ACCOUNT_ID || "").trim() && inst.oandaInstrument) ||
       (hasFinnhub && inst.finnhubSymbol)
   );
   const label =
@@ -1835,9 +1742,9 @@ export function getProviderSupportForSymbol(rawSymbol: string): SymbolProviderSu
     recommendedProvider: recommended,
     wsSupported: wsActive,
     reason:
-      recommended !== "yahoo"
+      recommended !== "tradingview"
         ? `${label} (${inst.display}) connected via ${recommended.toUpperCase()} real-time market feed${wsActive ? " (live tick streaming enabled)" : ""}.`
-        : `${label} (${inst.display}) uses fast Yahoo Finance 1m intraday quote sync (~3.5s refresh). Add OANDA_API_KEY, FINNHUB_API_KEY, or TWELVEDATA_API_KEY in Secrets for sub-second institutional feeds.`,
+        : `${label} (${inst.display}) connected via TradingView live OHLCV WebSocket & quote feed.`,
   };
 }
 
@@ -1902,8 +1809,10 @@ export async function fetchMarketOHLCV(
         fetchTwelveDataKlines(instrument.twelveDataSymbol!, tf, limit)
       );
     }
-    if (provider === "yahoo") {
-      return await runWithProviderTelemetry("yahoo", () => fetchYahooKlines(instrument.yahooSymbol, tf, limit));
+    if (provider === "tradingview") {
+      return await runWithProviderTelemetry("tradingview", () =>
+        fetchTradingViewKlines(instrument.display, instrument.assetClass, tf, limit)
+      );
     }
     return null;
   };
@@ -1912,13 +1821,13 @@ export async function fetchMarketOHLCV(
   if ((process.env.OANDA_API_KEY || "").trim()) configuredNonCrypto.push("oanda");
   if ((process.env.FINNHUB_API_KEY || "").trim()) configuredNonCrypto.push("finnhub");
   if ((process.env.TWELVEDATA_API_KEY || "").trim()) configuredNonCrypto.push("twelvedata");
-  configuredNonCrypto.push("yahoo");
+  configuredNonCrypto.push("tradingview");
 
   const order: Array<Exclude<PreferredExchange, "auto">> =
     preferredExchange !== "auto"
-      ? [preferredExchange, "binance", "bybit", "okx", "coinbase", "gate", ...configuredNonCrypto]
+      ? [preferredExchange, "binance", "bybit", "tradingview", "okx", "coinbase", "gate", ...configuredNonCrypto]
       : instrument.assetClass === "crypto"
-        ? ["binance", "bybit", "okx", "coinbase", "gate", "yahoo"]
+        ? ["binance", "bybit", "tradingview", "okx", "coinbase", "gate"]
         : configuredNonCrypto;
 
   const tried = new Set<string>();
@@ -1948,8 +1857,6 @@ export async function fetchMarketOHLCV(
   const priceSpikeAnomalies = detectPriceSpikeAnomalies(trimmed, instrument.assetClass);
   const marketMeta = getInstrumentMarketMetadata(instrument.display);
 
-  const isYahoo = res.source.toLowerCase().includes("yahoo");
-  const yahooFresh = Boolean(isYahoo && res.marketTimeMs && Date.now() - res.marketTimeMs < 120_000);
   const lastBarMs = trimmed[trimmed.length - 1]?.time ?? 0;
   const maxStaleByTfMs: Record<Timeframe, number> = {
     "1m": 30 * 60_000,
@@ -1965,13 +1872,7 @@ export async function fetchMarketOHLCV(
   };
   const barAgeMs = lastBarMs > 0 ? Date.now() - lastBarMs : Number.POSITIVE_INFINITY;
   const isStale = barAgeMs > (maxStaleByTfMs[tf] ?? 12 * 3_600_000);
-  const computedFreshness: MarketDataFreshness = isStale
-    ? "stale"
-    : isYahoo
-      ? yahooFresh
-        ? "live_rest"
-        : "delayed"
-      : "live_rest";
+  const computedFreshness: MarketDataFreshness = isStale ? "stale" : "live_rest";
   const combinedWarning = [
     providerWarning,
     marketMeta.weekendClosed ? marketMeta.sessionNote : undefined,
@@ -2300,7 +2201,7 @@ export async function fetchLiveMarketMicrostructure(
     };
   }
 
-  // Non-crypto (Forex / Commodities / Indices / Equities): check OANDA / Finnhub live quotes first, then fast 1m Yahoo live quote
+  // Non-crypto (Forex / Commodities / Indices / Equities): check OANDA / Finnhub live quotes first, then TradingView live quote
   const oandaKey = (process.env.OANDA_API_KEY || "").trim();
   const oandaAcct = (process.env.OANDA_ACCOUNT_ID || "").trim();
   if (oandaKey && oandaAcct && inst.oandaInstrument) {
@@ -2348,7 +2249,7 @@ export async function fetchLiveMarketMicrostructure(
         }
       }
     } catch {
-      // fall through cleanly to Finnhub or Yahoo
+      // fall through cleanly to Finnhub or TradingView
     }
   }
 
@@ -2389,65 +2290,21 @@ export async function fetchLiveMarketMicrostructure(
         }
       }
     } catch {
-      // fall through to Yahoo
+      // fall through to TradingView
     }
   }
 
   try {
-    // Use 1m intraday bars when available for near-real-time non-crypto quote freshness
-    const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
-    let lastBar: OHLCVBar | undefined;
-    let regularMarketPrice: number | null = null;
-    let fresh = false;
-
-    for (const host of hosts) {
-      try {
-        const url = `${host}/v8/finance/chart/${encodeURIComponent(inst.yahooSymbol)}?interval=1m&range=1d`;
-        const resp = await fetch(url, {
-          headers: { "User-Agent": "Mozilla/5.0" },
-          signal: AbortSignal.timeout(4000),
-        });
-        if (!resp.ok) continue;
-        const json = (await resp.json()) as any;
-        const result = json?.chart?.result?.[0];
-        const meta = result?.meta || {};
-        if (Number.isFinite(Number(meta.regularMarketPrice))) {
-          regularMarketPrice = Number(meta.regularMarketPrice);
-        }
-        const mktTime = Number(meta.regularMarketTime) * 1000;
-        if (Number.isFinite(mktTime) && Date.now() - mktTime < 120_000) {
-          fresh = true;
-        }
-        const tsArr: number[] = result?.timestamp || [];
-        const q = result?.indicators?.quote?.[0] || {};
-        for (let i = tsArr.length - 1; i >= 0; i--) {
-          if (q.close?.[i] != null) {
-            lastBar = {
-              time: tsArr[i] * 1000,
-              date: formatBarDate(tsArr[i] * 1000, "5m"),
-              open: Number(q.open?.[i] ?? q.close[i]),
-              high: Number(q.high?.[i] ?? q.close[i]),
-              low: Number(q.low?.[i] ?? q.close[i]),
-              close: Number(q.close[i]),
-              volume: Number(q.volume?.[i] ?? 0),
-            };
-            break;
-          }
-        }
-        if (regularMarketPrice !== null || lastBar) break;
-      } catch {
-        // try next host
-      }
-    }
-
-    const finalPrice = regularMarketPrice ?? lastBar?.close ?? null;
+    const q = await runWithProviderTelemetry("tradingview", () =>
+      fetchTradingViewLiveQuote(inst.display, inst.assetClass)
+    );
     const snap: LiveMicrostructureSnapshot = {
       symbol: inst.display,
       assetClass: inst.assetClass,
-      provider: "Yahoo Finance (1m Live)",
-      dataFreshness: fresh ? "live_rest" : "delayed",
+      provider: `TradingView (${q.ticker})`,
+      dataFreshness: q.close !== null ? "live_rest" : "unavailable",
       fetchedAt: new Date().toISOString(),
-      lastPrice: finalPrice,
+      lastPrice: q.close,
       bestBid: null,
       bestAsk: null,
       spreadBps: null,
@@ -2457,14 +2314,12 @@ export async function fetchLiveMarketMicrostructure(
       bids: [],
       asks: [],
       recentTrades: [],
-      volume24h: lastBar?.volume ?? null,
+      volume24h: q.volume,
       fundingRatePct: null,
       nextFundingTime: null,
       openInterest: null,
-      derivativesNote: fresh
-        ? `Live 1-minute ${inst.assetClass} quote active for ${inst.display} (~3.5s polling).`
-        : `Latest ${inst.assetClass} quote synced for ${inst.display} (market outside active tick or delayed exchange feed).`,
-      note: `${inst.display} fast 1m quote sync active.`,
+      derivativesNote: `Live TradingView quote active for ${q.ticker}.`,
+      note: `${inst.display} synced directly from TradingView.`,
     };
     microCache.set(key, { expiresAt: Date.now() + 3_000, data: snap });
     return snap;
@@ -2472,7 +2327,7 @@ export async function fetchLiveMarketMicrostructure(
     return {
       symbol: inst.display,
       assetClass: inst.assetClass,
-      provider: "Yahoo Finance",
+      provider: "TradingView",
       dataFreshness: "unavailable",
       fetchedAt: new Date().toISOString(),
       lastPrice: null,
@@ -2489,7 +2344,7 @@ export async function fetchLiveMarketMicrostructure(
       fundingRatePct: null,
       nextFundingTime: null,
       openInterest: null,
-      derivativesNote: err instanceof Error ? err.message : "Feed unavailable",
+      derivativesNote: err instanceof Error ? err.message : "TradingView feed unavailable",
     };
   }
 }

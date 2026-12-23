@@ -1,5 +1,6 @@
 const AUTH_TOKEN_KEY = "dpx_auth_token";
 const AI_ROUTING_KEY = "dpx_ai_routing";
+const CACHED_USER_KEY = "dpx_cached_user";
 
 export function getAuthToken(): string {
   try {
@@ -20,6 +21,30 @@ export function setAuthToken(token: string): void {
 
 export function clearAuthToken(): void {
   setAuthToken("");
+  setCachedUserProfile(null);
+}
+
+export function getCachedUserProfile<T = Record<string, unknown>>(): T | null {
+  try {
+    const raw = localStorage.getItem(CACHED_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as T & { id?: string };
+    return parsed && parsed.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedUserProfile(user: unknown | null): void {
+  try {
+    if (user && typeof user === "object" && (user as { id?: string }).id) {
+      localStorage.setItem(CACHED_USER_KEY, JSON.stringify(user));
+    } else {
+      localStorage.removeItem(CACHED_USER_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getStoredAiRoutingRaw(): string {
@@ -44,6 +69,7 @@ export function setStoredAiRouting(routing: unknown): void {
 export interface FetchJsonOptions extends RequestInit {
   maxWarmupRetries?: number;
   retryDelayMs?: number;
+  timeoutMs?: number;
   onWarmupRetry?: (attempt: number, maxRetries: number) => void;
 }
 
@@ -62,16 +88,37 @@ function isServerStartingResponse(status: number, rawText: string, contentType: 
   return false;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  if (typeof AbortController === "undefined" || init.signal || timeoutMs <= 0) {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function waitForHealthReady(
   maxWaitAttempts: number,
   delayMs: number,
   onWarmupRetry?: (attempt: number, maxRetries: number) => void
 ): Promise<boolean> {
   for (let i = 1; i <= maxWaitAttempts; i++) {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return false;
+    }
     onWarmupRetry?.(i, maxWaitAttempts);
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    const waitMs = Math.min(delayMs * (i <= 2 ? 1 : 1.35), 4000);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
     try {
-      const resp = await fetch("/health", { cache: "no-store" });
+      const resp = await fetchWithTimeout("/health", { cache: "no-store" }, 5000);
       const raw = await resp.text();
       const ct = resp.headers.get("content-type");
       if (resp.ok && !isServerStartingResponse(resp.status, raw, ct)) {
@@ -81,7 +128,7 @@ async function waitForHealthReady(
         }
       }
     } catch {
-      // keep polling until server binds port 3000
+      // keep polling briefly until server responds
     }
   }
   return false;
@@ -91,7 +138,14 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
   url: string,
   options: FetchJsonOptions = {}
 ): Promise<{ status: number; ok: boolean; data: T }> {
-  const { maxWarmupRetries = 36, retryDelayMs = 1500, onWarmupRetry, headers, ...init } = options;
+  const {
+    maxWarmupRetries = 6,
+    retryDelayMs = 1200,
+    timeoutMs = 15000,
+    onWarmupRetry,
+    headers,
+    ...init
+  } = options;
 
   const mergedHeaders = new Headers(headers || {});
   const token = getAuthToken();
@@ -106,20 +160,31 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
   }
 
   let waitedForHealth = false;
+  const maxAttempts = 2;
 
-  for (let attempt = 0; attempt <= 2; attempt++) {
+  for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     let resp: Response;
     try {
-      resp = await fetch(url, {
-        cache: url.startsWith("/api/") ? "no-store" : init.cache,
-        ...init,
-        headers: mergedHeaders,
-      });
+      resp = await fetchWithTimeout(
+        url,
+        {
+          cache: url.startsWith("/api/") ? "no-store" : init.cache,
+          ...init,
+          headers: mergedHeaders,
+        },
+        timeoutMs
+      );
     } catch (err) {
-      if (!waitedForHealth) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new Error("You appear to be offline. Showing cached content until connection returns.");
+      }
+      if (!waitedForHealth && maxWarmupRetries > 0) {
         waitedForHealth = true;
         const ready = await waitForHealthReady(maxWarmupRetries, retryDelayMs, onWarmupRetry);
         if (ready) continue;
+      } else if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
+        continue;
       }
       throw err;
     }
@@ -128,16 +193,16 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
     const contentType = resp.headers.get("content-type");
 
     if (isServerStartingResponse(resp.status, raw, contentType)) {
-      if (!waitedForHealth) {
+      if (!waitedForHealth && maxWarmupRetries > 0) {
         waitedForHealth = true;
         const ready = await waitForHealthReady(maxWarmupRetries, retryDelayMs, onWarmupRetry);
         if (ready) continue;
-      } else if (attempt < 2) {
+      } else if (attempt < maxAttempts) {
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
         continue;
       }
       throw new Error(
-        "The app server is still finishing startup. Please wait a few seconds and try again."
+        "The app server is temporarily slow to respond. Please try again in a moment."
       );
     }
 
@@ -154,7 +219,7 @@ export async function fetchJsonWithWarmup<T = Record<string, any>>(
     return { status: resp.status, ok: resp.ok, data: parsed };
   }
 
-  throw new Error("The app server is still finishing startup. Please wait a few seconds and try again.");
+  throw new Error("Unable to reach DPX right now due to weak connectivity. Please retry.");
 }
 
 export async function apiRequest<T = Record<string, any>>(
@@ -232,7 +297,7 @@ export function resolveUserBadgeKind(input?: {
 }
 
 export function isClientSuperAdmin(role?: string): boolean {
-  return role === "super_admin";
+  return role === "super_admin" || role === "ceo";
 }
 
 export function isClientDirectMessageExec(role?: string): boolean {
