@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Award,
@@ -45,6 +45,7 @@ import {
 } from "../shared/cryptoSignalFormat";
 import { AuthView } from "./components/AuthView";
 import { DpxLogo } from "./components/DpxLogo";
+import { DpxSplashLoader } from "./components/DpxSplashLoader";
 import { HomeDashboardView } from "./components/HomeDashboardView";
 import { LandingPage } from "./components/LandingPage";
 import { OfflineIndicator, PWAInstallButton } from "./components/NetworkStatusBanner";
@@ -52,6 +53,7 @@ import { NotificationCenter, NotificationToast } from "./components/Notification
 import type { PreAuthOnboardingData } from "./components/PreAuthOnboarding";
 import { PremiumGateCard } from "./components/PremiumGateCard";
 import { RoleBadge } from "./components/RoleBadge";
+import { WELCOME_SEEN_STORAGE_KEY, WelcomeShowcase } from "./components/WelcomeShowcase";
 import type { AdminSignalDraft } from "./signalExtractor";
 
 const AcademyView = lazy(() =>
@@ -246,12 +248,43 @@ export const App: React.FC = () => {
     initialResetToken ? "auth" : "landing"
   );
   const [authInitialMode, setAuthInitialMode] = useState<"login" | "register">("register");
+  const [showWelcome, setShowWelcome] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("welcome") === "1") return true;
+      if (params.has("reset_token") || params.has("paystack_ref")) return false;
+      return window.localStorage.getItem(WELCOME_SEEN_STORAGE_KEY) !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const [splashPhase, setSplashPhase] = useState<"shown" | "exiting" | "done">("shown");
+  const splashMountTimeRef = useRef<number>(Date.now());
   const [preAuthData, setPreAuthData] = useState<PreAuthOnboardingData | null>(() =>
     readPreAuthStorage()
   );
   const [verificationNotice, setVerificationNotice] = useState<AuthResponse["verification"] | null>(
     null
   );
+
+  useEffect(() => {
+    if (authBooting || splashPhase !== "shown") return;
+    const elapsed = Date.now() - splashMountTimeRef.current;
+    const minHoldMs = 750;
+    const waitMs = Math.max(0, minHoldMs - elapsed);
+    const exitTimer = window.setTimeout(() => {
+      setSplashPhase("exiting");
+    }, waitMs);
+    return () => window.clearTimeout(exitTimer);
+  }, [authBooting, splashPhase]);
+
+  useEffect(() => {
+    if (splashPhase !== "exiting") return;
+    const doneTimer = window.setTimeout(() => {
+      setSplashPhase("done");
+    }, 320);
+    return () => window.clearTimeout(doneTimer);
+  }, [splashPhase]);
 
   useEffect(() => {
     if (user) setCachedUserProfile(user);
@@ -269,6 +302,10 @@ export const App: React.FC = () => {
       }
       if (url.searchParams.has("paystack_ref")) {
         url.searchParams.delete("paystack_ref");
+        changed = true;
+      }
+      if (url.searchParams.has("welcome")) {
+        url.searchParams.delete("welcome");
         changed = true;
       }
       if (changed) {
@@ -1196,25 +1233,20 @@ export const App: React.FC = () => {
     await loadJournal();
   };
 
-  // Boot spinner
+  const splashOverlay =
+    splashPhase !== "done" ? <DpxSplashLoader exiting={splashPhase === "exiting"} /> : null;
+
+  // Boot splash loader
   if (authBooting) {
     return (
       <>
-        <div className="min-h-[100dvh] bg-neutral-50 text-neutral-950 dark:bg-dpx-bg dark:text-neutral-100 flex items-center justify-center p-6">
-          <div className="flex flex-col items-center gap-4">
-            <DpxLogo size="lg" stacked />
-            <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-dpx-muted">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-dpx-teal" />
-              Restoring your DPX workspace...
-            </div>
-          </div>
-        </div>
+        <DpxSplashLoader />
         <OfflineIndicator />
       </>
     );
   }
 
-  // Unauthenticated Funnel: Landing -> Pre-Auth Onboarding (Screens 1-7) -> Auth (Screen 8)
+  // Unauthenticated Funnel: 3-Screen Welcome -> Landing -> Pre-Auth Onboarding (Screens 1-7) -> Auth (Screen 8)
   if (!user) {
     if (unauthView === "onboarding") {
       return (
@@ -1235,6 +1267,7 @@ export const App: React.FC = () => {
               }}
             />
           </Suspense>
+          {splashOverlay}
           <OfflineIndicator />
         </>
       );
@@ -1254,6 +1287,28 @@ export const App: React.FC = () => {
             onBackToLanding={() => setUnauthView("landing")}
             onAuthenticated={handleAuthenticated}
           />
+          {splashOverlay}
+          <OfflineIndicator />
+        </>
+      );
+    }
+    if (showWelcome) {
+      return (
+        <>
+          <WelcomeShowcase
+            onSkip={() => setShowWelcome(false)}
+            onSignIn={() => {
+              setShowWelcome(false);
+              setAuthInitialMode("login");
+              setUnauthView("auth");
+            }}
+            onCreateAccount={() => {
+              setShowWelcome(false);
+              setAuthInitialMode("register");
+              setUnauthView("auth");
+            }}
+          />
+          {splashOverlay}
           <OfflineIndicator />
         </>
       );
@@ -1269,6 +1324,7 @@ export const App: React.FC = () => {
             setUnauthView("auth");
           }}
         />
+        {splashOverlay}
         <OfflineIndicator />
       </>
     );
@@ -1287,6 +1343,7 @@ export const App: React.FC = () => {
             onLogout={handleLogout}
           />
         </Suspense>
+        {splashOverlay}
         <OfflineIndicator />
       </>
     );
@@ -1844,6 +1901,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {splashOverlay}
       <OfflineIndicator />
     </div>
   );

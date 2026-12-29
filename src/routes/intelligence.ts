@@ -36,6 +36,18 @@ import {
 } from "../server/sniperScanner.js";
 import type { FillQualityStatus } from "../server/institutionalDiscipline.js";
 import type { MemoryCategory } from "../server/journalStore.js";
+import {
+  checkInVaultSignalsLive,
+  clearUnsavedVaultSignals,
+  deleteVaultSignal,
+  getSignalVaultOverview,
+  getVaultCalibrationOverview,
+  recordIntelligenceItemsIntoVault,
+  reviewVaultSignalWithAi,
+  runVaultWalkForward,
+  updateVaultSignalFollowUp,
+  type VaultFollowUpStatus,
+} from "../server/signalVault.js";
 
 const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
@@ -162,6 +174,11 @@ intelligenceRouter.post(
         includeDeepMtfStack: true,
         bypassCache: body.bypassCache !== false,
       });
+      try {
+        recordIntelligenceItemsIntoVault([item], "manual_single");
+      } catch {
+        // non-fatal vault sync
+      }
       res.json({ item });
     } catch (err) {
       res.status(400).json({ detail: formatProviderErrorMessage(err) });
@@ -442,3 +459,138 @@ intelligenceRouter.post(
   }
 );
 
+// --- Persistent Admin Signal Vault (Survives Refreshes & Network Drops + Live Check-In) ---
+intelligenceRouter.get("/api/admin/signal-vault", (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    res.json(getSignalVaultOverview(admin));
+  } catch (err) {
+    res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+intelligenceRouter.post("/api/admin/signal-vault/check-in", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const body = (req.body || {}) as {
+      signalIds?: string[];
+      savedOnly?: boolean;
+    };
+    const result = await checkInVaultSignalsLive({
+      actingUser: admin,
+      signalIds: Array.isArray(body.signalIds)
+        ? body.signalIds.map((s) => String(s)).slice(0, 40)
+        : undefined,
+      savedOnly: body.savedOnly === true,
+    });
+    await flushIfServerless();
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ detail: formatProviderErrorMessage(err) });
+  }
+});
+
+intelligenceRouter.post("/api/admin/signal-vault/clear-unsaved", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const result = clearUnsavedVaultSignals(admin);
+    await flushIfServerless();
+    res.json({ ...result, overview: getSignalVaultOverview(admin) });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+intelligenceRouter.get("/api/admin/signal-vault/calibration", (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    res.json({ calibration: getVaultCalibrationOverview(admin) });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+intelligenceRouter.post("/api/admin/signal-vault/walk-forward", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const body = (req.body || {}) as {
+      symbol?: string;
+      timeframe?: string;
+      spreadBps?: number;
+      rrTarget?: number;
+    };
+    const symbol = String(body.symbol || "").trim().toUpperCase();
+    if (!symbol) {
+      res.status(400).json({ detail: "Symbol is required for walk-forward replay." });
+      return;
+    }
+    const result = await runVaultWalkForward({
+      actingUser: admin,
+      symbol,
+      timeframe: body.timeframe,
+      spreadBps: typeof body.spreadBps === "number" ? body.spreadBps : undefined,
+      rrTarget: typeof body.rrTarget === "number" ? body.rrTarget : undefined,
+    });
+    res.json({ replay: result });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+intelligenceRouter.post("/api/admin/signal-vault/:id/ai-review", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const id = decodeURIComponent(String(req.params.id || ""));
+    const signal = await reviewVaultSignalWithAi(admin, id);
+    await flushIfServerless();
+    res.json({ signal, overview: getSignalVaultOverview(admin) });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+intelligenceRouter.put("/api/admin/signal-vault/:id", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const id = decodeURIComponent(String(req.params.id || ""));
+    const body = (req.body || {}) as {
+      saved?: boolean;
+      followUpStatus?: VaultFollowUpStatus;
+      adminNotes?: string;
+    };
+    const validStatuses: VaultFollowUpStatus[] = ["watching", "ready", "placed", "skipped", "closed"];
+    const followUpStatus =
+      body.followUpStatus && validStatuses.includes(body.followUpStatus)
+        ? body.followUpStatus
+        : undefined;
+    const updated = updateVaultSignalFollowUp(admin, id, {
+      saved: typeof body.saved === "boolean" ? body.saved : undefined,
+      followUpStatus,
+      adminNotes: typeof body.adminNotes === "string" ? body.adminNotes : undefined,
+    });
+    await flushIfServerless();
+    res.json({ signal: updated, overview: getSignalVaultOverview(admin) });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+intelligenceRouter.delete("/api/admin/signal-vault/:id", async (req: Request, res: Response) => {
+  try {
+    const admin = requireExecutiveAdmin(res);
+    if (!admin) return;
+    const id = decodeURIComponent(String(req.params.id || ""));
+    const result = deleteVaultSignal(admin, id);
+    await flushIfServerless();
+    res.json({ ...result, overview: getSignalVaultOverview(admin) });
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});

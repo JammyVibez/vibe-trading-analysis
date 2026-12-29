@@ -121,8 +121,21 @@ export const IntelligenceDeskView: React.FC<IntelligenceDeskViewProps> = ({
   onFlashNotice,
   onReportError,
 }) => {
-  const [overview, setOverview] = useState<IntelligenceDeskOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [overview, setOverview] = useState<IntelligenceDeskOverview | null>(() => {
+    try {
+      const raw = window.localStorage.getItem("dpx_intel_desk_overview_v1");
+      return raw ? (JSON.parse(raw) as IntelligenceDeskOverview) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(() => {
+    try {
+      return !window.localStorage.getItem("dpx_intel_desk_overview_v1");
+    } catch {
+      return true;
+    }
+  });
   const [scanning, setScanning] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [analyzingSingle, setAnalyzingSingle] = useState(false);
@@ -133,7 +146,14 @@ export const IntelligenceDeskView: React.FC<IntelligenceDeskViewProps> = ({
   const [subTab, setSubTab] = useState<DeskSubTab>("opportunities");
   const [filterMode, setFilterMode] = useState<OpportunityFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [adHocItem, setAdHocItem] = useState<IntelligenceOpportunityItem | null>(null);
+  const [adHocItem, setAdHocItem] = useState<IntelligenceOpportunityItem | null>(() => {
+    try {
+      const raw = window.localStorage.getItem("dpx_intel_desk_adhoc_v1");
+      return raw ? (JSON.parse(raw) as IntelligenceOpportunityItem) : null;
+    } catch {
+      return null;
+    }
+  });
   const [singleSymbol, setSingleSymbol] = useState("BTCUSDT");
   const [singleTimeframe, setSingleTimeframe] = useState("15m");
   const [decisionTier, setDecisionTier] = useState<"free" | "premium">("premium");
@@ -191,6 +211,20 @@ export const IntelligenceDeskView: React.FC<IntelligenceDeskViewProps> = ({
     try {
       const data = await apiRequest<IntelligenceDeskOverview>("/api/admin/intelligence/overview", "GET");
       setOverview(data);
+      try {
+        const slim = data.latestRun
+          ? {
+              ...data,
+              latestRun: {
+                ...data.latestRun,
+                items: data.latestRun.items.map((it) => ({ ...it, chartSvgDataUrl: undefined })),
+              },
+            }
+          : data;
+        window.localStorage.setItem("dpx_intel_desk_overview_v1", JSON.stringify(slim));
+      } catch {
+        // ignore storage quota errors
+      }
       if (data.config) {
         setCfgMarkets(data.config.enabledMarkets);
         setCfgTimeframe(data.config.defaultTimeframe);
@@ -212,6 +246,19 @@ export const IntelligenceDeskView: React.FC<IntelligenceDeskViewProps> = ({
       setLoading(false);
     }
   }, [selectedId, adHocItem]);
+
+  useEffect(() => {
+    try {
+      if (adHocItem) {
+        window.localStorage.setItem(
+          "dpx_intel_desk_adhoc_v1",
+          JSON.stringify({ ...adHocItem, chartSvgDataUrl: undefined })
+        );
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [adHocItem]);
 
   useEffect(() => {
     void loadOverview();

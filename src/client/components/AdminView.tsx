@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  BookmarkCheck,
   Brain,
   CandlestickChart,
   Check,
@@ -122,6 +123,7 @@ import { MemoryView } from "./MemoryView";
 import { QuantStudioView } from "./QuantStudioView";
 import { ReportsHistoryView } from "./ReportsHistoryView";
 import { RoleBadge } from "./RoleBadge";
+import { SignalVaultView, type VaultSignalRecord } from "./SignalVaultView";
 import { SniperScannerView } from "./SniperScannerView";
 import { UnifiedAiStudio } from "./UnifiedAiStudio";
 
@@ -160,6 +162,7 @@ export interface AdminViewProps {
 
 type AdminModuleTab =
   | "overview"
+  | "signal_vault"
   | "ai_studio"
   | "intelligence_desk"
   | "sniper_scanner"
@@ -213,8 +216,54 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const isExecutive = isClientExecutiveAdmin(currentUser.role);
   const isSuperAdmin = isClientSuperAdmin(currentUser.role);
 
-  const [moduleTab, setModuleTab] = useState<AdminModuleTab>("overview");
+  const [moduleTab, setModuleTab] = useState<AdminModuleTab>(() => {
+    try {
+      const saved = window.localStorage.getItem("dpx_admin_active_tab_v1") as AdminModuleTab | null;
+      const valid: AdminModuleTab[] = [
+        "overview",
+        "signal_vault",
+        "ai_studio",
+        "intelligence_desk",
+        "sniper_scanner",
+        "signals",
+        "market_intel",
+        "academy",
+        "moderation",
+        "support_inbox",
+        "users_billing",
+        "media_delete",
+        "content_hub",
+        "system_ai",
+      ];
+      if (saved && valid.includes(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return "overview";
+  });
+  const [vaultBadgeCount, setVaultBadgeCount] = useState<number>(0);
   const [studioTab, setStudioTab] = useState<PrivateStudioTab>("studio");
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("dpx_admin_active_tab_v1", moduleTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [moduleTab]);
+
+  useEffect(() => {
+    if (!isExecutive) return;
+    try {
+      const raw = window.localStorage.getItem("dpx_admin_signal_vault_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { summary?: { total?: number; saved?: number } };
+        setVaultBadgeCount(parsed?.summary?.saved || parsed?.summary?.total || 0);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isExecutive]);
 
   // Overview & Users
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
@@ -888,6 +937,46 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setQuickSignalDraft(null);
     setModuleTab("signals");
     flashNotice(`Imported ${draft.symbol} setup from ${draft.sourceLabel} into Signals CMS.`);
+  };
+
+  const promoteVaultSignalToCms = (sig: VaultSignalRecord) => {
+    const direction: "BUY" | "SELL" = sig.action === "SELL" ? "SELL" : "BUY";
+    const category: AdminSignalRecord["category"] = /BTC|ETH|SOL|USDT|USDC/i.test(sig.symbol)
+      ? "Crypto"
+      : /XAU|XAG|OIL|WTI|BRENT|NGAS/i.test(sig.symbol)
+        ? "Commodities"
+        : /NAS|US30|SPX|DAX|UK100|JP225|NDX|DJI/i.test(sig.symbol)
+          ? "Indices"
+          : "Forex";
+    const fmtNum = (n: number | null) => (n !== null && Number.isFinite(n) ? String(n) : "");
+    applyDraftToSignalsCms({
+      sourceLabel: "Signal Vault (3-Level Checked)",
+      symbol: sig.symbol,
+      category,
+      direction,
+      timeframe: sig.timeframe,
+      tier: "premium",
+      confidenceScore: sig.threeLevel.combinedScore,
+      directionalConfidence: sig.directionalConfidence,
+      setupQuality: sig.setupQuality,
+      finalStatus: sig.threeLevel.readyToPlace ? "QUALIFIED" : "AWAITING_CONFIRMATION",
+      wasWaitOrNoTrade: !sig.threeLevel.readyToPlace,
+      entryZone: sig.entryZoneText,
+      stopLoss: fmtNum(sig.stopLoss),
+      takeProfit1: fmtNum(sig.takeProfit1),
+      takeProfit2: fmtNum(sig.takeProfit2),
+      takeProfit3: fmtNum(sig.takeProfit3),
+      riskRewardRatio: sig.riskRewardRatio !== null ? `${sig.riskRewardRatio.toFixed(2)}` : "",
+      invalidationLevel: fmtNum(sig.invalidationLevel ?? sig.stopLoss),
+      previewSummary: `${sig.symbol} ${direction} · ${sig.threeLevel.agreementLabel} · ${sig.liveCheckIn.verdictLabel}`,
+      marketContext: `${sig.tradingSession} · ${sig.provider} · Live price ${fmtNum(sig.liveCheckIn.livePrice)}`,
+      educationalExplanation: sig.humanTraderRead.fullNote,
+      ictSmcEvidence: [
+        ...sig.threeLevel.levels.map((l) => `${l.label}: ${l.status} (${l.bias}, ${l.score})`),
+        sig.liveCheckIn.headline,
+      ],
+      chartImageUrl: sig.chartSvgDataUrl || "",
+    });
   };
 
   useEffect(() => {
@@ -1664,43 +1753,71 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const moduleTabs: Array<{
     id: AdminModuleTab;
     label: string;
+    group: "Signal Desk" | "Market & Academy" | "Community & Users" | "System";
     icon: React.ComponentType<{ className?: string }>;
     execOnly?: boolean;
     badge?: number;
   }> = [
-    { id: "overview", label: "Overview", icon: BarChart3 },
-    { id: "users_billing", label: isExecutive ? "Users & Billing" : "Users", icon: Users, badge: overview?.users.length },
+    { id: "overview", label: "Studio Overview", group: "Signal Desk", icon: BarChart3 },
     {
-      id: "media_delete",
-      label: "Media & Delete",
-      icon: Trash2,
-      badge: mediaAssets.length + streamVideos.length + adminNotes.length,
+      id: "signal_vault",
+      label: "Signal Vault",
+      group: "Signal Desk",
+      icon: BookmarkCheck,
+      execOnly: true,
+      badge: vaultBadgeCount > 0 ? vaultBadgeCount : undefined,
     },
-    { id: "ai_studio", label: "Private AI Studio", icon: CandlestickChart, execOnly: true },
-    { id: "intelligence_desk", label: "AI Scanner & Intel", icon: Radar, execOnly: true },
-    { id: "sniper_scanner", label: "Sniper Scanner (Admin)", icon: Crosshair, execOnly: true },
-    { id: "signals", label: "Signals CMS", icon: Radio, badge: signals.length },
+    { id: "sniper_scanner", label: "Sniper Scanner", group: "Signal Desk", icon: Crosshair, execOnly: true },
+    { id: "intelligence_desk", label: "AI Scanner & Intel", group: "Signal Desk", icon: Radar, execOnly: true },
+    { id: "ai_studio", label: "Private AI Studio", group: "Signal Desk", icon: CandlestickChart, execOnly: true },
+    { id: "signals", label: "Signals CMS", group: "Signal Desk", icon: Radio, badge: signals.length },
     {
       id: "market_intel",
       label: "Market Intel",
+      group: "Market & Academy",
       icon: Globe,
       badge: miProposals.filter((p) => p.approvalStatus === "pending_review").length,
     },
-    { id: "academy", label: "Academy & Classes", icon: BookOpen, badge: courses.length },
+    { id: "academy", label: "Academy & Classes", group: "Market & Academy", icon: BookOpen, badge: courses.length },
+    { id: "content_hub", label: "Announcements & Quizzes", group: "Market & Academy", icon: Trophy },
+    {
+      id: "users_billing",
+      label: isExecutive ? "Users & Billing" : "Users",
+      group: "Community & Users",
+      icon: Users,
+      badge: overview?.users.length,
+    },
     {
       id: "moderation",
       label: "Channels & Mod",
+      group: "Community & Users",
       icon: ShieldAlert,
       badge: reports.filter((r) => r.status === "open").length,
     },
     {
       id: "support_inbox",
       label: "Team & Support",
+      group: "Community & Users",
       icon: MessageSquare,
       badge: analytics?.openSupportThreadsCount,
     },
-    { id: "content_hub", label: "Announcements & Quizzes", icon: Trophy },
-    { id: "system_ai", label: "AI Providers & Secrets", icon: Cpu, execOnly: true },
+    {
+      id: "media_delete",
+      label: "Media & Delete",
+      group: "Community & Users",
+      icon: Trash2,
+      badge: mediaAssets.length + streamVideos.length + adminNotes.length,
+    },
+    { id: "system_ai", label: "AI Providers & Secrets", group: "System", icon: Cpu, execOnly: true },
+  ];
+
+  const visibleTabs = moduleTabs.filter((t) => !t.execOnly || isExecutive);
+  const activeTabMeta = visibleTabs.find((t) => t.id === moduleTab) || visibleTabs[0];
+  const sidebarGroups: Array<"Signal Desk" | "Market & Academy" | "Community & Users" | "System"> = [
+    "Signal Desk",
+    "Market & Academy",
+    "Community & Users",
+    "System",
   ];
 
   if (loading) {
@@ -1718,50 +1835,109 @@ export const AdminView: React.FC<AdminViewProps> = ({
   );
 
   return (
-    <div className="space-y-5 text-xs pb-10">
-      {/* Admin Header */}
-      <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-dpx-teal">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            DPX Operations &amp; Publishing Console · {formatRoleLabel(currentUser.role)}
+    <div className="text-xs pb-10 flex flex-col lg:flex-row gap-5 items-start">
+      {/* Desktop Studio Sidebar Rail */}
+      <aside
+        aria-label="Admin Signal Studio navigation"
+        className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-20 rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-3 space-y-5"
+      >
+        <div className="px-2 pt-1 pb-2.5 border-b border-neutral-100 dark:border-dpx-border space-y-0.5">
+          <div className="text-sm font-display font-bold text-neutral-950 dark:text-white tracking-tight">
+            Signal Studio
           </div>
-          <h1 className="text-xl font-display font-bold text-neutral-950 dark:text-white">
-            Admin Console
-          </h1>
-          <p className="text-xs text-neutral-600 dark:text-dpx-muted max-w-2xl">
-            Manage published signals, Academy courses, Paystack subscriptions, user roles, email verification fallback, and the private AI Signal Studio.
-          </p>
+          <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+            {formatRoleLabel(currentUser.role)}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {isExecutive && (
+        <nav className="space-y-4">
+          {sidebarGroups.map((group) => {
+            const items = visibleTabs.filter((t) => t.group === group);
+            if (items.length === 0) return null;
+            return (
+              <div key={group} className="space-y-1">
+                <div className="px-2 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                  {group}
+                </div>
+                {items.map((t) => {
+                  const Icon = t.icon;
+                  const active = moduleTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setModuleTab(t.id)}
+                      className={`w-full min-h-[36px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? "bg-dpx-teal text-black font-semibold"
+                          : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-dpx-elevated hover:text-neutral-950 dark:hover:text-white"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate whitespace-nowrap">{t.label}</span>
+                      </span>
+                      {typeof t.badge === "number" && t.badge > 0 && (
+                        <span
+                          className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                            active ? "text-black/80" : "text-neutral-400 dark:text-neutral-500"
+                          }`}
+                        >
+                          {t.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+      </aside>
+
+      {/* Main Studio Workspace */}
+      <main className="flex-1 min-w-0 w-full space-y-5">
+        {/* Studio Top Bar (Breadcrumb + 2 concise actions) */}
+        <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface px-4 py-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+              <span>DPX Signal Studio</span>
+              <span aria-hidden="true">/</span>
+              <span className="text-neutral-900 dark:text-neutral-200 font-medium">
+                {activeTabMeta?.group}
+              </span>
+            </div>
+            <h1 className="text-lg sm:text-xl font-display font-bold text-neutral-950 dark:text-white tracking-tight truncate">
+              {activeTabMeta?.label || "Admin Signal Studio"}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isExecutive && (
+              <button
+                type="button"
+                onClick={onOpenNotifDrawer}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs font-semibold text-neutral-900 dark:text-white hover:border-dpx-teal transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Bell className="w-3.5 h-3.5 text-dpx-teal" />
+                AI Radar
+              </button>
+            )}
             <button
               type="button"
-              onClick={onOpenNotifDrawer}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-teal transition cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => void loadAllAdminData(true)}
+              disabled={refreshing}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs font-semibold text-neutral-900 dark:text-white hover:border-dpx-teal transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              <Bell className="w-3.5 h-3.5 text-dpx-teal" />
-              AI Radar
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-dpx-teal" : ""}`} />
+              Refresh
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void loadAllAdminData(true)}
-            disabled={refreshing}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-dpx-border bg-white dark:bg-dpx-elevated font-semibold text-neutral-900 dark:text-white hover:border-dpx-teal transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-dpx-teal" : ""}`} />
-            Refresh
-          </button>
+          </div>
         </div>
-      </div>
 
-      {/* Horizontal Module Navigation */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {moduleTabs
-          .filter((t) => !t.execOnly || isExecutive)
-          .map((t) => {
+        {/* Mobile / Tablet Module Rail */}
+        <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-1">
+          {visibleTabs.map((t) => {
             const Icon = t.icon;
             const active = moduleTab === t.id;
             return (
@@ -1769,27 +1945,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => setModuleTab(t.id)}
-                className={`min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   active
                     ? "bg-dpx-teal text-black border-dpx-teal"
-                    : "bg-white dark:bg-dpx-surface border-neutral-200 dark:border-dpx-border text-neutral-700 dark:text-neutral-300 hover:border-dpx-teal/60"
+                    : "bg-white dark:bg-dpx-surface border-neutral-200 dark:border-dpx-border text-neutral-700 dark:text-neutral-300"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.label}</span>
                 {typeof t.badge === "number" && t.badge > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums ${
-                      active ? "bg-black/15 text-black" : "bg-neutral-100 dark:bg-dpx-elevated text-dpx-teal"
-                    }`}
-                  >
+                  <span className="font-mono text-[10px] tabular-nums opacity-75">
                     {t.badge}
                   </span>
                 )}
               </button>
             );
           })}
-      </div>
+        </div>
 
       {notice && (
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
@@ -1875,43 +2047,58 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
             {isExecutive && (
               <button
                 type="button"
-                onClick={() => setModuleTab("ai_studio")}
-                className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
+                onClick={() => setModuleTab("signal_vault")}
+                className="text-left rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
               >
                 <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
-                  <Brain className="w-4 h-4 text-dpx-teal" />
-                  Open Private AI Signal Generator
+                  <BookmarkCheck className="w-4 h-4 text-dpx-teal" />
+                  Signal Vault &amp; 3-Level Check
                 </div>
                 <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
-                  Run Chart Vision, ICT/SMC, Quant Studio, and promote high-probability setups into the student Signals Centre.
+                  Review saved scans that survive refreshes, run live market check-ins, and compare all 3 confirmation levels.
+                </p>
+              </button>
+            )}
+            {isExecutive && (
+              <button
+                type="button"
+                onClick={() => setModuleTab("sniper_scanner")}
+                className="text-left rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
+              >
+                <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
+                  <Crosshair className="w-4 h-4 text-dpx-teal" />
+                  Sniper Scanner Desk
+                </div>
+                <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
+                  Scan TradingView, Binance, and Bybit automatically every 3–5 minutes for admin-only sniper entries.
                 </p>
               </button>
             )}
             <button
               type="button"
               onClick={() => setModuleTab("signals")}
-              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
+              className="text-left rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
             >
               <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
                 <Radio className="w-4 h-4 text-dpx-teal" />
-                Publish Trading Signals
+                Publish Signals CMS
               </div>
               <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
-                Create Free or Premium signals with Entry, SL/TP, R:R, and ICT/SMC educational breakdowns.
+                Publish Free or Premium signals with Entry, SL/TP, R:R, and human trader breakdowns.
               </p>
             </button>
             <button
               type="button"
               onClick={() => setModuleTab("academy")}
-              className="text-left rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
+              className="text-left rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-4 hover:border-dpx-teal transition cursor-pointer space-y-1.5"
             >
               <div className="font-semibold text-neutral-950 dark:text-white flex items-center gap-2">
                 <BookOpen className="w-4 h-4 text-dpx-teal" />
-                Manage DPX Academy &amp; Live Classes
+                Academy &amp; Live Classes
               </div>
               <p className="text-[11px] text-neutral-500 dark:text-dpx-muted">
                 Publish courses, video modules, lesson notes, schedule live classes, and answer student Q&amp;A.
@@ -2207,6 +2394,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
             />
           )}
         </div>
+      )}
+
+      {/* MODULE 1B: PERSISTENT SIGNAL VAULT, 3-LEVEL CONFIRMATION & LIVE CHECK-IN */}
+      {moduleTab === "signal_vault" && isExecutive && (
+        <SignalVaultView
+          onOpenSniperScanner={() => setModuleTab("sniper_scanner")}
+          onPromoteToSignal={promoteVaultSignalToCms}
+          onFlashNotice={flashNotice}
+          onReportError={(msg) => setError(msg)}
+          onSummaryChange={(sum) => setVaultBadgeCount(sum.saved || sum.total)}
+        />
       )}
 
       {/* MODULE 2B: MULTI-MARKET INTELLIGENCE DESK & SCANNER (EXECUTIVE ADMIN ONLY) */}
@@ -5936,6 +6134,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           )}
         </div>
       )}
+      </main>
       {/* QUICK ADD TO SIGNAL MODAL */}
       {quickSignalDraft && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">

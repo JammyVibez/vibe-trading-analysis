@@ -58,6 +58,7 @@ import {
   PublicationRestrictionError,
 } from "./platformStore.js";
 import { isExecutiveAdminRole } from "./rbac.js";
+import { recordIntelligenceItemsIntoVault } from "./signalVault.js";
 
 export type ScannerMarketGroup = "crypto" | "forex" | "indices" | "commodities";
 export type OpportunityRankCategory =
@@ -1434,6 +1435,11 @@ export async function runMultiMarketIntelligenceScan(params: {
   }
   persistLocalState();
   syncRunToConvex(run);
+  try {
+    recordIntelligenceItemsIntoVault(items, "intelligence_desk");
+  } catch {
+    // non-fatal vault sync
+  }
   return run;
 }
 

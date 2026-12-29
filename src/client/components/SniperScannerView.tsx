@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -412,8 +412,21 @@ export const SniperScannerView: React.FC<SniperScannerViewProps> = ({
   onReportError,
   onRefreshMemories,
 }) => {
-  const [overview, setOverview] = useState<SniperOverviewResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [overview, setOverview] = useState<SniperOverviewResponse | null>(() => {
+    try {
+      const raw = window.localStorage.getItem("dpx_sniper_overview_cache_v1");
+      return raw ? (JSON.parse(raw) as SniperOverviewResponse) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(() => {
+    try {
+      return !window.localStorage.getItem("dpx_sniper_overview_cache_v1");
+    } catch {
+      return true;
+    }
+  });
   const [scanning, setScanning] = useState(false);
   const [togglingAuto, setTogglingAuto] = useState(false);
   const [timeframe, setTimeframe] = useState("15m");
@@ -436,10 +449,31 @@ export const SniperScannerView: React.FC<SniperScannerViewProps> = ({
   const [lessonTag, setLessonTag] = useState("stop_hunt_tight_sl");
   const [savingLesson, setSavingLesson] = useState(false);
 
+  const hasOverviewRef = useRef(Boolean(overview));
+  useEffect(() => {
+    hasOverviewRef.current = Boolean(overview);
+  }, [overview]);
+
   const loadOverview = useCallback(async () => {
     try {
       const data = await apiRequest<SniperOverviewResponse>("/api/admin/sniper-scanner/overview");
       setOverview(data);
+      hasOverviewRef.current = true;
+      try {
+        // Slim SVGs so cache stays fast & under quota
+        const slim = data.latestRun
+          ? {
+              ...data,
+              latestRun: {
+                ...data.latestRun,
+                items: data.latestRun.items.map((it) => ({ ...it, chartSvgDataUrl: undefined })),
+              },
+            }
+          : data;
+        window.localStorage.setItem("dpx_sniper_overview_cache_v1", JSON.stringify(slim));
+      } catch {
+        // ignore storage quota errors
+      }
       setSelectedSymbols((prev) =>
         prev.length > 0
           ? prev
@@ -454,7 +488,9 @@ export const SniperScannerView: React.FC<SniperScannerViewProps> = ({
         setDispatchAlerts(data.autoScanConfig.dispatchAdminAlerts);
       }
     } catch (err) {
-      onReportError?.(err instanceof Error ? err.message : "Failed to load Sniper Scanner.");
+      if (!hasOverviewRef.current) {
+        onReportError?.(err instanceof Error ? err.message : "Failed to load Sniper Scanner.");
+      }
     } finally {
       setLoading(false);
     }

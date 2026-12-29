@@ -58,6 +58,10 @@ import {
   formatMistakeGuardrailsForPrompt,
 } from "./mistakeLearning.js";
 import { isExecutiveAdminRole } from "./rbac.js";
+import {
+  enrichTopVaultSignalsWithAiAndFlow,
+  recordSniperItemsIntoVault,
+} from "./signalVault.js";
 
 export type SniperSetupCategory =
   | "sniper_entry"
@@ -1652,6 +1656,16 @@ export async function runAdminSniperScan(params: {
 
   storeState.runs = [run, ...storeState.runs].slice(0, 12);
   persistStore();
+  try {
+    recordSniperItemsIntoVault(items);
+    // Run HTF anchors + external flow + news blackout + real AI Devil's Advocate on top 3 only
+    await Promise.race([
+      enrichTopVaultSignalsWithAiAndFlow(3),
+      new Promise((resolve) => setTimeout(resolve, 12_000)),
+    ]);
+  } catch {
+    // non-fatal vault sync
+  }
   return run;
 }
 
