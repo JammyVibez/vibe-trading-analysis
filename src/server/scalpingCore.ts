@@ -24,16 +24,69 @@ export const SCALPING_TIMEFRAMES = [
 export type ScalpingTimeframe = (typeof SCALPING_TIMEFRAMES)[number];
 
 export type ScalpingSignalStatus =
-  | "Monitoring"
-  | "Waiting for confirmation"
+  | "Setup identified"
+  | "Setup confirmed"
+  | "Waiting for retracement"
+  | "Entry zone reached"
   | "Entry triggered"
-  | "Analysing"
-  | "Waiting for entry"
   | "Active"
   | "TP reached"
   | "SL reached"
   | "Invalidated"
-  | "Expired";
+  | "Expired"
+  // Legacy persisted statuses retained for backward compatibility
+  | "Monitoring"
+  | "Waiting for confirmation"
+  | "Waiting for entry"
+  | "Analysing";
+
+export type SpreadExecutionPolicy = "block_when_unavailable" | "allow_with_warning";
+
+export type EntryValidationState =
+  | "not_confirmed"
+  | "setup_identified"
+  | "setup_confirmed"
+  | "waiting_for_retracement"
+  | "entry_zone_reached"
+  | "entry_triggered"
+  | "missed_entry"
+  | "invalidated"
+  | "expired";
+
+export type ScalpingSpreadStatus = "ok" | "wide" | "unavailable";
+
+export interface EntryValidationResult {
+  state: EntryValidationState;
+  label: string;
+  orderType: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | "NONE";
+  distanceToZonePrice: number | null;
+  distanceToZonePct: number | null;
+  spreadStatus: ScalpingSpreadStatus;
+  spreadLabel: string;
+  spreadAllowsExecution: boolean;
+  executable: boolean;
+  missedEntry: boolean;
+  detail: string;
+}
+
+export const PENDING_SIGNAL_STATUSES: ReadonlySet<ScalpingSignalStatus> = new Set([
+  "Setup identified",
+  "Setup confirmed",
+  "Waiting for retracement",
+  "Entry zone reached",
+  "Monitoring",
+  "Waiting for confirmation",
+  "Waiting for entry",
+  "Analysing",
+]);
+
+export function isPendingSignalStatus(status: ScalpingSignalStatus): boolean {
+  return PENDING_SIGNAL_STATUSES.has(status);
+}
+
+export function isTriggeredOrActiveStatus(status: ScalpingSignalStatus): boolean {
+  return status === "Entry triggered" || status === "Active";
+}
 
 export type ScalpingBias = "Bullish" | "Bearish" | "Neutral";
 
@@ -119,7 +172,20 @@ export interface ScalpingSignalRecord {
   calibratedProbabilityPct?: number | null;
   calibratedSampleSize?: number;
   spreadBps: number | null;
+  spreadStatus?: ScalpingSpreadStatus;
+  spreadLabel?: string;
   status: ScalpingSignalStatus;
+  entryValidationState?: EntryValidationState;
+  entryStatusLabel?: string;
+  orderType?: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | null;
+  currentLivePrice?: number | null;
+  distanceToZonePrice?: number | null;
+  distanceToZonePct?: number | null;
+  missedEntry?: boolean;
+  triggeredPrice?: number | null;
+  setupConfirmedAt?: string | null;
+  entryZoneReachedAt?: string | null;
+  lastCheckedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   triggeredAt: string | null;
@@ -147,6 +213,7 @@ export interface ScalpingConfig {
   minRiskReward: number;
   minConfidence: number;
   maxSpreadBps: number;
+  spreadPolicy?: SpreadExecutionPolicy;
   autoExpireMinutes: number;
   notificationsEnabled: boolean;
   autoPublishToPremium?: boolean;
@@ -201,7 +268,21 @@ export interface ScalpingAnalysisResult {
   } | null;
   setupCandidate: {
     ready: boolean;
+    setupConfirmed: boolean;
+    entryTriggered: boolean;
     direction: "BUY" | "SELL" | "NO TRADE";
+    candidateDirection?: "BUY" | "SELL" | null;
+    entryValidationState: EntryValidationState;
+    entryStatusLabel: string;
+    orderType: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | "NONE";
+    distanceToZonePrice: number | null;
+    distanceToZonePct: number | null;
+    spreadStatus: ScalpingSpreadStatus;
+    spreadLabel: string;
+    missedEntry: boolean;
+    currentPriceAtEval: number | null;
+    triggeredPrice: number | null;
+    triggeredAt: string | null;
     setupName: string;
     entryModel?: ScalpingEntryModelId;
     entryModelLabel?: string;
@@ -238,6 +319,7 @@ export const DEFAULT_SCALPING_CONFIG: ScalpingConfig = {
   minRiskReward: 2.0,
   minConfidence: 70,
   maxSpreadBps: 18,
+  spreadPolicy: "block_when_unavailable",
   autoExpireMinutes: 90,
   notificationsEnabled: true,
   autoPublishToPremium: true,
@@ -499,8 +581,427 @@ export function buildSignalDedupeKey(params: {
 }
 
 /**
+ * Evaluates live spread against configured execution policy.
+ * Never silently marks missing spread data as passed.
+ */
+export function evaluateSpreadPolicy(params: {
+  spreadBps: number | null;
+  maxSpreadBps: number;
+  spreadPolicy?: SpreadExecutionPolicy;
+}): {
+  spreadStatus: ScalpingSpreadStatus;
+  spreadLabel: string;
+  allowsExecution: boolean;
+} {
+  const { spreadBps, maxSpreadBps } = params;
+  const policy: SpreadExecutionPolicy = params.spreadPolicy ?? "block_when_unavailable";
+
+  if (spreadBps === null || !Number.isFinite(spreadBps)) {
+    return {
+      spreadStatus: "unavailable",
+      spreadLabel:
+        policy === "block_when_unavailable"
+          ? "SPREAD DATA UNAVAILABLE — Execution blocked by policy"
+          : "SPREAD DATA UNAVAILABLE — Allowed with warning by policy",
+      allowsExecution: policy === "allow_with_warning",
+    };
+  }
+  if (spreadBps > maxSpreadBps) {
+    return {
+      spreadStatus: "wide",
+      spreadLabel: `Spread too wide (${spreadBps.toFixed(2)} bps > max ${maxSpreadBps} bps)`,
+      allowsExecution: false,
+    };
+  }
+  return {
+    spreadStatus: "ok",
+    spreadLabel: `Spread ${spreadBps.toFixed(2)} bps (max ${maxSpreadBps} bps)`,
+    allowsExecution: true,
+  };
+}
+
+/**
+ * Pure directional entry validator separating setup confirmation from live entry execution.
+ * Enforces BUY LIMIT (price > zone), SELL LIMIT (price < zone), zone touch, missed-entry detection,
+ * structural invalidation, and spread execution policy.
+ */
+export function validateDirectionalEntry(params: {
+  direction: "BUY" | "SELL" | null;
+  setupConfirmed: boolean;
+  entryLow: number | null;
+  entryHigh: number | null;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  invalidationLevel: number | null;
+  currentPrice: number | null;
+  candleHigh?: number | null;
+  candleLow?: number | null;
+  spreadBps: number | null;
+  maxSpreadBps: number;
+  spreadPolicy?: SpreadExecutionPolicy;
+  alreadyTriggered?: boolean;
+  structureInvalidated?: boolean;
+  structureInvalidationReason?: string | null;
+}): EntryValidationResult {
+  const spreadCheck = evaluateSpreadPolicy({
+    spreadBps: params.spreadBps,
+    maxSpreadBps: params.maxSpreadBps,
+    spreadPolicy: params.spreadPolicy,
+  });
+
+  if (
+    !params.direction ||
+    params.entryLow === null ||
+    params.entryHigh === null ||
+    !Number.isFinite(params.entryLow) ||
+    !Number.isFinite(params.entryHigh)
+  ) {
+    return {
+      state: "not_confirmed",
+      label: "NO TRADE",
+      orderType: "NONE",
+      distanceToZonePrice: null,
+      distanceToZonePct: null,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: spreadCheck.allowsExecution,
+      executable: false,
+      missedEntry: false,
+      detail: "No valid directional entry zone established.",
+    };
+  }
+
+  const isBuy = params.direction === "BUY";
+  const zoneLow = Math.min(params.entryLow, params.entryHigh);
+  const zoneHigh = Math.max(params.entryLow, params.entryHigh);
+  const zoneMid = (zoneLow + zoneHigh) / 2;
+  const price = params.currentPrice;
+
+  const hasPrice = typeof price === "number" && Number.isFinite(price) && price > 0;
+  const distPrice = hasPrice
+    ? price > zoneHigh
+      ? roundPrice(price - zoneHigh)
+      : price < zoneLow
+        ? roundPrice(zoneLow - price)
+        : 0
+    : null;
+  const distPct =
+    hasPrice && zoneMid > 0 && distPrice !== null
+      ? Number(((distPrice / zoneMid) * 100).toFixed(3))
+      : null;
+
+  if (!params.setupConfirmed) {
+    const waitingOrderType =
+      hasPrice && isBuy && price > zoneHigh
+        ? "BUY LIMIT"
+        : hasPrice && !isBuy && price < zoneLow
+          ? "SELL LIMIT"
+          : "NONE";
+    return {
+      state: "setup_identified",
+      label: `SETUP IDENTIFIED — AWAITING ${params.direction} CONFIRMATION`,
+      orderType: waitingOrderType,
+      distanceToZonePrice: distPrice,
+      distanceToZonePct: distPct,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: spreadCheck.allowsExecution,
+      executable: false,
+      missedEntry: false,
+      detail: "Core technical confirmations are incomplete. Monitoring setup without authorizing entry.",
+    };
+  }
+
+  if (params.structureInvalidated) {
+    return {
+      state: "invalidated",
+      label: "SETUP INVALIDATED",
+      orderType: "NONE",
+      distanceToZonePrice: distPrice,
+      distanceToZonePct: distPct,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: spreadCheck.allowsExecution,
+      executable: false,
+      missedEntry: false,
+      detail: params.structureInvalidationReason || "Structural conditions failed.",
+    };
+  }
+
+  if (!hasPrice) {
+    return {
+      state: "waiting_for_retracement",
+      label: `UPCOMING ${params.direction} — WAITING FOR LIVE PRICE`,
+      orderType: isBuy ? "BUY LIMIT" : "SELL LIMIT",
+      distanceToZonePrice: null,
+      distanceToZonePct: null,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: spreadCheck.allowsExecution,
+      executable: false,
+      missedEntry: false,
+      detail: "Live price unavailable; cannot confirm entry zone reach.",
+    };
+  }
+
+  const high =
+    typeof params.candleHigh === "number" && Number.isFinite(params.candleHigh)
+      ? Math.max(price, params.candleHigh)
+      : price;
+  const low =
+    typeof params.candleLow === "number" && Number.isFinite(params.candleLow)
+      ? Math.min(price, params.candleLow)
+      : price;
+
+  const invLevel = params.invalidationLevel ?? params.stopLoss;
+  if (invLevel !== null && Number.isFinite(invLevel)) {
+    const brokeInv = isBuy ? low <= invLevel : high >= invLevel;
+    if (brokeInv) {
+      return {
+        state: "invalidated",
+        label: "SETUP INVALIDATED — BREACHED STOP/INVALIDATION",
+        orderType: "NONE",
+        distanceToZonePrice: distPrice,
+        distanceToZonePct: distPct,
+        spreadStatus: spreadCheck.spreadStatus,
+        spreadLabel: spreadCheck.spreadLabel,
+        spreadAllowsExecution: spreadCheck.allowsExecution,
+        executable: false,
+        missedEntry: false,
+        detail: `Live price breached invalidation level (${roundPrice(invLevel)}) before confirmed entry.`,
+      };
+    }
+  }
+
+  if (params.takeProfit !== null && Number.isFinite(params.takeProfit) && !params.alreadyTriggered) {
+    const hitTpFirst = isBuy ? high >= params.takeProfit : low <= params.takeProfit;
+    if (hitTpFirst) {
+      return {
+        state: "missed_entry",
+        label: "MISSED ENTRY — TARGET REACHED BEFORE FILL",
+        orderType: "NONE",
+        distanceToZonePrice: distPrice,
+        distanceToZonePct: distPct,
+        spreadStatus: spreadCheck.spreadStatus,
+        spreadLabel: spreadCheck.spreadLabel,
+        spreadAllowsExecution: spreadCheck.allowsExecution,
+        executable: false,
+        missedEntry: true,
+        detail: `Price hit target (${roundPrice(params.takeProfit)}) before entering the zone. Do not chase late entry.`,
+      };
+    }
+  }
+
+  const liveInsideZone = price >= zoneLow && price <= zoneHigh;
+  const candlePassedPastZone =
+    !params.alreadyTriggered &&
+    ((isBuy && price < zoneLow) || (!isBuy && price > zoneHigh));
+
+  // Missed entry: price already crossed through/beyond the far side of the entry zone without triggering
+  if (candlePassedPastZone) {
+    return {
+      state: "missed_entry",
+      label: "MISSED ENTRY — PASSED THROUGH ZONE",
+      orderType: "NONE",
+      distanceToZonePrice: distPrice,
+      distanceToZonePct: distPct,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: spreadCheck.allowsExecution,
+      executable: false,
+      missedEntry: true,
+      detail: isBuy
+        ? `Live price (${roundPrice(price)}) moved below BUY entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}) without confirmed trigger — missed entry.`
+        : `Live price (${roundPrice(price)}) moved above SELL entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}) without confirmed trigger — missed entry.`,
+    };
+  }
+
+  // BUY LIMIT: price is still above entry zone -> WAITING FOR RETRACEMENT
+  if (isBuy && price > zoneHigh) {
+    const sweptThroughOnCandle = low <= zoneHigh && high >= zoneLow;
+    if (!params.alreadyTriggered && sweptThroughOnCandle && low < zoneLow) {
+      return {
+        state: "missed_entry",
+        label: "MISSED ENTRY — PASSED THROUGH ZONE",
+        orderType: "NONE",
+        distanceToZonePrice: distPrice,
+        distanceToZonePct: distPct,
+        spreadStatus: spreadCheck.spreadStatus,
+        spreadLabel: spreadCheck.spreadLabel,
+        spreadAllowsExecution: spreadCheck.allowsExecution,
+        executable: false,
+        missedEntry: true,
+        detail: `Candle swept completely through BUY entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}) without confirmed trigger.`,
+      };
+    }
+    return {
+      state: "waiting_for_retracement",
+      label: "UPCOMING BUY — WAITING FOR RETRACEMENT",
+      orderType: "BUY LIMIT",
+      distanceToZonePrice: distPrice,
+      distanceToZonePct: distPct,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: spreadCheck.allowsExecution,
+      executable: false,
+      missedEntry: false,
+      detail: `Live price (${roundPrice(price)}) is ${distPrice} (${distPct}%) above BUY entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}). Waiting for retracement.`,
+    };
+  }
+
+  // SELL LIMIT: price is still below entry zone -> WAITING FOR RETRACEMENT
+  if (!isBuy && price < zoneLow) {
+    const sweptThroughOnCandle = high >= zoneLow && low <= zoneHigh;
+    if (!params.alreadyTriggered && sweptThroughOnCandle && high > zoneHigh) {
+      return {
+        state: "missed_entry",
+        label: "MISSED ENTRY — PASSED THROUGH ZONE",
+        orderType: "NONE",
+        distanceToZonePrice: distPrice,
+        distanceToZonePct: distPct,
+        spreadStatus: spreadCheck.spreadStatus,
+        spreadLabel: spreadCheck.spreadLabel,
+        spreadAllowsExecution: spreadCheck.allowsExecution,
+        executable: false,
+        missedEntry: true,
+        detail: `Candle swept completely through SELL entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}) without confirmed trigger.`,
+      };
+    }
+    return {
+      state: "waiting_for_retracement",
+      label: "UPCOMING SELL — WAITING FOR RETRACEMENT",
+      orderType: "SELL LIMIT",
+      distanceToZonePrice: distPrice,
+      distanceToZonePct: distPct,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: spreadCheck.allowsExecution,
+      executable: false,
+      missedEntry: false,
+      detail: `Live price (${roundPrice(price)}) is ${distPrice} (${distPct}%) below SELL entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}). Waiting for retracement.`,
+    };
+  }
+
+  // Price is inside the entry zone
+  if (liveInsideZone) {
+    if (!spreadCheck.allowsExecution) {
+      return {
+        state: "entry_zone_reached",
+        label:
+          spreadCheck.spreadStatus === "unavailable"
+            ? "ENTRY ZONE REACHED — SPREAD DATA UNAVAILABLE"
+            : "ENTRY ZONE REACHED — SPREAD TOO WIDE",
+        orderType: "MARKET_IN_ZONE",
+        distanceToZonePrice: 0,
+        distanceToZonePct: 0,
+        spreadStatus: spreadCheck.spreadStatus,
+        spreadLabel: spreadCheck.spreadLabel,
+        spreadAllowsExecution: false,
+        executable: false,
+        missedEntry: false,
+        detail: `Live price (${roundPrice(price)}) reached entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}), but execution is blocked: ${spreadCheck.spreadLabel}.`,
+      };
+    }
+
+    return {
+      state: "entry_triggered",
+      label: "ENTRY TRIGGERED",
+      orderType: "MARKET_IN_ZONE",
+      distanceToZonePrice: 0,
+      distanceToZonePct: 0,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      spreadAllowsExecution: true,
+      executable: true,
+      missedEntry: false,
+      detail: `Live price (${roundPrice(price)}) reached ${params.direction} entry zone (${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}) with valid entry conditions (${spreadCheck.spreadLabel}).`,
+    };
+  }
+
+  return {
+    state: "waiting_for_retracement",
+    label: `UPCOMING ${params.direction} — WAITING FOR RETRACEMENT`,
+    orderType: isBuy ? "BUY LIMIT" : "SELL LIMIT",
+    distanceToZonePrice: distPrice,
+    distanceToZonePct: distPct,
+    spreadStatus: spreadCheck.spreadStatus,
+    spreadLabel: spreadCheck.spreadLabel,
+    spreadAllowsExecution: spreadCheck.allowsExecution,
+    executable: false,
+    missedEntry: false,
+    detail: `Monitoring ${params.direction} setup awaiting retracement into ${roundPrice(zoneLow)}–${roundPrice(zoneHigh)}.`,
+  };
+}
+
+/**
+ * Synchronizes confidenceScore across the setupCandidate badge, Step 9 checklist detail,
+ * opportunity summary, and persisted signal record so every surface shows the exact same score.
+ */
+export function synchronizeSetupConfidence(
+  candidate: ScalpingAnalysisResult["setupCandidate"],
+  synchronizedScore: number,
+  options?: {
+    minConfidence?: number;
+    blockedReason?: string | null;
+  }
+): ScalpingAnalysisResult["setupCandidate"] {
+  const score = Math.max(0, Math.min(100, Math.round(synchronizedScore)));
+  const minConf = options?.minConfidence ?? 0;
+  const failsMinConfidence = minConf > 0 && score < minConf;
+  const nextSetupConfirmed =
+    candidate.setupConfirmed && !failsMinConfidence && !options?.blockedReason;
+  const nextTriggered = nextSetupConfirmed && candidate.entryTriggered;
+
+  const missingConditions = [...candidate.missingConditions];
+  if (failsMinConfidence && !missingConditions.some((m) => m.toLowerCase().includes("confidence"))) {
+    missingConditions.push(`Confidence >= ${minConf}% (currently ${score}%)`);
+  }
+
+  const passedCoreCount = candidate.checklist.filter((c) => c.step <= 8 && c.passed).length;
+  const nextChecklist = candidate.checklist.map((step) => {
+    if (step.step !== 9) return step;
+    if (nextTriggered) {
+      return {
+        ...step,
+        passed: true,
+        detail: `ENTRY TRIGGERED (${score}% quality). All setup checks confirmed and live price reached entry zone (${candidate.entryLow}–${candidate.entryHigh}).`,
+      };
+    }
+    if (nextSetupConfirmed) {
+      return {
+        ...step,
+        passed: true,
+        detail: `${candidate.entryStatusLabel} (${score}% quality). Setup confirmed — entry NOT yet executed.`,
+      };
+    }
+    const reason = options?.blockedReason
+      ? options.blockedReason
+      : failsMinConfidence
+        ? `Confidence ${score}% below minimum ${minConf}%.`
+        : `${passedCoreCount}/8 core conditions met.`;
+    return {
+      ...step,
+      passed: false,
+      detail: `Blocked (${score}% quality). ${reason}`,
+    };
+  });
+
+  return {
+    ...candidate,
+    confidenceScore: score,
+    setupConfirmed: nextSetupConfirmed,
+    entryTriggered: nextTriggered,
+    ready: nextTriggered,
+    direction: nextSetupConfirmed ? (candidate.candidateDirection ?? candidate.direction) : "NO TRADE",
+    missingConditions,
+    checklist: nextChecklist,
+  };
+}
+
+/**
  * Evaluates the 9-step ICT/SMC scalping confluence model as an interacting sequence.
- * Never forces a BUY/SELL trade when any required confirmation is missing.
+ * Strictly separates SETUP CONFIRMATION from live ENTRY EXECUTION.
+ * Never marks a signal as READY/ACTIVE when price has not reached the entry zone.
  */
 export function evaluateScalpingEntrySetup(params: {
   symbol: string;
@@ -511,10 +1012,18 @@ export function evaluateScalpingEntrySetup(params: {
   overallBias: ScalpingBias;
   spreadBps: number | null;
   config: ScalpingConfig;
+  nowIso?: string;
 }): ScalpingAnalysisResult["setupCandidate"] {
   const { symbol, timeframe, report, detections, htfBias, overallBias, spreadBps, config } = params;
+  const nowIso = params.nowIso ?? new Date().toISOString();
   const lastPrice = report.lastPrice;
   const atr = Math.max(report.atr14 || 0, lastPrice * 0.0005);
+  const spreadPolicy: SpreadExecutionPolicy = config.spreadPolicy ?? "block_when_unavailable";
+  const spreadCheck = evaluateSpreadPolicy({
+    spreadBps,
+    maxSpreadBps: config.maxSpreadBps,
+    spreadPolicy,
+  });
 
   // Determine candidate direction from HTF bias or aligned structure (never force Neutral)
   const dir: "BUY" | "SELL" | null =
@@ -542,12 +1051,31 @@ export function evaluateScalpingEntrySetup(params: {
       { step: 5, label: "Valid FVG / IFVG or Order Block", passed: false, detail: "No directional zone selected." },
       { step: 6, label: "Retracement entry zone", passed: false, detail: "No entry zone active." },
       { step: 7, label: "SL & TP calculation", passed: false, detail: "No trade geometry generated." },
-      { step: 8, label: "Spread & Risk:Reward gate", passed: false, detail: "Awaiting valid setup." },
-      { step: 9, label: "Final confluence trigger", passed: false, detail: "NO TRADE — directional bias unclear." },
+      {
+        step: 8,
+        label: "Spread & Risk:Reward gate",
+        passed: false,
+        detail: `Awaiting valid setup · ${spreadCheck.spreadLabel}.`,
+      },
+      { step: 9, label: "Final confluence & entry validation", passed: false, detail: "NO TRADE (0% quality) — directional bias unclear." },
     ];
     return {
       ready: false,
+      setupConfirmed: false,
+      entryTriggered: false,
       direction: "NO TRADE",
+      candidateDirection: null,
+      entryValidationState: "not_confirmed",
+      entryStatusLabel: "NO TRADE",
+      orderType: "NONE",
+      distanceToZonePrice: null,
+      distanceToZonePct: null,
+      spreadStatus: spreadCheck.spreadStatus,
+      spreadLabel: spreadCheck.spreadLabel,
+      missedEntry: false,
+      currentPriceAtEval: Number.isFinite(lastPrice) ? roundPrice(lastPrice) : null,
+      triggeredPrice: null,
+      triggeredAt: null,
       setupName: "No Clear HTF Bias",
       confidenceScore: 0,
       entryPrice: null,
@@ -621,7 +1149,7 @@ export function evaluateScalpingEntrySetup(params: {
     ? `Valid unmitigated ${wantDir} ${chosenZone.kind} at ${roundPrice(chosenZone.low)} – ${roundPrice(chosenZone.high)}.`
     : `No unmitigated ${wantDir} FVG, IFVG, or Order Block available.`;
 
-  // Step 6: Retracement entry zone (prefer chosen zone aligned with Premium/Discount, fall back to report setup zone)
+  // Step 6: Retracement entry zone
   const zoneLow = chosenZone
     ? roundPrice(chosenZone.low)
     : report.setup.entryZone.low > 0
@@ -648,9 +1176,9 @@ export function evaluateScalpingEntrySetup(params: {
       ? `Price sits in ${detections.premiumDiscount.zone} — unfavorable for a ${dir} entry.`
       : distToEntry > maxChaseDist
         ? `Entry ${entryPrice} is ${(distToEntry / atr).toFixed(1)}x ATR away (too extended to chase).`
-        : `Retracement entry at ${entryPrice} (${entryLow}–${entryHigh}) in ${detections.premiumDiscount.zone} zone.`;
+        : `Retracement entry at ${entryPrice} (${entryLow}–${entryHigh}) vs live ${roundPrice(lastPrice)} in ${detections.premiumDiscount.zone} zone.`;
 
-  // Step 7: SL & TP calculation (structure-buffered stop loss + liquidity target)
+  // Step 7: SL & TP calculation
   const rawBuffer = Math.max(atr * 0.35, entryPrice * 0.0006);
   const stopLoss = isBuy
     ? roundPrice(Math.min(entryLow - rawBuffer, latestSweep ? latestSweep.level - atr * 0.15 : entryLow - rawBuffer))
@@ -683,18 +1211,16 @@ export function evaluateScalpingEntrySetup(params: {
     ? `SL ${stopLoss} · TP1 ${takeProfit} · TP2 ${takeProfit2} (Risk dist ${roundPrice(riskDist)}).`
     : "Unable to construct valid SL/TP geometry around current price.";
 
-  // Step 8: Spread & Risk:Reward gate
-  const spreadOk = spreadBps === null || spreadBps <= config.maxSpreadBps;
+  // Step 8: Spread & Risk:Reward gate — NEVER silently pass missing spread!
   const rrOk = rr !== null && rr >= config.minRiskReward;
-  const step8Pass = spreadOk && rrOk;
+  const spreadStepPassed = spreadCheck.spreadStatus === "ok" || (spreadCheck.spreadStatus === "unavailable" && spreadPolicy === "allow_with_warning");
+  const step8Pass = rrOk && spreadStepPassed;
   const step8Detail = [
     rr !== null ? `R:R ${rr.toFixed(2)}:1 (min ${config.minRiskReward.toFixed(1)}:1)` : "R:R unavailable",
-    spreadBps !== null
-      ? `Spread ${spreadBps.toFixed(2)} bps (max ${config.maxSpreadBps} bps)`
-      : "Spread unavailable from feed",
+    spreadCheck.spreadLabel,
   ].join(" · ");
 
-  // Confidence scoring across all interacting elements
+  // Technical setup score (will be synchronized with Setup Quality score in scalpingService)
   const baseSteps = [step1Pass, step2Pass, step3Pass, step4Pass, step5Pass, step6Pass, step7Pass, step8Pass];
   const passedCount = baseSteps.filter(Boolean).length;
   let score = 0;
@@ -705,11 +1231,12 @@ export function evaluateScalpingEntrySetup(params: {
   if (step5Pass) score += 13;
   if (step6Pass) score += 10;
   if (step7Pass) score += 7;
-  if (step8Pass) score += 7;
+  if (step8Pass) score += spreadCheck.spreadStatus === "ok" ? 7 : 0;
   if (detections.momentum.label === (isBuy ? "Bullish" : "Bearish")) score += 5;
   score = Math.min(96, Math.max(0, score));
 
-  const step9Pass =
+  // Setup confirmation checks ALL technical requirements (independent of whether live price is in zone)
+  const setupConfirmedBase =
     step1Pass &&
     step2Pass &&
     step3Pass &&
@@ -717,8 +1244,33 @@ export function evaluateScalpingEntrySetup(params: {
     step5Pass &&
     step6Pass &&
     step7Pass &&
-    step8Pass &&
+    rrOk &&
+    (spreadCheck.spreadStatus !== "wide") &&
     score >= config.minConfidence;
+
+  // Validate live price position relative to the entry zone & spread execution policy
+  const entryValidation = validateDirectionalEntry({
+    direction: dir,
+    setupConfirmed: setupConfirmedBase,
+    entryLow: step7Pass ? entryLow : null,
+    entryHigh: step7Pass ? entryHigh : null,
+    stopLoss: step7Pass ? stopLoss : null,
+    takeProfit: step7Pass ? takeProfit : null,
+    invalidationLevel: step7Pass ? invalidationLevel : null,
+    currentPrice: lastPrice,
+    spreadBps,
+    maxSpreadBps: config.maxSpreadBps,
+    spreadPolicy,
+  });
+
+  // If price already missed/invalidated the zone, setup is no longer valid
+  const setupConfirmed =
+    setupConfirmedBase &&
+    entryValidation.state !== "missed_entry" &&
+    entryValidation.state !== "invalidated";
+  const entryTriggered = setupConfirmed && entryValidation.state === "entry_triggered";
+  const triggeredPrice = entryTriggered ? roundPrice(lastPrice) : null;
+  const triggeredAt = entryTriggered ? nowIso : null;
 
   const missingConditions: string[] = [];
   if (!step1Pass) missingConditions.push("HTF bias alignment");
@@ -728,10 +1280,31 @@ export function evaluateScalpingEntrySetup(params: {
   if (!step5Pass) missingConditions.push(`Unmitigated ${wantDir} FVG/IFVG/OB`);
   if (!step6Pass) missingConditions.push("Favorable retracement entry zone");
   if (!step7Pass) missingConditions.push("Valid SL/TP geometry");
-  if (!step8Pass) missingConditions.push(!rrOk ? `R:R >= ${config.minRiskReward}` : `Spread <= ${config.maxSpreadBps} bps`);
-  if (step9Pass === false && score < config.minConfidence && missingConditions.length === 0) {
+  if (!rrOk) missingConditions.push(`R:R >= ${config.minRiskReward}`);
+  if (spreadCheck.spreadStatus === "wide") {
+    missingConditions.push(`Spread <= ${config.maxSpreadBps} bps`);
+  } else if (spreadCheck.spreadStatus === "unavailable" && spreadPolicy === "block_when_unavailable") {
+    missingConditions.push("SPREAD DATA UNAVAILABLE");
+  }
+  if (setupConfirmedBase && entryValidation.state === "waiting_for_retracement") {
+    missingConditions.push(`Price retracement to ${entryLow}–${entryHigh}`);
+  }
+  if (entryValidation.state === "missed_entry") {
+    missingConditions.push("Missed entry (price passed through zone)");
+  } else if (entryValidation.state === "invalidated") {
+    missingConditions.push("Setup invalidated before entry");
+  }
+  if (!setupConfirmedBase && score < config.minConfidence && missingConditions.length === 0) {
     missingConditions.push(`Confidence >= ${config.minConfidence}%`);
   }
+
+  const step9Detail = entryTriggered
+    ? `ENTRY TRIGGERED (${score}% quality). Live price ${roundPrice(lastPrice)} reached ${dir} zone (${entryLow}–${entryHigh}) with valid conditions.`
+    : setupConfirmed
+      ? `${entryValidation.label} (${score}% quality). ${entryValidation.detail}`
+      : entryValidation.state === "missed_entry" || entryValidation.state === "invalidated"
+        ? `${entryValidation.label} (${score}% quality). ${entryValidation.detail}`
+        : `Blocked (${passedCount}/8 core conditions met, ${score}% quality). Waiting for missing confirmation.`;
 
   const checklist: ScalpingStepCheck[] = [
     { step: 1, label: "Higher-timeframe directional bias", passed: step1Pass, detail: step1Detail },
@@ -744,11 +1317,9 @@ export function evaluateScalpingEntrySetup(params: {
     { step: 8, label: "Spread & Risk:Reward gate", passed: step8Pass, detail: step8Detail },
     {
       step: 9,
-      label: "Final scalping confluence",
-      passed: step9Pass,
-      detail: step9Pass
-        ? `ALL 9 checks satisfied (${score}% confidence). Valid ${dir} signal ready.`
-        : `Blocked (${passedCount}/8 core conditions met, ${score}% score). Waiting for missing confirmation.`,
+      label: "Final confluence & entry validation",
+      passed: entryTriggered,
+      detail: step9Detail,
     },
   ];
 
@@ -756,11 +1327,15 @@ export function evaluateScalpingEntrySetup(params: {
     ? `${isBuy ? "Bullish" : "Bearish"} Sweep + ${structKind || "Shift"} → ${chosenZone.kind} Retrace`
     : `${isBuy ? "Bullish" : "Bearish"} ICT Scalp Watch`;
 
-  const explanation = step9Pass
-    ? `${htfBias} HTF bias aligned with a ${latestSweep?.poolKind || "liquidity"} sweep, ${latestDisp?.atrMultiple.toFixed(2)}x ATR displacement, and ${structKind} confirmation. Retracement into the unmitigated ${chosenZone?.kind} (${entryLow}–${entryHigh}) targets ${takeProfit} with stop loss at ${stopLoss} (${rr?.toFixed(2)}R).`
-    : `Watching ${symbol} ${timeframe} for a ${dir} scalp (${passedCount}/8 steps confirmed). Missing: ${missingConditions.join(", ")}. Signal withheld to avoid forcing low-probability trades.`;
+  const explanation = entryTriggered
+    ? `${entryValidation.label}: ${htfBias} HTF bias aligned with ${latestSweep?.poolKind || "liquidity"} sweep, ${latestDisp?.atrMultiple.toFixed(2)}x ATR displacement, and ${structKind}. Live price ${roundPrice(lastPrice)} triggered entry inside ${entryLow}–${entryHigh}; SL ${stopLoss}, TP ${takeProfit} (${rr?.toFixed(2)}R).`
+    : setupConfirmed
+      ? `${entryValidation.label}: Setup confirmed (${htfBias} HTF, ${latestSweep?.poolKind || "liquidity"} sweep, ${structKind}), NOT yet triggered. ${entryValidation.detail}`
+      : entryValidation.state === "missed_entry" || entryValidation.state === "invalidated"
+        ? `${entryValidation.label}: ${entryValidation.detail}`
+        : `Watching ${symbol} ${timeframe} for a ${dir} scalp (${passedCount}/8 steps confirmed). Missing: ${missingConditions.join(", ")}. Signal withheld to avoid forcing low-probability trades.`;
 
-  const dedupeKey = step9Pass
+  const dedupeKey = setupConfirmed
     ? buildSignalDedupeKey({
         symbol,
         timeframe,
@@ -771,8 +1346,22 @@ export function evaluateScalpingEntrySetup(params: {
     : null;
 
   return {
-    ready: step9Pass,
-    direction: step9Pass ? dir : "NO TRADE",
+    ready: entryTriggered,
+    setupConfirmed,
+    entryTriggered,
+    direction: setupConfirmed ? dir : "NO TRADE",
+    candidateDirection: dir,
+    entryValidationState: entryValidation.state,
+    entryStatusLabel: entryValidation.label,
+    orderType: entryValidation.orderType,
+    distanceToZonePrice: entryValidation.distanceToZonePrice,
+    distanceToZonePct: entryValidation.distanceToZonePct,
+    spreadStatus: entryValidation.spreadStatus,
+    spreadLabel: entryValidation.spreadLabel,
+    missedEntry: entryValidation.missedEntry,
+    currentPriceAtEval: Number.isFinite(lastPrice) ? roundPrice(lastPrice) : null,
+    triggeredPrice,
+    triggeredAt,
     setupName,
     confidenceScore: score,
     entryPrice: step7Pass ? entryPrice : null,
@@ -802,11 +1391,23 @@ export function evaluateSignalLifecycleTick(
     candleLow?: number;
     nowIso?: string;
     autoExpireMinutes?: number;
+    spreadBps?: number | null;
+    maxSpreadBps?: number;
+    spreadPolicy?: SpreadExecutionPolicy;
+    structureInvalidated?: boolean;
+    structureInvalidationReason?: string | null;
   }
 ): {
   updated: ScalpingSignalRecord;
   changed: boolean;
-  transition?: "activated" | "tp_reached" | "sl_reached" | "invalidated" | "expired";
+  transition?:
+    | "waiting_for_retracement"
+    | "zone_reached"
+    | "activated"
+    | "tp_reached"
+    | "sl_reached"
+    | "invalidated"
+    | "expired";
 } {
   if (
     signal.status === "TP reached" ||
@@ -824,51 +1425,23 @@ export function evaluateSignalLifecycleTick(
   const nowIso = options?.nowIso ?? new Date().toISOString();
   const nowMs = Date.parse(nowIso);
   const createdMs = Date.parse(signal.createdAt);
+  const roundedLive = roundPrice(livePrice);
   const high = Math.max(livePrice, options?.candleHigh ?? livePrice);
   const low = Math.min(livePrice, options?.candleLow ?? livePrice);
   const isBuy = signal.direction === "BUY";
   const maxAgeMin = options?.autoExpireMinutes ?? 90;
-  const riskDist = Math.max(1e-9, Math.abs(signal.entryPrice - signal.stopLoss));
+  const riskDist = Math.max(1e-9, Math.abs((signal.triggeredPrice ?? signal.entryPrice) - signal.stopLoss));
+  const effectiveSpreadBps = options?.spreadBps !== undefined ? options.spreadBps : signal.spreadBps;
+  const maxSpreadBps = options?.maxSpreadBps ?? DEFAULT_SCALPING_CONFIG.maxSpreadBps;
+  const spreadPolicy: SpreadExecutionPolicy = options?.spreadPolicy ?? "block_when_unavailable";
 
-  if (
-    signal.status === "Monitoring" ||
-    signal.status === "Waiting for confirmation" ||
-    signal.status === "Waiting for entry" ||
-    signal.status === "Analysing"
-  ) {
-    // Invalidate if price hits stop/invalidation or already ran past TP before entry triggered
-    const brokeInvalidation = isBuy ? low <= signal.invalidationLevel : high >= signal.invalidationLevel;
-    const missedTarget = isBuy ? high >= signal.takeProfit : low <= signal.takeProfit;
-    if (brokeInvalidation) {
-      return {
-        changed: true,
-        transition: "invalidated",
-        updated: {
-          ...signal,
-          status: "Invalidated",
-          updatedAt: nowIso,
-          closedAt: nowIso,
-          closePrice: roundPrice(livePrice),
-          outcomeReason: `Price breached invalidation level (${signal.invalidationLevel}) before entry.`,
-          durationMinutes: Math.max(0, Math.round((nowMs - createdMs) / 60_000)),
-        },
-      };
-    }
-    if (missedTarget) {
-      return {
-        changed: true,
-        transition: "invalidated",
-        updated: {
-          ...signal,
-          status: "Invalidated",
-          updatedAt: nowIso,
-          closedAt: nowIso,
-          closePrice: roundPrice(livePrice),
-          outcomeReason: `Target (${signal.takeProfit}) reached before entry fill — missed setup.`,
-          durationMinutes: Math.max(0, Math.round((nowMs - createdMs) / 60_000)),
-        },
-      };
-    }
+  // Pending / un-triggered setup monitoring
+  if (isPendingSignalStatus(signal.status)) {
+    const spreadCheck = evaluateSpreadPolicy({
+      spreadBps: effectiveSpreadBps,
+      maxSpreadBps,
+      spreadPolicy,
+    });
 
     // Expire pending setup if un-triggered past configured window
     if (Number.isFinite(createdMs) && nowMs - createdMs > maxAgeMin * 60_000) {
@@ -878,35 +1451,149 @@ export function evaluateSignalLifecycleTick(
         updated: {
           ...signal,
           status: "Expired",
+          entryValidationState: "expired",
+          entryStatusLabel: "SETUP EXPIRED",
+          currentLivePrice: roundedLive,
+          lastCheckedAt: nowIso,
+          spreadBps: effectiveSpreadBps,
+          spreadStatus: spreadCheck.spreadStatus,
+          spreadLabel: spreadCheck.spreadLabel,
           updatedAt: nowIso,
           closedAt: nowIso,
-          closePrice: roundPrice(livePrice),
-          outcomeReason: `Entry zone was not tapped within ${maxAgeMin} minutes.`,
+          closePrice: roundedLive,
+          outcomeReason: `Entry zone (${signal.entryLow}–${signal.entryHigh}) was not triggered within ${maxAgeMin} minutes.`,
           durationMinutes: Math.max(0, Math.round((nowMs - createdMs) / 60_000)),
         },
       };
     }
 
-    // Entry triggered when price touches entry band
-    const touchedEntry = low <= signal.entryHigh && high >= signal.entryLow;
-    if (touchedEntry) {
+    const validation = validateDirectionalEntry({
+      direction: signal.direction,
+      setupConfirmed: true,
+      entryLow: signal.entryLow,
+      entryHigh: signal.entryHigh,
+      stopLoss: signal.stopLoss,
+      takeProfit: signal.takeProfit,
+      invalidationLevel: signal.invalidationLevel,
+      currentPrice: livePrice,
+      candleHigh: options?.candleHigh,
+      candleLow: options?.candleLow,
+      spreadBps: effectiveSpreadBps,
+      maxSpreadBps,
+      spreadPolicy,
+      alreadyTriggered: false,
+      structureInvalidated: options?.structureInvalidated,
+      structureInvalidationReason: options?.structureInvalidationReason,
+    });
+
+    if (validation.state === "invalidated" || validation.state === "missed_entry") {
+      return {
+        changed: true,
+        transition: "invalidated",
+        updated: {
+          ...signal,
+          status: "Invalidated",
+          entryValidationState: validation.state,
+          entryStatusLabel: validation.label,
+          orderType: null,
+          currentLivePrice: roundedLive,
+          distanceToZonePrice: validation.distanceToZonePrice,
+          distanceToZonePct: validation.distanceToZonePct,
+          missedEntry: validation.missedEntry,
+          lastCheckedAt: nowIso,
+          spreadBps: effectiveSpreadBps,
+          spreadStatus: validation.spreadStatus,
+          spreadLabel: validation.spreadLabel,
+          updatedAt: nowIso,
+          closedAt: nowIso,
+          closePrice: roundedLive,
+          outcomeReason: validation.detail,
+          durationMinutes: Math.max(0, Math.round((nowMs - createdMs) / 60_000)),
+        },
+      };
+    }
+
+    if (validation.state === "entry_triggered") {
       return {
         changed: true,
         transition: "activated",
         updated: {
           ...signal,
-          status: "Active",
+          status: "Entry triggered",
+          entryValidationState: "entry_triggered",
+          entryStatusLabel: "ENTRY TRIGGERED",
+          orderType: "MARKET_IN_ZONE",
+          currentLivePrice: roundedLive,
+          distanceToZonePrice: 0,
+          distanceToZonePct: 0,
+          missedEntry: false,
+          triggeredPrice: roundedLive,
           triggeredAt: nowIso,
+          entryZoneReachedAt: signal.entryZoneReachedAt ?? nowIso,
+          lastCheckedAt: nowIso,
+          spreadBps: effectiveSpreadBps,
+          spreadStatus: validation.spreadStatus,
+          spreadLabel: validation.spreadLabel,
           updatedAt: nowIso,
-          outcomeReason: `Price tapped entry zone (${signal.entryLow}–${signal.entryHigh}) at ${roundPrice(livePrice)}.`,
+          outcomeReason: `Entry triggered at ${roundedLive} inside ${signal.entryLow}–${signal.entryHigh} (${validation.spreadLabel}).`,
         },
       };
     }
 
-    return { updated: signal, changed: false };
+    if (validation.state === "entry_zone_reached") {
+      const changedState =
+        signal.status !== "Entry zone reached" ||
+        signal.entryStatusLabel !== validation.label ||
+        signal.spreadStatus !== validation.spreadStatus;
+      return {
+        changed: changedState,
+        transition: changedState ? "zone_reached" : undefined,
+        updated: {
+          ...signal,
+          status: "Entry zone reached",
+          entryValidationState: "entry_zone_reached",
+          entryStatusLabel: validation.label,
+          orderType: "MARKET_IN_ZONE",
+          currentLivePrice: roundedLive,
+          distanceToZonePrice: 0,
+          distanceToZonePct: 0,
+          entryZoneReachedAt: signal.entryZoneReachedAt ?? nowIso,
+          lastCheckedAt: nowIso,
+          spreadBps: effectiveSpreadBps,
+          spreadStatus: validation.spreadStatus,
+          spreadLabel: validation.spreadLabel,
+          updatedAt: changedState ? nowIso : signal.updatedAt,
+          outcomeReason: validation.detail,
+        },
+      };
+    }
+
+    // Waiting for retracement: keep pending while conditions remain valid, updating live price & label
+    const movedStatus =
+      signal.status !== "Waiting for retracement" ||
+      signal.entryStatusLabel !== validation.label;
+    return {
+      changed: movedStatus,
+      transition: movedStatus ? "waiting_for_retracement" : undefined,
+      updated: {
+        ...signal,
+        status: "Waiting for retracement",
+        entryValidationState: "waiting_for_retracement",
+        entryStatusLabel: validation.label,
+        orderType: validation.orderType === "NONE" ? (isBuy ? "BUY LIMIT" : "SELL LIMIT") : validation.orderType,
+        currentLivePrice: roundedLive,
+        distanceToZonePrice: validation.distanceToZonePrice,
+        distanceToZonePct: validation.distanceToZonePct,
+        lastCheckedAt: nowIso,
+        spreadBps: effectiveSpreadBps,
+        spreadStatus: validation.spreadStatus,
+        spreadLabel: validation.spreadLabel,
+        updatedAt: movedStatus ? nowIso : signal.updatedAt,
+      },
+    };
   }
 
-  // Active signal: check SL conservatively first if both SL & TP appear in same candle range
+  // Triggered / Active signal: check SL conservatively first if both SL & TP appear in same candle range
   const hitSl = isBuy ? low <= signal.stopLoss : high >= signal.stopLoss;
   const hitTp = isBuy ? high >= signal.takeProfit : low <= signal.takeProfit;
   const startMs = signal.triggeredAt ? Date.parse(signal.triggeredAt) : createdMs;
@@ -919,6 +1606,8 @@ export function evaluateSignalLifecycleTick(
       updated: {
         ...signal,
         status: "SL reached",
+        currentLivePrice: roundedLive,
+        lastCheckedAt: nowIso,
         updatedAt: nowIso,
         closedAt: nowIso,
         closePrice: roundPrice(signal.stopLoss),
@@ -930,13 +1619,16 @@ export function evaluateSignalLifecycleTick(
   }
 
   if (hitTp) {
-    const realizedR = Number((Math.abs(signal.takeProfit - signal.entryPrice) / riskDist).toFixed(2));
+    const entryRef = signal.triggeredPrice ?? signal.entryPrice;
+    const realizedR = Number((Math.abs(signal.takeProfit - entryRef) / riskDist).toFixed(2));
     return {
       changed: true,
       transition: "tp_reached",
       updated: {
         ...signal,
         status: "TP reached",
+        currentLivePrice: roundedLive,
+        lastCheckedAt: nowIso,
         updatedAt: nowIso,
         closedAt: nowIso,
         closePrice: roundPrice(signal.takeProfit),
@@ -947,7 +1639,14 @@ export function evaluateSignalLifecycleTick(
     };
   }
 
-  return { updated: signal, changed: false };
+  return {
+    updated: {
+      ...signal,
+      currentLivePrice: roundedLive,
+      lastCheckedAt: nowIso,
+    },
+    changed: false,
+  };
 }
 
 /**
@@ -1016,14 +1715,8 @@ export function computeScalpingPerformance(signals: ScalpingSignalRecord[]): Sca
     expectancyR,
     maxDrawdownR: Number(maxDd.toFixed(2)),
     averageDurationMinutes,
-    activeCount: signals.filter((s) => s.status === "Active" || s.status === "Entry triggered").length,
-    pendingCount: signals.filter(
-      (s) =>
-        s.status === "Monitoring" ||
-        s.status === "Waiting for confirmation" ||
-        s.status === "Waiting for entry" ||
-        s.status === "Analysing"
-    ).length,
+    activeCount: signals.filter((s) => isTriggeredOrActiveStatus(s.status)).length,
+    pendingCount: signals.filter((s) => isPendingSignalStatus(s.status)).length,
     invalidatedCount: signals.filter((s) => s.status === "Invalidated").length,
     expiredCount: signals.filter((s) => s.status === "Expired").length,
     netRMultiple,

@@ -30,14 +30,19 @@ import {
   extractScalpingDetections,
   normalizeScalpingTimeframe,
   SCALPING_TIMEFRAMES,
+  synchronizeSetupConfidence,
   timeframeRoleOf,
+  validateDirectionalEntry,
+  type EntryValidationState,
   type ScalpingAnalysisResult,
   type ScalpingBias,
   type ScalpingConfig,
   type ScalpingPerformanceStats,
   type ScalpingSignalRecord,
+  type ScalpingSpreadStatus,
   type ScalpingTimeframe,
   type ScalpingTimeframeSnapshot,
+  type SpreadExecutionPolicy,
 } from "./scalpingCore.js";
 import {
   analyzeMarketIntelligence,
@@ -76,7 +81,15 @@ export interface ScalpingOpportunitySummary {
   provider: string;
   currentPrice: number | null;
   spreadBps: number | null;
+  spreadStatus?: ScalpingSpreadStatus;
+  spreadLabel?: string;
   setupDirection: "BUY" | "SELL" | "NO TRADE";
+  entryValidationState?: EntryValidationState;
+  entryStatusLabel?: string;
+  orderType?: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | "NONE";
+  entryLow?: number | null;
+  entryHigh?: number | null;
+  distanceToZonePct?: number | null;
   setupName: string;
   confidenceScore: number;
   passedSteps: number;
@@ -280,12 +293,20 @@ function evaluateAllUsersForTick(symbol: string, evt: LiveTickEvent) {
           candleLow: evt.candle?.low,
           nowIso: evt.timestamp || new Date().toISOString(),
           autoExpireMinutes: userStore.config.autoExpireMinutes,
+          spreadBps: updatedFeed.spreadBps,
+          maxSpreadBps: userStore.config.maxSpreadBps,
+          spreadPolicy: userStore.config.spreadPolicy ?? "block_when_unavailable",
         });
         if (step.changed) {
           userStore.signals[i] = step.updated;
           dirty = true;
           emitUserEvent(userId, { type: "signal_update", signal: step.updated });
           notifyTransition(userId, userStore.config, step.updated, step.transition);
+        } else if (
+          step.updated.currentLivePrice !== sig.currentLivePrice ||
+          step.updated.lastCheckedAt !== sig.lastCheckedAt
+        ) {
+          userStore.signals[i] = step.updated;
         }
       }
       if (dirty) schedulePersist();
@@ -297,19 +318,40 @@ function notifyTransition(
   userId: string,
   config: ScalpingConfig,
   sig: ScalpingSignalRecord,
-  transition?: "activated" | "tp_reached" | "sl_reached" | "invalidated" | "expired"
+  transition?:
+    | "waiting_for_retracement"
+    | "zone_reached"
+    | "activated"
+    | "tp_reached"
+    | "sl_reached"
+    | "invalidated"
+    | "expired"
 ) {
   if (!transition) return;
   const actionWord = sig.direction === "BUY" ? "BUY" : "SELL";
-  if (transition === "activated") {
+  if (transition === "zone_reached") {
+    notifyScalpingUser(userId, config, {
+      kind: "system",
+      bias: sig.direction === "BUY" ? "Bullish" : "Bearish",
+      action: "WAIT",
+      symbol: sig.symbol,
+      timeframe: sig.timeframe,
+      title: `${sig.entryStatusLabel || `Entry Zone Reached: ${sig.symbol}`}`,
+      message: sig.outcomeReason || `Live price reached ${sig.entryLow}–${sig.entryHigh}, awaiting execution conditions.`,
+      confidenceScore: sig.confidenceScore,
+      entryZone: `${sig.entryLow}–${sig.entryHigh}`,
+      source: sig.provider,
+      dedupeMinutes: 10,
+    });
+  } else if (transition === "activated") {
     notifyScalpingUser(userId, config, {
       kind: "trade_signal",
       bias: sig.direction === "BUY" ? "Bullish" : "Bearish",
       action: actionWord,
       symbol: sig.symbol,
       timeframe: sig.timeframe,
-      title: `Entry Confirmed: ${sig.symbol} ${actionWord} (${sig.timeframe})`,
-      message: `Live price tapped entry zone (${sig.entryLow}–${sig.entryHigh}). SL ${sig.stopLoss} · TP ${sig.takeProfit}.`,
+      title: `Entry Triggered: ${sig.symbol} ${actionWord} @ ${sig.triggeredPrice ?? sig.entryPrice} (${sig.timeframe})`,
+      message: `Live price triggered entry inside ${sig.entryLow}–${sig.entryHigh} at ${sig.triggeredAt || sig.updatedAt}. SL ${sig.stopLoss} · TP ${sig.takeProfit}.`,
       confidenceScore: sig.confidenceScore,
       entryZone: `${sig.entryLow}–${sig.entryHigh}`,
       stopLoss: String(sig.stopLoss),
@@ -354,7 +396,7 @@ function notifyTransition(
       action: "WAIT",
       symbol: sig.symbol,
       timeframe: sig.timeframe,
-      title: `Setup Invalidated: ${sig.symbol} ${sig.timeframe}`,
+      title: `${sig.missedEntry ? "Missed Entry" : "Setup Invalidated"}: ${sig.symbol} ${sig.timeframe}`,
       message: sig.outcomeReason || "Pending scalping setup invalidated before entry.",
       confidenceScore: sig.confidenceScore,
       source: sig.provider,
@@ -475,6 +517,12 @@ export function updateScalpingConfigForUser(
   }
   if (typeof patch.maxSpreadBps === "number" && Number.isFinite(patch.maxSpreadBps)) {
     next.maxSpreadBps = Math.max(2, Math.min(100, Math.round(patch.maxSpreadBps)));
+  }
+  if (
+    patch.spreadPolicy === "block_when_unavailable" ||
+    patch.spreadPolicy === "allow_with_warning"
+  ) {
+    next.spreadPolicy = patch.spreadPolicy as SpreadExecutionPolicy;
   }
   if (typeof patch.autoExpireMinutes === "number" && Number.isFinite(patch.autoExpireMinutes)) {
     next.autoExpireMinutes = Math.max(15, Math.min(720, Math.round(patch.autoExpireMinutes)));
@@ -679,7 +727,21 @@ export async function analyzeSymbolForScalping(params: {
       detections: null,
       setupCandidate: {
         ready: false,
+        setupConfirmed: false,
+        entryTriggered: false,
         direction: "NO TRADE",
+        candidateDirection: null,
+        entryValidationState: "not_confirmed",
+        entryStatusLabel: "DATA UNAVAILABLE",
+        orderType: "NONE",
+        distanceToZonePrice: null,
+        distanceToZonePct: null,
+        spreadStatus: spreadInfo.spreadBps === null ? "unavailable" : "ok",
+        spreadLabel: spreadInfo.spreadBps === null ? "SPREAD DATA UNAVAILABLE" : `${spreadInfo.spreadBps.toFixed(2)} bps`,
+        missedEntry: false,
+        currentPriceAtEval: null,
+        triggeredPrice: null,
+        triggeredAt: null,
         setupName: "Data Unavailable",
         confidenceScore: 0,
         entryPrice: null,
@@ -756,12 +818,15 @@ export async function analyzeSymbolForScalping(params: {
     hasLiquiditySweep: detections.liquiditySweeps.length > 0,
   });
 
+  const spreadPolicy: SpreadExecutionPolicy = userStore.config.spreadPolicy ?? "block_when_unavailable";
+
   const marketConditions = evaluateScalpingMarketConditions({
     marketIntel,
     regime,
     fundamental,
     spreadBps: spreadInfo.spreadBps,
     maxSpreadBps: userStore.config.maxSpreadBps,
+    spreadPolicy,
     htfBias: mtfBias.htfBias,
     overallBias: mtfBias.overallBias,
     counterTrendAllowedWithStrongEvidence: true,
@@ -776,6 +841,7 @@ export async function analyzeSymbolForScalping(params: {
     overallBias: mtfBias.overallBias,
     spreadBps: spreadInfo.spreadBps,
     config: userStore.config,
+    nowIso,
   });
 
   // Identify institutional entry model + countertrend risk + spread-adjusted R:R + quality vs calibration
@@ -862,35 +928,6 @@ export async function analyzeSymbolForScalping(params: {
   const blockedByCounterTrend =
     counterTrend && !(hasSweepDir && hasChochDir && (latestDispDir?.atrMultiple ?? 0) >= 1.35 && qualityBreakdown.totalScore >= 78);
 
-  const enrichedCandidate: ScalpingAnalysisResult["setupCandidate"] = {
-    ...setupCandidate,
-    ready: setupCandidate.ready && !blockedByMarketConditions && !blockedByCounterTrend,
-    direction:
-      setupCandidate.ready && !blockedByMarketConditions && !blockedByCounterTrend
-        ? setupCandidate.direction
-        : "NO TRADE",
-    entryModel: entryModelInfo.model,
-    entryModelLabel: entryModelInfo.label,
-    counterTrend,
-    riskLevel,
-    spreadAdjustedRR,
-    expectedDurationLabel,
-    invalidationText,
-    confidenceScore: qualityBreakdown.totalScore,
-    calibratedProbabilityPct: qualityBreakdown.calibratedProbabilityPct,
-    calibratedSampleSize: qualityBreakdown.calibratedSampleSize,
-    explanation: blockedByMarketConditions
-      ? `${marketConditions.verdictLabel}. ${marketConditions.reasons.join(" ")}`
-      : blockedByCounterTrend
-        ? `Countertrend ${wantDir} vs HTF ${mtfBias.htfBias} blocked — elevated risk requires sweep + CHOCH + ≥1.35× ATR displacement + ≥78 quality score.`
-        : `${entryModelInfo.label}: ${setupCandidate.explanation}`,
-    missingConditions: [
-      ...setupCandidate.missingConditions,
-      ...(blockedByMarketConditions ? ["Favourable market conditions"] : []),
-      ...(blockedByCounterTrend ? ["Stronger countertrend evidence"] : []),
-    ],
-  };
-
   const lastBar = primaryMarket.bars[primaryMarket.bars.length - 1];
   const dataTrace = {
     provider: primaryMarket.source,
@@ -915,6 +952,110 @@ export async function analyzeSymbolForScalping(params: {
     lastBar?.close ??
     null;
 
+  // Synchronize confidence score across Setup Candidate, Step 9 Checklist, Opportunity & History!
+  const blockedReason = blockedByMarketConditions
+    ? `${marketConditions.verdictLabel}. ${marketConditions.reasons.join(" ")}`
+    : blockedByCounterTrend
+      ? `Countertrend ${wantDir} vs HTF ${mtfBias.htfBias} blocked — elevated risk requires sweep + CHOCH + ≥1.35× ATR displacement + ≥78 quality score.`
+      : null;
+
+  const baseEnriched = synchronizeSetupConfidence(
+    setupCandidate,
+    qualityBreakdown.totalScore,
+    {
+      minConfidence: userStore.config.minConfidence,
+      blockedReason,
+    }
+  );
+
+  // Re-validate entry state using the freshest live price and synchronized setupConfirmed flag
+  const finalEntryValidation = validateDirectionalEntry({
+    direction: baseEnriched.setupConfirmed
+      ? (baseEnriched.candidateDirection ?? (wantDir as "BUY" | "SELL"))
+      : (baseEnriched.candidateDirection ?? null),
+    setupConfirmed: baseEnriched.setupConfirmed,
+    entryLow: baseEnriched.entryLow,
+    entryHigh: baseEnriched.entryHigh,
+    stopLoss: baseEnriched.stopLoss,
+    takeProfit: baseEnriched.takeProfit,
+    invalidationLevel: baseEnriched.invalidationLevel,
+    currentPrice,
+    candleHigh: lastBar?.high,
+    candleLow: lastBar?.low,
+    spreadBps: spreadInfo.spreadBps,
+    maxSpreadBps: userStore.config.maxSpreadBps,
+    spreadPolicy,
+  });
+
+  const finalSetupConfirmed =
+    baseEnriched.setupConfirmed &&
+    finalEntryValidation.state !== "missed_entry" &&
+    finalEntryValidation.state !== "invalidated";
+  const finalEntryTriggered =
+    finalSetupConfirmed && finalEntryValidation.state === "entry_triggered";
+
+  const enrichedCandidate: ScalpingAnalysisResult["setupCandidate"] = {
+    ...baseEnriched,
+    ready: finalEntryTriggered,
+    setupConfirmed: finalSetupConfirmed,
+    entryTriggered: finalEntryTriggered,
+    direction: finalSetupConfirmed
+      ? (baseEnriched.candidateDirection ?? wantDir)
+      : "NO TRADE",
+    entryValidationState: finalEntryValidation.state,
+    entryStatusLabel: blockedByMarketConditions
+      ? marketConditions.verdictLabel
+      : blockedByCounterTrend
+        ? "NO TRADE — COUNTERTREND BLOCKED"
+        : finalEntryValidation.label,
+    orderType: finalSetupConfirmed ? finalEntryValidation.orderType : "NONE",
+    distanceToZonePrice: finalEntryValidation.distanceToZonePrice,
+    distanceToZonePct: finalEntryValidation.distanceToZonePct,
+    spreadStatus: finalEntryValidation.spreadStatus,
+    spreadLabel: finalEntryValidation.spreadLabel,
+    missedEntry: finalEntryValidation.missedEntry,
+    currentPriceAtEval: currentPrice,
+    triggeredPrice: finalEntryTriggered ? currentPrice : null,
+    triggeredAt: finalEntryTriggered ? nowIso : null,
+    entryModel: entryModelInfo.model,
+    entryModelLabel: entryModelInfo.label,
+    counterTrend,
+    riskLevel,
+    spreadAdjustedRR,
+    expectedDurationLabel,
+    invalidationText,
+    confidenceScore: qualityBreakdown.totalScore,
+    calibratedProbabilityPct: qualityBreakdown.calibratedProbabilityPct,
+    calibratedSampleSize: qualityBreakdown.calibratedSampleSize,
+    explanation: blockedByMarketConditions
+      ? `${marketConditions.verdictLabel}. ${marketConditions.reasons.join(" ")}`
+      : blockedByCounterTrend
+        ? blockedReason || ""
+        : finalSetupConfirmed
+          ? `${entryModelInfo.label} · ${finalEntryValidation.label}. ${finalEntryValidation.detail}`
+          : `${entryModelInfo.label}: ${baseEnriched.explanation}`,
+    missingConditions: [
+      ...baseEnriched.missingConditions,
+      ...(blockedByMarketConditions ? ["Favourable market conditions"] : []),
+      ...(blockedByCounterTrend ? ["Stronger countertrend evidence"] : []),
+    ],
+    checklist: baseEnriched.checklist.map((step) =>
+      step.step === 9
+        ? {
+            ...step,
+            passed: finalEntryTriggered,
+            detail: finalEntryTriggered
+              ? `ENTRY TRIGGERED (${qualityBreakdown.totalScore}% quality). Live price ${currentPrice} reached entry zone (${baseEnriched.entryLow}–${baseEnriched.entryHigh}).`
+              : finalSetupConfirmed
+                ? `${finalEntryValidation.label} (${qualityBreakdown.totalScore}% quality). ${finalEntryValidation.detail}`
+                : blockedReason
+                  ? `Blocked (${qualityBreakdown.totalScore}% quality). ${blockedReason}`
+                  : step.detail,
+          }
+        : step
+    ),
+  };
+
   // Update cached feed snapshot with real microstructure & bar price
   feedStateBySymbol.set(inst.display, {
     symbol: inst.display,
@@ -928,7 +1069,7 @@ export async function analyzeSymbolForScalping(params: {
     lastUpdatedAt: primaryMarket.feedStatus?.lastUpdatedAt || nowIso,
   });
 
-  // Persist opportunity snapshot
+  // Persist opportunity snapshot (synchronized confidenceScore + entry status!)
   userStore.opportunities[inst.display] = {
     symbol: inst.display,
     timeframe: tf,
@@ -939,7 +1080,15 @@ export async function analyzeSymbolForScalping(params: {
     provider: primaryMarket.source,
     currentPrice,
     spreadBps: spreadInfo.spreadBps,
+    spreadStatus: enrichedCandidate.spreadStatus,
+    spreadLabel: enrichedCandidate.spreadLabel,
     setupDirection: enrichedCandidate.direction,
+    entryValidationState: enrichedCandidate.entryValidationState,
+    entryStatusLabel: enrichedCandidate.entryStatusLabel,
+    orderType: enrichedCandidate.orderType,
+    entryLow: enrichedCandidate.entryLow,
+    entryHigh: enrichedCandidate.entryHigh,
+    distanceToZonePct: enrichedCandidate.distanceToZonePct,
     setupName: enrichedCandidate.entryModelLabel || enrichedCandidate.setupName,
     confidenceScore: enrichedCandidate.confidenceScore,
     passedSteps: enrichedCandidate.checklist.filter((c) => c.step <= 8 && c.passed).length,
@@ -950,7 +1099,7 @@ export async function analyzeSymbolForScalping(params: {
   let createdSignal: ScalpingSignalRecord | null = null;
   if (
     params.persistSignal !== false &&
-    enrichedCandidate.ready &&
+    enrichedCandidate.setupConfirmed &&
     (enrichedCandidate.direction === "BUY" || enrichedCandidate.direction === "SELL") &&
     enrichedCandidate.dedupeKey &&
     enrichedCandidate.entryPrice !== null &&
@@ -963,6 +1112,13 @@ export async function analyzeSymbolForScalping(params: {
   ) {
     const duplicateExists = userStore.signals.some((s) => s.dedupeKey === enrichedCandidate.dedupeKey);
     if (!duplicateExists) {
+      // Honest initial status: NEVER mark as "Active" just because technical setup passed!
+      const initialStatus: ScalpingSignalRecord["status"] = finalEntryTriggered
+        ? "Entry triggered"
+        : finalEntryValidation.state === "entry_zone_reached"
+          ? "Entry zone reached"
+          : "Waiting for retracement";
+
       const sig: ScalpingSignalRecord = {
         id: `scalp_${crypto.randomUUID().slice(0, 10)}`,
         dedupeKey: enrichedCandidate.dedupeKey,
@@ -994,13 +1150,31 @@ export async function analyzeSymbolForScalping(params: {
         calibratedProbabilityPct: qualityBreakdown.calibratedProbabilityPct,
         calibratedSampleSize: qualityBreakdown.calibratedSampleSize,
         spreadBps: spreadInfo.spreadBps,
-        status: "Waiting for confirmation",
+        spreadStatus: enrichedCandidate.spreadStatus,
+        spreadLabel: enrichedCandidate.spreadLabel,
+        status: initialStatus,
+        entryValidationState: enrichedCandidate.entryValidationState,
+        entryStatusLabel: enrichedCandidate.entryStatusLabel,
+        orderType: enrichedCandidate.orderType === "NONE" ? null : enrichedCandidate.orderType,
+        currentLivePrice: currentPrice,
+        distanceToZonePrice: enrichedCandidate.distanceToZonePrice,
+        distanceToZonePct: enrichedCandidate.distanceToZonePct,
+        missedEntry: false,
+        triggeredPrice: finalEntryTriggered ? currentPrice : null,
+        setupConfirmedAt: nowIso,
+        entryZoneReachedAt:
+          finalEntryTriggered || finalEntryValidation.state === "entry_zone_reached"
+            ? nowIso
+            : null,
+        lastCheckedAt: nowIso,
         createdAt: nowIso,
         updatedAt: nowIso,
-        triggeredAt: null,
+        triggeredAt: finalEntryTriggered ? nowIso : null,
         closedAt: null,
         closePrice: null,
-        outcomeReason: null,
+        outcomeReason: finalEntryTriggered
+          ? `Entry triggered at ${currentPrice} inside ${enrichedCandidate.entryLow}–${enrichedCandidate.entryHigh} (${enrichedCandidate.spreadLabel}).`
+          : finalEntryValidation.detail,
         realizedRMultiple: null,
         durationMinutes: null,
         provider: primaryMarket.source,
@@ -1014,11 +1188,13 @@ export async function analyzeSymbolForScalping(params: {
       notifyScalpingUser(params.userId, userStore.config, {
         kind: "trade_signal",
         bias: sig.direction === "BUY" ? "Bullish" : "Bearish",
-        action: sig.direction,
+        action: finalEntryTriggered ? sig.direction : "WAIT",
         symbol: sig.symbol,
         timeframe: sig.timeframe,
-        title: `New Scalp ${sig.direction}: ${sig.symbol} (${sig.timeframe})`,
-        message: `${sig.entryModelLabel || sig.setupName} · Entry ${sig.entryLow}–${sig.entryHigh} · SL ${sig.stopLoss} · TP ${sig.takeProfit} (${sig.riskRewardRatio}R)`,
+        title: finalEntryTriggered
+          ? `Entry Triggered: ${sig.symbol} ${sig.direction} @ ${sig.triggeredPrice} (${sig.timeframe})`
+          : `${sig.entryStatusLabel || `UPCOMING ${sig.direction} — WAITING FOR RETRACEMENT`}: ${sig.symbol}`,
+        message: `${sig.entryModelLabel || sig.setupName} · Entry ${sig.entryLow}–${sig.entryHigh} (Live ${currentPrice}) · SL ${sig.stopLoss} · TP ${sig.takeProfit} (${sig.riskRewardRatio}R)`,
         confidenceScore: sig.confidenceScore,
         entryZone: `${sig.entryLow}–${sig.entryHigh}`,
         stopLoss: String(sig.stopLoss),
@@ -1031,21 +1207,34 @@ export async function analyzeSymbolForScalping(params: {
     }
   }
 
-  // Also check any open signals for this symbol against latest live candle high/low
+  // Also check any open signals for this symbol against latest live candle high/low, spread & structural flip
   if (lastBar && currentPrice !== null) {
     for (let i = 0; i < userStore.signals.length; i++) {
       const s = userStore.signals[i];
       if (s.symbol !== inst.display) continue;
+      if (createdSignal && s.id === createdSignal.id) continue;
+      const oppositeHtfFlip =
+        (s.direction === "BUY" && mtfBias.htfBias === "Bearish") ||
+        (s.direction === "SELL" && mtfBias.htfBias === "Bullish");
       const step = evaluateSignalLifecycleTick(s, currentPrice, {
         candleHigh: lastBar.high,
         candleLow: lastBar.low,
         nowIso,
         autoExpireMinutes: userStore.config.autoExpireMinutes,
+        spreadBps: spreadInfo.spreadBps,
+        maxSpreadBps: userStore.config.maxSpreadBps,
+        spreadPolicy,
+        structureInvalidated: oppositeHtfFlip,
+        structureInvalidationReason: oppositeHtfFlip
+          ? `Higher-timeframe bias flipped to ${mtfBias.htfBias} against pending ${s.direction} setup.`
+          : null,
       });
       if (step.changed) {
         userStore.signals[i] = step.updated;
         emitUserEvent(params.userId, { type: "signal_update", signal: step.updated });
         notifyTransition(params.userId, userStore.config, step.updated, step.transition);
+      } else {
+        userStore.signals[i] = step.updated;
       }
     }
   }
@@ -1228,11 +1417,18 @@ export interface PremiumScalpSignalView {
   entryPrice: number;
   entryLow: number;
   entryHigh: number;
+  currentLivePrice: number | null;
+  distanceToZonePrice: number | null;
+  distanceToZonePct: number | null;
+  orderType: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | null;
   stopLoss: number;
   takeProfit: number;
   takeProfit2: number | null;
   riskRewardRatio: number;
   spreadAdjustedRR: number | null;
+  spreadBps: number | null;
+  spreadStatus: ScalpingSpreadStatus;
+  spreadLabel: string;
   expectedDurationLabel: string | null;
   setupType: string;
   marketBias: ScalpingBias;
@@ -1245,6 +1441,12 @@ export interface PremiumScalpSignalView {
   analysis: string;
   invalidation: string;
   status: ScalpingSignalRecord["status"];
+  entryValidationState: EntryValidationState | null;
+  entryStatusLabel: string;
+  missedEntry: boolean;
+  triggeredPrice: number | null;
+  triggeredAt: string | null;
+  lastCheckedAt: string | null;
   provider: string;
   createdAt: string;
   updatedAt: string;
@@ -1292,37 +1494,60 @@ export function getPremiumScalpingSignalsFeed(): {
     (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
   );
 
-  const views: PremiumScalpSignalView[] = deduped.slice(0, 80).map((s) => ({
-    id: s.id,
-    symbol: s.symbol,
-    direction: s.direction,
-    timeframe: s.timeframe,
-    entryPrice: s.entryPrice,
-    entryLow: s.entryLow,
-    entryHigh: s.entryHigh,
-    stopLoss: s.stopLoss,
-    takeProfit: s.takeProfit,
-    takeProfit2: s.takeProfit2,
-    riskRewardRatio: s.riskRewardRatio,
-    spreadAdjustedRR: s.spreadAdjustedRR ?? null,
-    expectedDurationLabel: s.expectedDurationLabel ?? null,
-    setupType: s.entryModelLabel || s.setupName,
-    marketBias: s.marketBias,
-    riskLevel: s.riskLevel ?? (s.counterTrend ? "Elevated" : "Standard"),
-    counterTrend: Boolean(s.counterTrend),
-    confidenceScore: s.confidenceScore,
-    calibratedProbabilityPct: s.calibratedProbabilityPct ?? null,
-    calibratedSampleSize: s.calibratedSampleSize ?? 0,
-    marketConditions: s.marketRegimeLabel || s.marketConditionVerdict || "Standard market conditions",
-    analysis: s.technicalExplanation,
-    invalidation: s.invalidationText || `Break beyond ${s.invalidationLevel} invalidates the setup.`,
-    status: s.status,
-    provider: s.provider,
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-    realizedRMultiple: s.realizedRMultiple,
-    outcomeReason: s.outcomeReason,
-  }));
+  const views: PremiumScalpSignalView[] = deduped.slice(0, 80).map((s) => {
+    const liveFeedPx = feedStateBySymbol.get(normalizeSymbol(s.symbol).display)?.lastPrice ?? null;
+    const currentLive = liveFeedPx ?? s.currentLivePrice ?? null;
+    const spreadSt: ScalpingSpreadStatus =
+      s.spreadStatus ?? (s.spreadBps === null ? "unavailable" : "ok");
+    return {
+      id: s.id,
+      symbol: s.symbol,
+      direction: s.direction,
+      timeframe: s.timeframe,
+      entryPrice: s.entryPrice,
+      entryLow: s.entryLow,
+      entryHigh: s.entryHigh,
+      currentLivePrice: currentLive,
+      distanceToZonePrice: s.distanceToZonePrice ?? null,
+      distanceToZonePct: s.distanceToZonePct ?? null,
+      orderType: s.orderType ?? null,
+      stopLoss: s.stopLoss,
+      takeProfit: s.takeProfit,
+      takeProfit2: s.takeProfit2,
+      riskRewardRatio: s.riskRewardRatio,
+      spreadAdjustedRR: s.spreadAdjustedRR ?? null,
+      spreadBps: s.spreadBps,
+      spreadStatus: spreadSt,
+      spreadLabel:
+        s.spreadLabel ??
+        (spreadSt === "unavailable"
+          ? "SPREAD DATA UNAVAILABLE"
+          : `${(s.spreadBps ?? 0).toFixed(2)} bps`),
+      expectedDurationLabel: s.expectedDurationLabel ?? null,
+      setupType: s.entryModelLabel || s.setupName,
+      marketBias: s.marketBias,
+      riskLevel: s.riskLevel ?? (s.counterTrend ? "Elevated" : "Standard"),
+      counterTrend: Boolean(s.counterTrend),
+      confidenceScore: s.confidenceScore,
+      calibratedProbabilityPct: s.calibratedProbabilityPct ?? null,
+      calibratedSampleSize: s.calibratedSampleSize ?? 0,
+      marketConditions: s.marketRegimeLabel || s.marketConditionVerdict || "Standard market conditions",
+      analysis: s.technicalExplanation,
+      invalidation: s.invalidationText || `Break beyond ${s.invalidationLevel} invalidates the setup.`,
+      status: s.status,
+      entryValidationState: s.entryValidationState ?? null,
+      entryStatusLabel: s.entryStatusLabel || s.status,
+      missedEntry: Boolean(s.missedEntry),
+      triggeredPrice: s.triggeredPrice ?? null,
+      triggeredAt: s.triggeredAt ?? null,
+      lastCheckedAt: s.lastCheckedAt ?? null,
+      provider: s.provider,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+      realizedRMultiple: s.realizedRMultiple,
+      outcomeReason: s.outcomeReason,
+    };
+  });
 
   return {
     signals: views,

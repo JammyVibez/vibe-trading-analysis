@@ -49,16 +49,23 @@ const SCALPING_TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"] a
 type ScalpingTimeframe = (typeof SCALPING_TIMEFRAMES)[number];
 type ScalpingBias = "Bullish" | "Bearish" | "Neutral";
 type ScalpingSignalStatus =
-  | "Monitoring"
-  | "Waiting for confirmation"
+  | "Setup identified"
+  | "Setup confirmed"
+  | "Waiting for retracement"
+  | "Entry zone reached"
   | "Entry triggered"
-  | "Analysing"
-  | "Waiting for entry"
   | "Active"
   | "TP reached"
   | "SL reached"
   | "Invalidated"
-  | "Expired";
+  | "Expired"
+  | "Monitoring"
+  | "Waiting for confirmation"
+  | "Waiting for entry"
+  | "Analysing";
+
+type SpreadExecutionPolicy = "block_when_unavailable" | "allow_with_warning";
+type ScalpingSpreadStatus = "ok" | "wide" | "unavailable";
 
 interface ScalpingTimeframeSnapshot {
   timeframe: ScalpingTimeframe;
@@ -130,7 +137,20 @@ interface ScalpingSignalRecord {
   technicalExplanation: string;
   confidenceScore: number;
   spreadBps: number | null;
+  spreadStatus?: ScalpingSpreadStatus;
+  spreadLabel?: string;
   status: ScalpingSignalStatus;
+  entryValidationState?: string;
+  entryStatusLabel?: string;
+  orderType?: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | null;
+  currentLivePrice?: number | null;
+  distanceToZonePrice?: number | null;
+  distanceToZonePct?: number | null;
+  missedEntry?: boolean;
+  triggeredPrice?: number | null;
+  setupConfirmedAt?: string | null;
+  entryZoneReachedAt?: string | null;
+  lastCheckedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   triggeredAt: string | null;
@@ -159,6 +179,7 @@ interface ScalpingConfig {
   minRiskReward: number;
   minConfidence: number;
   maxSpreadBps: number;
+  spreadPolicy?: SpreadExecutionPolicy;
   autoExpireMinutes: number;
   notificationsEnabled: boolean;
   autoPublishToPremium?: boolean;
@@ -190,7 +211,15 @@ interface ScalpingOpportunitySummary {
   provider: string;
   currentPrice: number | null;
   spreadBps: number | null;
+  spreadStatus?: ScalpingSpreadStatus;
+  spreadLabel?: string;
   setupDirection: "BUY" | "SELL" | "NO TRADE";
+  entryValidationState?: string;
+  entryStatusLabel?: string;
+  orderType?: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | "NONE";
+  entryLow?: number | null;
+  entryHigh?: number | null;
+  distanceToZonePct?: number | null;
   setupName: string;
   confidenceScore: number;
   passedSteps: number;
@@ -250,7 +279,21 @@ interface ScalpingAnalysisResult {
   qualityBreakdown?: QualityBreakdownData | null;
   setupCandidate: {
     ready: boolean;
+    setupConfirmed?: boolean;
+    entryTriggered?: boolean;
     direction: "BUY" | "SELL" | "NO TRADE";
+    candidateDirection?: "BUY" | "SELL" | null;
+    entryValidationState?: string;
+    entryStatusLabel?: string;
+    orderType?: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | "NONE";
+    distanceToZonePrice?: number | null;
+    distanceToZonePct?: number | null;
+    spreadStatus?: ScalpingSpreadStatus;
+    spreadLabel?: string;
+    missedEntry?: boolean;
+    currentPriceAtEval?: number | null;
+    triggeredPrice?: number | null;
+    triggeredAt?: string | null;
     setupName: string;
     entryModelLabel?: string;
     counterTrend?: boolean;
@@ -342,14 +385,22 @@ function biasClasses(bias: ScalpingBias): string {
 
 function statusClasses(status: ScalpingSignalStatus): string {
   switch (status) {
+    case "Entry triggered":
     case "Active":
       return "text-dpx-teal border-dpx-teal/35 bg-dpx-teal/10";
+    case "Entry zone reached":
+      return "text-sky-500 border-sky-500/35 bg-sky-500/10";
     case "TP reached":
       return "text-emerald-500 border-emerald-500/35 bg-emerald-500/10";
     case "SL reached":
       return "text-rose-500 border-rose-500/35 bg-rose-500/10";
+    case "Setup confirmed":
+    case "Waiting for retracement":
+    case "Waiting for confirmation":
     case "Waiting for entry":
+    case "Monitoring":
       return "text-amber-500 border-amber-500/35 bg-amber-500/10";
+    case "Setup identified":
     case "Analysing":
       return "text-sky-500 border-sky-500/35 bg-sky-500/10";
     case "Invalidated":
@@ -357,6 +408,19 @@ function statusClasses(status: ScalpingSignalStatus): string {
     default:
       return "text-neutral-500 dark:text-dpx-muted border-dpx-border bg-neutral-100/50 dark:bg-white/[0.04]";
   }
+}
+
+function isPendingStatus(status: ScalpingSignalStatus): boolean {
+  return (
+    status === "Setup identified" ||
+    status === "Setup confirmed" ||
+    status === "Waiting for retracement" ||
+    status === "Entry zone reached" ||
+    status === "Monitoring" ||
+    status === "Waiting for confirmation" ||
+    status === "Waiting for entry" ||
+    status === "Analysing"
+  );
 }
 
 export const ScalpingModeView: React.FC<ScalpingModeViewProps> = ({
@@ -607,14 +671,7 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
   const opportunities = useMemo(() => deskState?.opportunities ?? [], [deskState?.opportunities]);
 
   const pendingSignals = useMemo(
-    () =>
-      signals.filter(
-        (s) =>
-          s.status === "Monitoring" ||
-          s.status === "Waiting for confirmation" ||
-          s.status === "Waiting for entry" ||
-          s.status === "Analysing"
-      ),
+    () => signals.filter((s) => isPendingStatus(s.status)),
     [signals]
   );
   const activeSignals = useMemo(
@@ -793,12 +850,14 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
             </span>
             <span className="text-neutral-500 dark:text-dpx-muted">
               Spread:{" "}
-              <strong className="text-neutral-950 dark:text-white">
-                {displaySpreadBps !== null
-                  ? `${displaySpreadBps < 0.1 ? displaySpreadBps.toFixed(3) : displaySpreadBps.toFixed(2)} bps`
-                  : "—"}
-                {displaySpreadPx !== null ? ` (${fmtSpreadPx(displaySpreadPx, displayPrice)})` : ""}
-              </strong>
+              {displaySpreadBps !== null ? (
+                <strong className="text-neutral-950 dark:text-white">
+                  {displaySpreadBps < 0.1 ? displaySpreadBps.toFixed(3) : displaySpreadBps.toFixed(2)} bps
+                  {displaySpreadPx !== null ? ` (${fmtSpreadPx(displaySpreadPx, displayPrice)})` : ""}
+                </strong>
+              ) : (
+                <strong className="text-amber-500">SPREAD DATA UNAVAILABLE</strong>
+              )}
             </span>
           </div>
         </div>
@@ -820,7 +879,7 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
             <label className="space-y-1">
               <span className="block text-[11px] text-neutral-500 dark:text-dpx-muted">Min Risk:Reward</span>
               <input
@@ -856,6 +915,19 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                 onChange={(e) => void updateConfig({ maxSpreadBps: Number(e.target.value) })}
                 className="w-full min-h-[36px] px-2.5 rounded border border-dpx-border bg-transparent font-mono"
               />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] text-neutral-500 dark:text-dpx-muted">Missing Spread Policy</span>
+              <select
+                value={config.spreadPolicy ?? "block_when_unavailable"}
+                onChange={(e) =>
+                  void updateConfig({ spreadPolicy: e.target.value as SpreadExecutionPolicy })
+                }
+                className="w-full min-h-[36px] px-2 rounded border border-dpx-border bg-white dark:bg-dpx-card text-[11px]"
+              >
+                <option value="block_when_unavailable">Block Entry</option>
+                <option value="allow_with_warning">Warn &amp; Allow</option>
+              </select>
             </label>
             <label className="space-y-1">
               <span className="block text-[11px] text-neutral-500 dark:text-dpx-muted">Auto-Expire (min)</span>
@@ -1215,16 +1287,20 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
 
                 <span
                   className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
-                    matchedAnalysis.setupCandidate.ready
+                    matchedAnalysis.setupCandidate.entryTriggered
                       ? matchedAnalysis.setupCandidate.direction === "BUY"
                         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
                         : "border-rose-500/40 bg-rose-500/10 text-rose-500"
-                      : "border-dpx-border text-neutral-500 dark:text-dpx-muted"
+                      : matchedAnalysis.setupCandidate.setupConfirmed
+                        ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                        : "border-dpx-border text-neutral-500 dark:text-dpx-muted"
                   }`}
                 >
-                  {matchedAnalysis.setupCandidate.ready
-                    ? `READY: ${matchedAnalysis.setupCandidate.direction} (${matchedAnalysis.setupCandidate.confidenceScore}%)`
-                    : `NO TRADE (${matchedAnalysis.setupCandidate.confidenceScore}%)`}
+                  {matchedAnalysis.setupCandidate.entryStatusLabel ||
+                    (matchedAnalysis.setupCandidate.entryTriggered
+                      ? `ENTRY TRIGGERED: ${matchedAnalysis.setupCandidate.direction}`
+                      : "NO TRADE")}{" "}
+                  ({matchedAnalysis.setupCandidate.confidenceScore}%)
                 </span>
               </div>
 
@@ -1346,36 +1422,48 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                   {matchedAnalysis.timeframe.toUpperCase()}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <div className="font-bold text-sm text-neutral-950 dark:text-white flex items-center gap-1.5">
-                  {matchedAnalysis.setupCandidate.ready ? (
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-bold text-xs text-neutral-950 dark:text-white flex items-start gap-1.5 leading-snug">
+                  {matchedAnalysis.setupCandidate.entryTriggered ? (
                     matchedAnalysis.setupCandidate.direction === "BUY" ? (
-                      <TrendingUp className="w-4 h-4 text-emerald-500" />
+                      <TrendingUp className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                     ) : (
-                      <TrendingDown className="w-4 h-4 text-rose-500" />
+                      <TrendingDown className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                     )
                   ) : (
-                    <ShieldAlert className="w-4 h-4 text-amber-500" />
+                    <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
                   )}
-                  {matchedAnalysis.setupCandidate.ready
-                    ? `${matchedAnalysis.setupCandidate.direction} Scalp Ready`
-                    : "Awaiting Confirmation"}
+                  <span>
+                    {matchedAnalysis.setupCandidate.entryStatusLabel ||
+                      (matchedAnalysis.setupCandidate.entryTriggered
+                        ? `ENTRY TRIGGERED — ${matchedAnalysis.setupCandidate.direction}`
+                        : "Awaiting Confirmation")}
+                  </span>
                 </div>
-                <span className="font-mono font-bold text-xs text-neutral-900 dark:text-white">
+                <span className="font-mono font-bold text-xs text-neutral-900 dark:text-white shrink-0">
                   {matchedAnalysis.setupCandidate.confidenceScore}%
                 </span>
               </div>
+
               <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
                 <div className="p-2 rounded border border-dpx-border">
-                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">Entry Zone</div>
+                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">
+                    Entry Zone{matchedAnalysis.setupCandidate.orderType && matchedAnalysis.setupCandidate.orderType !== "NONE" ? ` (${matchedAnalysis.setupCandidate.orderType})` : ""}
+                  </div>
                   <div className="font-bold text-neutral-900 dark:text-white">
                     {fmtPx(matchedAnalysis.setupCandidate.entryLow)}–{fmtPx(matchedAnalysis.setupCandidate.entryHigh)}
                   </div>
                 </div>
                 <div className="p-2 rounded border border-dpx-border">
-                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">Risk:Reward</div>
-                  <div className="font-bold text-dpx-teal">
-                    {matchedAnalysis.setupCandidate.riskRewardRatio ? `${matchedAnalysis.setupCandidate.riskRewardRatio}R` : "—"}
+                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">Live Price</div>
+                  <div className="font-bold text-neutral-950 dark:text-white">
+                    {fmtPx(displayPrice ?? matchedAnalysis.setupCandidate.currentPriceAtEval)}
+                    {typeof matchedAnalysis.setupCandidate.distanceToZonePct === "number" &&
+                      matchedAnalysis.setupCandidate.distanceToZonePct > 0 && (
+                        <span className="block text-[9px] font-normal text-amber-500">
+                          Δ {matchedAnalysis.setupCandidate.distanceToZonePct}% from zone
+                        </span>
+                      )}
                   </div>
                 </div>
                 <div className="p-2 rounded border border-dpx-border">
@@ -1383,13 +1471,31 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                   <div className="font-bold text-rose-500">{fmtPx(matchedAnalysis.setupCandidate.stopLoss)}</div>
                 </div>
                 <div className="p-2 rounded border border-dpx-border">
-                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">Take Profit</div>
-                  <div className="font-bold text-emerald-500">{fmtPx(matchedAnalysis.setupCandidate.takeProfit)}</div>
+                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">Take Profit / R:R</div>
+                  <div className="font-bold text-emerald-500">
+                    {fmtPx(matchedAnalysis.setupCandidate.takeProfit)}
+                    <span className="text-[10px] text-dpx-teal ml-1">
+                      ({matchedAnalysis.setupCandidate.riskRewardRatio ? `${matchedAnalysis.setupCandidate.riskRewardRatio}R` : "—"})
+                    </span>
+                  </div>
                 </div>
               </div>
-              {!matchedAnalysis.setupCandidate.ready && matchedAnalysis.setupCandidate.missingConditions.length > 0 && (
+
+              {(matchedAnalysis.setupCandidate.spreadStatus === "unavailable" || displaySpreadBps === null) && (
+                <div className="text-[11px] font-mono text-amber-500 border border-amber-500/35 bg-amber-500/10 rounded px-2 py-1.5">
+                  SPREAD DATA UNAVAILABLE — {config?.spreadPolicy === "allow_with_warning" ? "Policy: Warn & Allow" : "Policy: Execution Blocked"}
+                </div>
+              )}
+
+              {matchedAnalysis.setupCandidate.triggeredAt && matchedAnalysis.setupCandidate.triggeredPrice !== null && (
+                <div className="text-[11px] font-mono text-emerald-500 border border-emerald-500/35 bg-emerald-500/10 rounded px-2 py-1.5">
+                  Triggered @ {fmtPx(matchedAnalysis.setupCandidate.triggeredPrice)} · {fmtTime(matchedAnalysis.setupCandidate.triggeredAt)}
+                </div>
+              )}
+
+              {!matchedAnalysis.setupCandidate.entryTriggered && matchedAnalysis.setupCandidate.missingConditions.length > 0 && (
                 <div className="text-[11px] text-amber-500">
-                  Missing: {matchedAnalysis.setupCandidate.missingConditions.join(" · ")}
+                  Waiting on: {matchedAnalysis.setupCandidate.missingConditions.join(" · ")}
                 </div>
               )}
             </section>
@@ -1456,9 +1562,17 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-[11px] font-mono text-neutral-500 dark:text-dpx-muted">
-                          <span>{opp.marketBias} · {opp.passedSteps}/8 steps</span>
-                          <span>{fmtPx(opp.currentPrice)}</span>
+                          <span>{opp.marketBias} · {opp.passedSteps}/8 steps · {opp.confidenceScore}%</span>
+                          <span>Live {fmtPx(opp.currentPrice)}</span>
                         </div>
+                        {opp.entryStatusLabel && opp.dataAvailable && (
+                          <div className="text-[10px] font-mono text-amber-500 truncate">
+                            {opp.entryStatusLabel}
+                            {opp.entryLow !== null && opp.entryLow !== undefined && opp.entryHigh !== null && opp.entryHigh !== undefined
+                              ? ` · Zone ${fmtPx(opp.entryLow)}–${fmtPx(opp.entryHigh)}`
+                              : ""}
+                          </div>
+                        )}
                         <div className="text-[11px] text-neutral-600 dark:text-neutral-300 truncate">
                           {opp.setupName}
                         </div>
@@ -1507,24 +1621,61 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-1.5 text-[10px] font-mono">
+                    {sig.entryStatusLabel && sig.entryStatusLabel !== sig.status && (
+                      <div className={`text-[10px] font-mono font-bold px-2 py-1 rounded border ${
+                        sig.entryValidationState === "entry_triggered"
+                          ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500"
+                          : sig.missedEntry || sig.status === "Invalidated"
+                            ? "border-rose-500/35 bg-rose-500/10 text-rose-500"
+                            : "border-amber-500/35 bg-amber-500/10 text-amber-500"
+                      }`}>
+                        {sig.entryStatusLabel}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[10px] font-mono">
                       <div>
-                        <div className="text-neutral-500 dark:text-dpx-muted">Entry</div>
-                        <div className="font-bold">{fmtPx(sig.entryPrice)}</div>
+                        <div className="text-neutral-500 dark:text-dpx-muted">
+                          Entry Zone{sig.orderType ? ` (${sig.orderType})` : ""}
+                        </div>
+                        <div className="font-bold">{fmtPx(sig.entryLow)}–{fmtPx(sig.entryHigh)}</div>
                       </div>
                       <div>
-                        <div className="text-neutral-500 dark:text-dpx-muted">SL</div>
-                        <div className="font-bold text-rose-500">{fmtPx(sig.stopLoss)}</div>
-                      </div>
-                      <div>
-                        <div className="text-neutral-500 dark:text-dpx-muted">TP</div>
-                        <div className="font-bold text-emerald-500">{fmtPx(sig.takeProfit)}</div>
+                        <div className="text-neutral-500 dark:text-dpx-muted">Live Price</div>
+                        <div className="font-bold text-neutral-950 dark:text-white">
+                          {fmtPx(liveFeeds[sig.symbol]?.lastPrice ?? sig.currentLivePrice)}
+                          {typeof sig.distanceToZonePct === "number" && sig.distanceToZonePct > 0 && isPendingStatus(sig.status) && (
+                            <span className="text-[9px] text-amber-500 ml-1">Δ{sig.distanceToZonePct}%</span>
+                          )}
+                        </div>
                       </div>
                       <div>
                         <div className="text-neutral-500 dark:text-dpx-muted">R:R</div>
                         <div className="font-bold text-dpx-teal">{sig.riskRewardRatio}R</div>
                       </div>
+                      <div>
+                        <div className="text-neutral-500 dark:text-dpx-muted">Stop Loss</div>
+                        <div className="font-bold text-rose-500">{fmtPx(sig.stopLoss)}</div>
+                      </div>
+                      <div>
+                        <div className="text-neutral-500 dark:text-dpx-muted">Take Profit</div>
+                        <div className="font-bold text-emerald-500">{fmtPx(sig.takeProfit)}</div>
+                      </div>
+                      <div>
+                        <div className="text-neutral-500 dark:text-dpx-muted">Spread</div>
+                        <div className={`font-bold ${sig.spreadBps === null || sig.spreadStatus === "unavailable" ? "text-amber-500" : ""}`}>
+                          {sig.spreadBps === null || sig.spreadStatus === "unavailable"
+                            ? "UNAVAILABLE"
+                            : `${sig.spreadBps.toFixed(2)} bps`}
+                        </div>
+                      </div>
                     </div>
+
+                    {sig.triggeredAt && sig.triggeredPrice !== null && sig.triggeredPrice !== undefined && (
+                      <div className="text-[10px] font-mono text-emerald-500">
+                        Triggered @ {fmtPx(sig.triggeredPrice)} · {fmtTime(sig.triggeredAt)}
+                      </div>
+                    )}
 
                     <p className="text-[11px] text-neutral-600 dark:text-neutral-300 leading-snug">
                       {sig.technicalExplanation}
@@ -1555,9 +1706,7 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                         >
                           Chart
                         </button>
-                        {(sig.status === "Monitoring" ||
-                          sig.status === "Waiting for confirmation" ||
-                          sig.status === "Waiting for entry" ||
+                        {(isPendingStatus(sig.status) ||
                           sig.status === "Entry triggered" ||
                           sig.status === "Active") && (
                           <button

@@ -427,11 +427,13 @@ export function evaluateScalpingMarketConditions(params: {
   fundamental?: FundamentalContextSnapshot | null;
   spreadBps: number | null;
   maxSpreadBps: number;
+  spreadPolicy?: "block_when_unavailable" | "allow_with_warning";
   htfBias: ScalpingBias;
   overallBias: ScalpingBias;
   counterTrendAllowedWithStrongEvidence: boolean;
 }): MarketConditionVerdict {
   const { marketIntel, regime, fundamental, spreadBps, maxSpreadBps } = params;
+  const spreadPolicy = params.spreadPolicy ?? "block_when_unavailable";
   const reasons: string[] = [];
   const warnings: string[] = [];
 
@@ -452,6 +454,12 @@ export function evaluateScalpingMarketConditions(params: {
       reasons.push(`Unfavourable spread (${spreadBps.toFixed(2)} bps > max ${maxSpreadBps} bps).`);
     } else {
       spreadStatus = "ok";
+    }
+  } else {
+    if (spreadPolicy === "block_when_unavailable") {
+      warnings.push("SPREAD DATA UNAVAILABLE — live entry execution will be blocked until spread feed returns.");
+    } else {
+      warnings.push("SPREAD DATA UNAVAILABLE — execution policy set to warn & allow.");
     }
   }
 
@@ -612,9 +620,9 @@ export function computeSetupQualityAndCalibration(params: {
     },
     {
       name: "Spread",
-      score: spreadBps === null ? 4 : spreadBps <= maxSpreadBps * 0.5 ? 6 : spreadBps <= maxSpreadBps ? 4 : 0,
+      score: spreadBps === null ? 0 : spreadBps <= maxSpreadBps * 0.5 ? 6 : spreadBps <= maxSpreadBps ? 4 : 0,
       maxScore: 6,
-      detail: spreadBps === null ? "Spread unavailable (partial)" : `${spreadBps.toFixed(2)} bps`,
+      detail: spreadBps === null ? "SPREAD DATA UNAVAILABLE" : `${spreadBps.toFixed(2)} bps`,
     },
     {
       name: "Risk-to-Reward",

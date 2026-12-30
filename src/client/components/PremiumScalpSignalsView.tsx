@@ -20,11 +20,18 @@ export interface PremiumScalpSignalItem {
   entryPrice: number;
   entryLow: number;
   entryHigh: number;
+  currentLivePrice?: number | null;
+  distanceToZonePrice?: number | null;
+  distanceToZonePct?: number | null;
+  orderType?: "BUY LIMIT" | "SELL LIMIT" | "MARKET_IN_ZONE" | null;
   stopLoss: number;
   takeProfit: number;
   takeProfit2: number | null;
   riskRewardRatio: number;
   spreadAdjustedRR: number | null;
+  spreadBps?: number | null;
+  spreadStatus?: "ok" | "wide" | "unavailable";
+  spreadLabel?: string;
   expectedDurationLabel: string | null;
   setupType: string;
   marketBias: "Bullish" | "Bearish" | "Neutral";
@@ -37,6 +44,12 @@ export interface PremiumScalpSignalItem {
   analysis: string;
   invalidation: string;
   status: string;
+  entryValidationState?: string | null;
+  entryStatusLabel?: string;
+  missedEntry?: boolean;
+  triggeredPrice?: number | null;
+  triggeredAt?: string | null;
+  lastCheckedAt?: string | null;
   provider: string;
   createdAt: string;
   updatedAt: string;
@@ -75,9 +88,20 @@ function statusStyle(status: string): string {
   if (status === "Active" || status === "Entry triggered") {
     return "border-dpx-teal/40 bg-dpx-teal/10 text-dpx-teal";
   }
+  if (status === "Entry zone reached") {
+    return "border-sky-500/40 bg-sky-500/10 text-sky-500";
+  }
   if (status === "TP reached") return "border-emerald-500/40 bg-emerald-500/10 text-emerald-500";
   if (status === "SL reached") return "border-rose-500/40 bg-rose-500/10 text-rose-500";
-  if (status === "Waiting for confirmation" || status === "Waiting for entry" || status === "Monitoring" || status === "Analysing") {
+  if (
+    status === "Setup identified" ||
+    status === "Setup confirmed" ||
+    status === "Waiting for retracement" ||
+    status === "Waiting for confirmation" ||
+    status === "Waiting for entry" ||
+    status === "Monitoring" ||
+    status === "Analysing"
+  ) {
     return "border-amber-500/40 bg-amber-500/10 text-amber-500";
   }
   return "border-dpx-border bg-neutral-100/50 dark:bg-white/[0.04] text-neutral-500 dark:text-dpx-muted";
@@ -128,6 +152,10 @@ export const PremiumScalpSignalsView: React.FC = () => {
       if (statusFilter === "active") return s.status === "Active" || s.status === "Entry triggered";
       if (statusFilter === "pending") {
         return (
+          s.status === "Setup identified" ||
+          s.status === "Setup confirmed" ||
+          s.status === "Waiting for retracement" ||
+          s.status === "Entry zone reached" ||
           s.status === "Waiting for confirmation" ||
           s.status === "Waiting for entry" ||
           s.status === "Monitoring" ||
@@ -395,11 +423,34 @@ export const PremiumScalpSignalsView: React.FC = () => {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
+              {sig.entryStatusLabel && sig.entryStatusLabel !== sig.status && (
+                <div className={`text-[10px] font-mono font-bold px-2 py-1 rounded border ${
+                  sig.entryValidationState === "entry_triggered"
+                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500"
+                    : sig.missedEntry || sig.status === "Invalidated"
+                      ? "border-rose-500/35 bg-rose-500/10 text-rose-500"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-500"
+                }`}>
+                  {sig.entryStatusLabel}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono text-[11px]">
                 <div className="p-2 rounded border border-dpx-border">
-                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">Entry Zone</div>
+                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">
+                    Entry Zone{sig.orderType ? ` (${sig.orderType})` : ""}
+                  </div>
                   <div className="font-bold text-neutral-950 dark:text-white">
                     {fmtPx(sig.entryLow)}–{fmtPx(sig.entryHigh)}
+                  </div>
+                </div>
+                <div className="p-2 rounded border border-dpx-border">
+                  <div className="text-[10px] text-neutral-500 dark:text-dpx-muted">Live Price</div>
+                  <div className="font-bold text-neutral-950 dark:text-white">
+                    {fmtPx(sig.currentLivePrice)}
+                    {typeof sig.distanceToZonePct === "number" && sig.distanceToZonePct > 0 && (
+                      <span className="text-[9px] text-amber-500 font-normal block">Δ {sig.distanceToZonePct}%</span>
+                    )}
                   </div>
                 </div>
                 <div className="p-2 rounded border border-dpx-border">
@@ -420,6 +471,18 @@ export const PremiumScalpSignalsView: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {(sig.spreadStatus === "unavailable" || sig.spreadBps === null) && (
+                <div className="text-[10px] font-mono text-amber-500 border border-amber-500/35 bg-amber-500/10 rounded px-2 py-1">
+                  SPREAD DATA UNAVAILABLE
+                </div>
+              )}
+
+              {sig.triggeredAt && sig.triggeredPrice !== null && sig.triggeredPrice !== undefined && (
+                <div className="text-[10px] font-mono text-emerald-500">
+                  Triggered @ {fmtPx(sig.triggeredPrice)} · {fmtTime(sig.triggeredAt)}
+                </div>
+              )}
 
               <div className="space-y-1">
                 <div className="text-[11px] text-neutral-700 dark:text-neutral-200 leading-relaxed">

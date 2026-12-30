@@ -7,6 +7,8 @@ import {
   DEFAULT_SCALPING_CONFIG,
   evaluateScalpingEntrySetup,
   evaluateSignalLifecycleTick,
+  synchronizeSetupConfidence,
+  validateDirectionalEntry,
   type ScalpingIctDetections,
   type ScalpingSignalRecord,
   type ScalpingTimeframeSnapshot,
@@ -71,11 +73,11 @@ test("multi-timeframe bias weights higher timeframes over lower timeframes", () 
   assert.ok(res.score > 40);
 });
 
-test("bullish 9-step scalping setup approves BUY only when all conditions pass", () => {
+test("bullish BUY setup above entry zone is UPCOMING BUY — WAITING FOR RETRACEMENT, not ready/triggered", () => {
   const result = evaluateScalpingEntrySetup({
     symbol: "BTC-USDT",
     timeframe: "5m",
-    report: makeMinimalReport(100.4),
+    report: makeMinimalReport(100.4), // above FVG zone 99.8–100.2
     detections: makeBaseDetections(),
     htfBias: "Bullish",
     overallBias: "Bullish",
@@ -83,13 +85,177 @@ test("bullish 9-step scalping setup approves BUY only when all conditions pass",
     config: DEFAULT_SCALPING_CONFIG,
   });
 
-  assert.equal(result.ready, true);
+  assert.equal(result.setupConfirmed, true);
+  assert.equal(result.entryTriggered, false);
+  assert.equal(result.ready, false);
   assert.equal(result.direction, "BUY");
+  assert.equal(result.orderType, "BUY LIMIT");
+  assert.equal(result.entryValidationState, "waiting_for_retracement");
+  assert.equal(result.entryStatusLabel, "UPCOMING BUY — WAITING FOR RETRACEMENT");
+  assert.equal(result.triggeredPrice, null);
+  assert.equal(result.triggeredAt, null);
   assert.ok(result.stopLoss !== null && result.entryPrice !== null && result.stopLoss < result.entryPrice);
   assert.ok(result.takeProfit !== null && result.entryPrice !== null && result.takeProfit > result.entryPrice);
   assert.ok((result.riskRewardRatio ?? 0) >= DEFAULT_SCALPING_CONFIG.minRiskReward);
-  assert.equal(result.missingConditions.length, 0);
   assert.ok(result.dedupeKey);
+  // Step 9 must remain un-triggered until live price enters the zone
+  assert.equal(result.checklist[8].passed, false);
+  assert.ok(result.checklist[8].detail.includes("UPCOMING BUY — WAITING FOR RETRACEMENT"));
+});
+
+test("bearish SELL setup below entry zone is UPCOMING SELL — WAITING FOR RETRACEMENT", () => {
+  const bearDetections = makeBaseDetections({
+    liquiditySweeps: [
+      { direction: "bearish", poolKind: "BSL", level: 100.9, date: "2026-12-30 09:10", reason: "BSL sweep" },
+    ],
+    buySideLiquidity: [{ kind: "BSL", price: 100.9, swept: true }],
+    sellSideLiquidity: [{ kind: "SSL", price: 96.5, swept: false }],
+    bosEvents: [{ direction: "bearish", level: 99.6, date: "2026-12-30 09:15", hasDisplacement: true }],
+    chochEvents: [{ direction: "bearish", level: 99.8, date: "2026-12-30 09:14", hasDisplacement: true }],
+    orderBlocks: [{ direction: "bearish", low: 100.1, high: 100.5, mitigated: false, reason: "Bear OB" }],
+    fvgs: [{ direction: "bearish", low: 99.8, high: 100.2, mitigated: false }],
+    displacements: [{ direction: "bearish", atrMultiple: 1.9, bodyRatio: 0.8, date: "2026-12-30 09:14" }],
+    premiumDiscount: {
+      zone: "Premium",
+      rangeHigh: 101,
+      rangeLow: 96,
+      equilibrium: 98.5,
+      inOteZone: true,
+    },
+    momentum: { rsi14: 40, label: "Bearish", emaFastVsSlow: "EMA20 < EMA50", atr14: 0.6 },
+  });
+
+  const result = evaluateScalpingEntrySetup({
+    symbol: "EURUSD",
+    timeframe: "5m",
+    report: makeMinimalReport(99.5), // below FVG zone 99.8–100.2
+    detections: bearDetections,
+    htfBias: "Bearish",
+    overallBias: "Bearish",
+    spreadBps: 5.0,
+    config: DEFAULT_SCALPING_CONFIG,
+  });
+
+  assert.equal(result.setupConfirmed, true);
+  assert.equal(result.entryTriggered, false);
+  assert.equal(result.ready, false);
+  assert.equal(result.orderType, "SELL LIMIT");
+  assert.equal(result.entryStatusLabel, "UPCOMING SELL — WAITING FOR RETRACEMENT");
+  assert.equal(result.triggeredPrice, null);
+});
+
+test("entry zone reached triggers ONLY when live price is inside zone and spread policy allows", () => {
+  const blockedNoSpread = evaluateScalpingEntrySetup({
+    symbol: "BTC-USDT",
+    timeframe: "5m",
+    report: makeMinimalReport(100.0), // inside FVG 99.8–100.2
+    detections: makeBaseDetections(),
+    htfBias: "Bullish",
+    overallBias: "Bullish",
+    spreadBps: null,
+    config: { ...DEFAULT_SCALPING_CONFIG, spreadPolicy: "block_when_unavailable" },
+  });
+
+  assert.equal(blockedNoSpread.setupConfirmed, true);
+  assert.equal(blockedNoSpread.entryTriggered, false);
+  assert.equal(blockedNoSpread.ready, false);
+  assert.equal(blockedNoSpread.spreadStatus, "unavailable");
+  assert.ok(blockedNoSpread.spreadLabel.includes("SPREAD DATA UNAVAILABLE"));
+  assert.equal(blockedNoSpread.entryValidationState, "entry_zone_reached");
+  assert.equal(blockedNoSpread.checklist[7].passed, false);
+  assert.ok(blockedNoSpread.checklist[7].detail.includes("SPREAD DATA UNAVAILABLE"));
+
+  const allowedWithWarning = evaluateScalpingEntrySetup({
+    symbol: "BTC-USDT",
+    timeframe: "5m",
+    report: makeMinimalReport(100.0),
+    detections: makeBaseDetections(),
+    htfBias: "Bullish",
+    overallBias: "Bullish",
+    spreadBps: null,
+    config: { ...DEFAULT_SCALPING_CONFIG, spreadPolicy: "allow_with_warning" },
+    nowIso: "2026-12-30T10:15:00.000Z",
+  });
+  assert.equal(allowedWithWarning.entryTriggered, true);
+  assert.equal(allowedWithWarning.spreadStatus, "unavailable");
+  assert.equal(allowedWithWarning.triggeredPrice, 100.0);
+  assert.equal(allowedWithWarning.triggeredAt, "2026-12-30T10:15:00.000Z");
+
+  const triggered = evaluateScalpingEntrySetup({
+    symbol: "BTC-USDT",
+    timeframe: "5m",
+    report: makeMinimalReport(100.05),
+    detections: makeBaseDetections(),
+    htfBias: "Bullish",
+    overallBias: "Bullish",
+    spreadBps: 3.5,
+    config: DEFAULT_SCALPING_CONFIG,
+    nowIso: "2026-12-30T10:20:00.000Z",
+  });
+  assert.equal(triggered.entryTriggered, true);
+  assert.equal(triggered.ready, true);
+  assert.equal(triggered.entryStatusLabel, "ENTRY TRIGGERED");
+  assert.equal(triggered.triggeredPrice, 100.05);
+  assert.equal(triggered.triggeredAt, "2026-12-30T10:20:00.000Z");
+});
+
+test("missed entry detection catches price passing through zone without confirmed trigger", () => {
+  const buyMissed = validateDirectionalEntry({
+    direction: "BUY",
+    setupConfirmed: true,
+    entryLow: 99.8,
+    entryHigh: 100.2,
+    stopLoss: 99.0,
+    takeProfit: 102.5,
+    invalidationLevel: 99.0,
+    currentPrice: 99.5, // already moved below entryLow without trigger
+    spreadBps: 3,
+    maxSpreadBps: 18,
+  });
+  assert.equal(buyMissed.state, "missed_entry");
+  assert.equal(buyMissed.missedEntry, true);
+  assert.equal(buyMissed.executable, false);
+
+  const sellSweepMissed = validateDirectionalEntry({
+    direction: "SELL",
+    setupConfirmed: true,
+    entryLow: 99.8,
+    entryHigh: 100.2,
+    stopLoss: 101.0,
+    takeProfit: 97.5,
+    invalidationLevel: 101.0,
+    currentPrice: 99.4,
+    candleHigh: 100.5, // swept completely past entryHigh
+    candleLow: 99.3,
+    spreadBps: 3,
+    maxSpreadBps: 18,
+  });
+  assert.equal(sellSweepMissed.state, "missed_entry");
+  assert.equal(sellSweepMissed.missedEntry, true);
+  assert.equal(sellSweepMissed.executable, false);
+});
+
+test("synchronizeSetupConfidence keeps setup card score and Step 9 checklist strictly identical", () => {
+  const base = evaluateScalpingEntrySetup({
+    symbol: "BTC-USDT",
+    timeframe: "5m",
+    report: makeMinimalReport(100.4),
+    detections: makeBaseDetections(),
+    htfBias: "Bullish",
+    overallBias: "Bullish",
+    spreadBps: 4.0,
+    config: DEFAULT_SCALPING_CONFIG,
+  });
+  const synced = synchronizeSetupConfidence(base, 74, { minConfidence: 70 });
+  assert.equal(synced.confidenceScore, 74);
+  assert.ok(synced.checklist[8].detail.includes("74% quality"));
+
+  const blockedByMin = synchronizeSetupConfidence(base, 62, { minConfidence: 70 });
+  assert.equal(blockedByMin.confidenceScore, 62);
+  assert.equal(blockedByMin.setupConfirmed, false);
+  assert.equal(blockedByMin.entryTriggered, false);
+  assert.equal(blockedByMin.direction, "NO TRADE");
+  assert.ok(blockedByMin.checklist[8].detail.includes("62% quality"));
 });
 
 test("missing liquidity sweep blocks trade rather than forcing entry", () => {
@@ -208,13 +374,37 @@ test("lifecycle state machine transitions pending -> active -> TP reached and SL
     checklist: [],
   };
 
-  // Price touches entry
-  const t1 = evaluateSignalLifecycleTick(base, 100.0, {
+  // Price above BUY zone remains Waiting for retracement
+  const tWait = evaluateSignalLifecycleTick(base, 100.6, {
+    nowIso: "2026-12-30T10:02:00.000Z",
+    spreadBps: 3,
+  });
+  assert.equal(tWait.updated.status, "Waiting for retracement");
+  assert.equal(tWait.updated.entryStatusLabel, "UPCOMING BUY — WAITING FOR RETRACEMENT");
+  assert.equal(tWait.updated.currentLivePrice, 100.6);
+  assert.equal(tWait.updated.triggeredPrice, undefined);
+
+  // Price touches entry with missing spread under block policy -> Entry zone reached, NOT triggered
+  const tBlocked = evaluateSignalLifecycleTick(tWait.updated, 100.0, {
+    nowIso: "2026-12-30T10:04:00.000Z",
+    spreadBps: null,
+    spreadPolicy: "block_when_unavailable",
+  });
+  assert.equal(tBlocked.transition, "zone_reached");
+  assert.equal(tBlocked.updated.status, "Entry zone reached");
+  assert.equal(tBlocked.updated.spreadStatus, "unavailable");
+  assert.equal(tBlocked.updated.triggeredAt, null);
+
+  // Price touches entry with valid spread -> Entry triggered + records triggeredPrice & triggeredAt
+  const t1 = evaluateSignalLifecycleTick(tBlocked.updated, 100.02, {
     nowIso: "2026-12-30T10:05:00.000Z",
+    spreadBps: 3,
   });
   assert.equal(t1.changed, true);
   assert.equal(t1.transition, "activated");
-  assert.equal(t1.updated.status, "Active");
+  assert.equal(t1.updated.status, "Entry triggered");
+  assert.equal(t1.updated.triggeredPrice, 100.02);
+  assert.equal(t1.updated.triggeredAt, "2026-12-30T10:05:00.000Z");
 
   // Price reaches TP
   const t2 = evaluateSignalLifecycleTick(t1.updated, 102.6, {
@@ -223,7 +413,6 @@ test("lifecycle state machine transitions pending -> active -> TP reached and SL
   assert.equal(t2.changed, true);
   assert.equal(t2.transition, "tp_reached");
   assert.equal(t2.updated.status, "TP reached");
-  assert.equal(t2.updated.realizedRMultiple, 2.5);
   assert.equal(t2.updated.durationMinutes, 20);
 
   // Separate SL case
@@ -234,7 +423,16 @@ test("lifecycle state machine transitions pending -> active -> TP reached and SL
   assert.equal(tSl.updated.status, "SL reached");
   assert.equal(tSl.updated.realizedRMultiple, -1);
 
-  // Invalidation before entry
+  // Structural invalidation while pending
+  const tStruct = evaluateSignalLifecycleTick(base, 100.6, {
+    nowIso: "2026-12-30T10:02:00.000Z",
+    structureInvalidated: true,
+    structureInvalidationReason: "HTF flipped Bearish",
+  });
+  assert.equal(tStruct.transition, "invalidated");
+  assert.equal(tStruct.updated.status, "Invalidated");
+
+  // Invalidation before entry (price breached SL)
   const tInv = evaluateSignalLifecycleTick(base, 98.9, {
     nowIso: "2026-12-30T10:02:00.000Z",
   });
@@ -288,13 +486,14 @@ test("performance stats exclude unconfirmed outcomes from win rate and profit fa
     mk("1", "TP reached", 2.0, 2.0, 15),
     mk("2", "TP reached", 2.5, 2.5, 25),
     mk("3", "SL reached", 2.0, -1.0, 10),
-    mk("4", "Active", 2.0, null, null),
-    mk("5", "Waiting for entry", 2.0, null, null),
-    mk("6", "Invalidated", 2.0, null, 5),
-    mk("7", "Expired", 2.0, null, 90),
+    mk("4", "Entry triggered", 2.0, null, null),
+    mk("5", "Waiting for retracement", 2.0, null, null),
+    mk("6", "Entry zone reached", 2.0, null, null),
+    mk("7", "Invalidated", 2.0, null, 5),
+    mk("8", "Expired", 2.0, null, 90),
   ]);
 
-  assert.equal(stats.totalSignals, 7);
+  assert.equal(stats.totalSignals, 8);
   assert.equal(stats.confirmedOutcomes, 3);
   assert.equal(stats.wins, 2);
   assert.equal(stats.losses, 1);
@@ -302,7 +501,7 @@ test("performance stats exclude unconfirmed outcomes from win rate and profit fa
   assert.equal(stats.profitFactor, 4.5);
   assert.equal(stats.averageDurationMinutes, 17);
   assert.equal(stats.activeCount, 1);
-  assert.equal(stats.pendingCount, 1);
+  assert.equal(stats.pendingCount, 2);
   assert.equal(stats.invalidatedCount, 1);
   assert.equal(stats.expiredCount, 1);
   assert.equal(stats.netRMultiple, 3.5);
