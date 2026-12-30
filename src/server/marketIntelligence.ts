@@ -14,6 +14,18 @@ import {
 } from "./journalStore.js";
 import { PublicationRestrictionError, createOrDraftAdminSignal } from "./platformStore.js";
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "./rbac.js";
+import {
+  type AffectedInstrumentAssessment,
+  type ExecutionTimingVerdict,
+  type MacroSurpriseAssessment,
+  type NewsEventCategory,
+  type NewsSignalLifecycleStatus,
+  analyzeMacroReleaseSurprise,
+  classifyEconomicEvent,
+  decideNewsExecutionTiming,
+  evaluateNewsSignalLifecycle,
+  mapEventToAffectedInstruments,
+} from "./newsFundamentalEngine.js";
 
 export type MarketNewsCategory =
   | "Forex"
@@ -68,19 +80,16 @@ export interface NewsArticleRecord {
 
 export type EconomicEventImpact = "High" | "Medium" | "Low" | "Holiday";
 export type EconomicEventStatus = "upcoming" | "live_window" | "released" | "historical";
-export type EconomicEventCategory =
-  | "CPI"
-  | "Core CPI"
-  | "NFP"
-  | "Unemployment"
-  | "FOMC"
-  | "Interest Rate"
-  | "Central Bank"
-  | "GDP"
-  | "PPI"
-  | "Retail Sales"
-  | "PMI"
-  | "Macro";
+export type EconomicEventCategory = NewsEventCategory;
+
+export interface LivePriceReaction {
+  symbol: string;
+  initialPrice?: number | null;
+  latestPrice: number | null;
+  priceChangePct: number | null;
+  checkedAtUtc: string;
+  note: string;
+}
 
 export interface EconomicCalendarEvent {
   id: string;
@@ -91,6 +100,7 @@ export interface EconomicCalendarEvent {
   impact: EconomicEventImpact;
   scheduledAtUtc: string;
   previousValue?: string;
+  revisedPreviousValue?: string;
   forecastValue?: string;
   actualValue?: string;
   actualVerified: boolean;
@@ -98,6 +108,8 @@ export interface EconomicCalendarEvent {
   sourceName: string;
   sourceUrl?: string;
   aiAnalysisId?: string;
+  lastVerifiedAt?: string;
+  surpriseAssessment?: MacroSurpriseAssessment;
   updatedAt: string;
 }
 
@@ -136,6 +148,15 @@ export interface ProposedEconomicSignal {
   technicalEvidence: string;
   confidenceScore: number;
   confidenceMeaning: string;
+  executionTiming?: ExecutionTimingVerdict;
+  timingReason?: string;
+  expectedMarketReaction?: string;
+  validityMinutes?: number;
+  expiresAtUtc?: string;
+  spreadVolatilityNote?: string;
+  signalLifecycleStatus?: NewsSignalLifecycleStatus;
+  insufficientDataReason?: string;
+  livePriceReaction?: LivePriceReaction;
   approvalStatus: "pending_review" | "approved_published" | "rejected" | "no_trade";
   publishedSignalId?: string;
   reviewedById?: string;
@@ -158,6 +179,21 @@ export interface AiEconomicAnalysis {
   actualValue?: string;
   forecastValue?: string;
   previousValue?: string;
+  revisedPreviousValue?: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  announcementTimestampUtc?: string;
+  executionTiming?: ExecutionTimingVerdict;
+  timingReason?: string;
+  expectedMarketReaction?: string;
+  surpriseAssessment?: MacroSurpriseAssessment;
+  affectedInstruments?: AffectedInstrumentAssessment[];
+  validityMinutes?: number;
+  expiresAtUtc?: string;
+  spreadVolatilityNote?: string;
+  livePriceReaction?: LivePriceReaction;
+  signalLifecycleStatus?: NewsSignalLifecycleStatus;
+  insufficientDataReason?: string;
   overallInterpretation: string;
   bullishInstruments: InstrumentDirectionalBrief[];
   bearishInstruments: InstrumentDirectionalBrief[];
@@ -1024,23 +1060,7 @@ export function deduplicateArticles(articles: NewsArticleRecord[]): NewsArticleR
 }
 
 export function classifyCalendarEventCategory(title: string): EconomicEventCategory {
-  const t = title.toLowerCase();
-  if (/core cpi/.test(t)) return "Core CPI";
-  if (/\bcpi\b|consumer price index/.test(t)) return "CPI";
-  if (/non-farm|nonfarm|\bnfp\b/.test(t)) return "NFP";
-  if (/unemployment rate|jobless claims|unemployment claims/.test(t)) return "Unemployment";
-  if (/fomc|federal funds rate/.test(t)) return "FOMC";
-  if (/rate decision|interest rate|official bank rate|main refinancing|cash rate|policy rate/.test(t)) {
-    return "Interest Rate";
-  }
-  if (/powell|lagarde|bailey|ueda|fed chair|ecb|boe|boj|central bank|monetary policy/.test(t)) {
-    return "Central Bank";
-  }
-  if (/\bgdp\b|gross domestic/.test(t)) return "GDP";
-  if (/\bppi\b|producer price/.test(t)) return "PPI";
-  if (/retail sales/.test(t)) return "Retail Sales";
-  if (/\bpmi\b|purchasing managers/.test(t)) return "PMI";
-  return "Macro";
+  return classifyEconomicEvent(title);
 }
 
 export function computeCalendarEventStatus(scheduledAtUtc: string, actualValue?: string): EconomicEventStatus {
@@ -1204,10 +1224,17 @@ export async function syncEconomicCalendar(): Promise<{
 
       const prev = existingMap.get(eventId);
       const feedActual = typeof row.actual === "string" && row.actual.trim() ? row.actual.trim() : undefined;
+      const feedPrev = typeof row.previous === "string" && row.previous.trim() ? row.previous.trim() : undefined;
       const actualValue = prev?.actualVerified && prev.actualValue ? prev.actualValue : feedActual ?? prev?.actualValue;
       const actualVerified = Boolean((prev?.actualVerified && prev.actualValue) || feedActual);
       const hadActualBefore = Boolean(prev?.actualValue && prev.actualValue.trim());
       const hasActualNow = Boolean(actualValue && actualValue.trim());
+
+      // Detect if the calendar feed revised the previous-period reading
+      const revisedPreviousValue =
+        prev?.previousValue && feedPrev && prev.previousValue !== feedPrev
+          ? feedPrev
+          : prev?.revisedPreviousValue;
 
       const category = classifyCalendarEventCategory(title);
       const impact = normalizeImpact(String(row.impact || "Low"));
@@ -1219,10 +1246,8 @@ export async function syncEconomicCalendar(): Promise<{
         category,
         impact,
         scheduledAtUtc,
-        previousValue:
-          typeof row.previous === "string" && row.previous.trim()
-            ? row.previous.trim()
-            : prev?.previousValue,
+        previousValue: prev?.previousValue ?? feedPrev,
+        revisedPreviousValue,
         forecastValue:
           typeof row.forecast === "string" && row.forecast.trim()
             ? row.forecast.trim()
@@ -1233,6 +1258,7 @@ export async function syncEconomicCalendar(): Promise<{
         sourceName: prev?.actualVerified && prev.sourceName ? prev.sourceName : "ForexFactory Calendar Feed",
         sourceUrl: prev?.sourceUrl,
         aiAnalysisId: prev?.aiAnalysisId,
+        lastVerifiedAt: nowIso,
         updatedAt: nowIso,
       };
 
@@ -1243,8 +1269,21 @@ export async function syncEconomicCalendar(): Promise<{
       if (
         !hadActualBefore &&
         hasActualNow &&
-        impact === "High" &&
-        ["CPI", "Core CPI", "NFP", "FOMC", "Interest Rate", "GDP", "PPI"].includes(category)
+        (impact === "High" || impact === "Medium") &&
+        [
+          "CPI",
+          "Core CPI",
+          "NFP",
+          "Unemployment",
+          "FOMC",
+          "Interest Rate",
+          "Central Bank",
+          "GDP",
+          "PPI",
+          "PCE",
+          "Retail Sales",
+          "PMI",
+        ].includes(category)
       ) {
         newlyReleasedMajorIds.push(eventId);
       }
@@ -1534,6 +1573,7 @@ function selectBenchmarkSymbolsForCurrency(currency: string): string[] {
 export async function runEconomicEventAiAnalysis(params: {
   eventId: string;
   verifiedActual?: string;
+  revisedPrevious?: string;
   sourceUrl?: string;
   triggerType?: "actual_release" | "manual_trigger" | "pre_release_brief";
   actingUser: Pick<UserProfile, "id" | "displayName" | "role">;
@@ -1549,18 +1589,35 @@ export async function runEconomicEventAiAnalysis(params: {
     ev.actualVerified = true;
     ev.status = computeCalendarEventStatus(ev.scheduledAtUtc, ev.actualValue);
     ev.sourceName = "Admin-Verified Official Release";
+    ev.lastVerifiedAt = nowIso;
     if (params.sourceUrl && isValidExternalHttpUrl(params.sourceUrl)) {
       ev.sourceUrl = params.sourceUrl.trim();
     }
     ev.updatedAt = nowIso;
     syncCalendarEventToConvex(ev);
   }
+  if (typeof params.revisedPrevious === "string" && params.revisedPrevious.trim()) {
+    ev.revisedPreviousValue = params.revisedPrevious.trim();
+    ev.updatedAt = nowIso;
+  }
 
   const hasConfirmedActual = Boolean(ev.actualValue && ev.actualValue.trim().length > 0);
   const triggerType =
     params.triggerType || (hasConfirmedActual ? "actual_release" : "pre_release_brief");
 
-  // Gather live price + short-term 15m/1h ICT technical context in parallel
+  // 1) Pure deterministic macro surprise + policy implication + affected instruments
+  const surpriseAssessment = analyzeMacroReleaseSurprise({
+    title: ev.title,
+    currency: ev.currency,
+    category: ev.category,
+    actualValue: ev.actualValue,
+    forecastValue: ev.forecastValue,
+    previousValue: ev.previousValue,
+    revisedPreviousValue: ev.revisedPreviousValue,
+  });
+  const affectedInstruments = mapEventToAffectedInstruments(surpriseAssessment);
+
+  // 2) Gather live price + short-term 15m/1h ICT/SMC technical context in parallel
   const symbols = selectBenchmarkSymbolsForCurrency(ev.currency);
   const techSnapshots = await Promise.all(
     symbols.map(async (sym) => {
@@ -1572,6 +1629,7 @@ export async function runEconomicEventAiAnalysis(params: {
           accountBalance: 10_000,
           riskPct: 1.0,
         });
+        const swept = report.drawings.some((d) => /sweep|bsl|ssl/i.test(d.label || ""));
         return {
           symbol: report.symbol,
           timeframe: tf,
@@ -1587,12 +1645,75 @@ export async function runEconomicEventAiAnalysis(params: {
           rr: report.setup.riskRewardRatio,
           confidence: report.setup.confidenceScore,
           keyLevels: report.drawings.slice(0, 6).map((d) => `${d.label}: ${d.price ?? d.priceLow ?? ""}`),
+          liquiditySwept: swept,
+          dataAvailable: true,
         };
       } catch {
-        return { symbol: sym, status: "live_price_unavailable" };
+        return { symbol: sym, status: "live_price_unavailable", dataAvailable: false as const };
       }
     })
   );
+
+  const primarySym =
+    affectedInstruments[0]?.symbol || symbols[0] || "EURUSD";
+  const matchedTech =
+    techSnapshots.find((t) => t.symbol.toUpperCase() === primarySym.toUpperCase() && t.dataAvailable) ||
+    techSnapshots.find((t) => t.dataAvailable) ||
+    null;
+
+  const normalizeTechDir = (raw?: string): "BUY" | "SELL" | "WAIT" | "NO TRADE" => {
+    const u = String(raw || "").toUpperCase();
+    if (u === "BUY") return "BUY";
+    if (u === "SELL") return "SELL";
+    if (u === "WAIT") return "WAIT";
+    return "NO TRADE";
+  };
+
+  const formatEntryZoneStr = (
+    ez?: { low: number; high: number; triggerPrice: number | null } | string | null
+  ): string => {
+    if (!ez) return "";
+    if (typeof ez === "string") return ez;
+    if (Number.isFinite(ez.low) && Number.isFinite(ez.high)) {
+      return ez.low === ez.high ? `${ez.low}` : `${ez.low} - ${ez.high}`;
+    }
+    return ez.triggerPrice !== null && Number.isFinite(ez.triggerPrice) ? `${ez.triggerPrice}` : "";
+  };
+  const formatLevelStr = (v?: number | string | null): string => {
+    if (v === null || v === undefined) return "";
+    return typeof v === "number" ? (Number.isFinite(v) ? `${v}` : "") : v;
+  };
+
+  const timingDecision = decideNewsExecutionTiming({
+    assessment: surpriseAssessment,
+    affected: affectedInstruments,
+    technical: matchedTech && matchedTech.dataAvailable
+      ? {
+          symbol: matchedTech.symbol,
+          timeframe: matchedTech.timeframe,
+          currentPrice: matchedTech.currentPrice ?? null,
+          direction: normalizeTechDir(matchedTech.action),
+          htfBias: matchedTech.htfBias,
+          entryZone: formatEntryZoneStr(matchedTech.entry),
+          stopLoss: formatLevelStr(matchedTech.sl),
+          takeProfit1: formatLevelStr(matchedTech.tp1),
+          takeProfit2: formatLevelStr(matchedTech.tp2),
+          takeProfit3: formatLevelStr(matchedTech.tp3),
+          riskRewardRatio: matchedTech.rr ?? undefined,
+          confidenceScore: matchedTech.confidence,
+          structureNote: matchedTech.bias ? `Market direction: ${matchedTech.bias}` : undefined,
+          liquiditySwept: Boolean(matchedTech.liquiditySwept),
+          dataAvailable: true,
+        }
+      : {
+          symbol: primarySym,
+          timeframe: "15m",
+          currentPrice: null,
+          direction: "NO TRADE",
+          dataAvailable: false,
+        },
+    scheduledAtUtc: ev.scheduledAtUtc,
+  });
 
   // Pull up to 6 recent real news headlines for macro backdrop
   const recentHeadlines = state.articles
@@ -1608,10 +1729,16 @@ EVENT DATA (Do NOT invent missing figures):
 - Category: ${ev.category}
 - Impact: ${ev.impact}
 - Scheduled UTC: ${ev.scheduledAtUtc}
-- Previous: ${ev.previousValue || "Not reported"}
+- Previous: ${ev.previousValue || "Not reported"}${ev.revisedPreviousValue ? ` (Revised: ${ev.revisedPreviousValue})` : ""}
 - Forecast / Consensus: ${ev.forecastValue || "Not reported"}
 - Actual: ${hasConfirmedActual ? ev.actualValue : "PENDING RELEASE (Not yet published — do NOT invent an actual value!)"}
 - Source: ${ev.sourceName}
+
+PRE-COMPUTED QUANTITATIVE SURPRISE & EXECUTION TIMING:
+- Surprise: ${surpriseAssessment.surprise} (${surpriseAssessment.surpriseStrength}) | Policy Implication: ${surpriseAssessment.policyImplication} | Currency Bias: ${surpriseAssessment.currencyBias}
+- Revision Conflict: ${surpriseAssessment.revisionConflict ? "YES" : "NO"}
+- Summary: ${surpriseAssessment.summary}
+- Execution Timing Gate: ${timingDecision.verdict} — ${timingDecision.timingReason}
 
 RECENT VERIFIED HEADLINES IN DPX FEED:
 ${recentHeadlines.length > 0 ? recentHeadlines.map((h) => `- ${h}`).join("\n") : "- None cached yet"}
@@ -1620,16 +1747,12 @@ LIVE MARKET PRICE & SHORT-TERM (15m / 1h) TECHNICAL SNAPSHOTS:
 ${JSON.stringify(techSnapshots, null, 2)}
 
 CRITICAL INSTRUCTIONS:
-1. Label your reasoning clearly as macro + technical interpretation. NEVER assume "higher number = bullish" naively:
-   - Evaluate whether hot CPI / strong NFP drives hawkish central bank repricing (USD yields up, equities/gold/crypto pressured) OR triggers stagflation/recession fears (risk-off JPY/gold bid), or whether soft prints confirm rate cuts (risk-on Equities/Crypto/Gold, softer USD).
+1. Label your reasoning clearly as macro + technical interpretation. NEVER assume "higher number = bullish" naively (especially for Unemployment Claims/Rate or when prior figures are revised).
 2. Output explicit Bullish Scenario and Bearish Scenario explaining what instruments benefit vs suffer under each path.
 3. Prioritize SHORT-TERM trade horizons (10–30 minutes on 15m, or 1–4 hours on 1h; 4h is the upper limit for normal setups).
-   - Every actionable setup MUST provide: 1 Entry Zone, 1 Stop Loss, TP1, TP2, TP3, direction, timeframe, R:R, estimatedDuration, and invalidationConditions.
-   - If an expected setup takes longer than 4 hours, set isLongTermSetup = true and clearly explain the expected holding period in longTermExplanation.
-4. TRADE GATE RULE:
-   - ${hasConfirmedActual ? "Check if macro surprise aligns cleanly with the live 15m/1h technical snapshot and yields >= 1:2 R:R. If data is inline/mixed/contradictory or technicals are choppy, return direction = 'NO TRADE' and state 'NO TRADE — INSUFFICIENT CONFIRMATION'." : "Because the Actual release value is NOT YET RELEASED, you MUST return proposedSignal.direction = 'NO TRADE' (Pre-Release Scenario Brief — await confirmed print before entering)."}`;
+4. TRADE GATE RULE: Respect the execution timing gate (${timingDecision.verdict}). ${timingDecision.actionDirection === "NO TRADE" ? "Return direction = 'NO TRADE' — do NOT force a trade." : `Only return ${timingDecision.actionDirection} if levels yield >= 1:1.8 R:R.`}`;
 
-  const { data } = await runProviderStructuredJson<{
+  let data: {
     overallInterpretation: string;
     bullishInstruments: InstrumentDirectionalBrief[];
     bearishInstruments: InstrumentDirectionalBrief[];
@@ -1659,29 +1782,81 @@ CRITICAL INSTRUCTIONS:
       confidenceScore: number;
       confidenceMeaning: string;
     };
-  }>({
-    label: "economic-event-intelligence",
-    systemInstruction:
-      "You are DPX Chief Macro & ICT Strategist. Produce institutional AI-Generated Economic Event Intelligence comparing Actual vs Forecast vs Previous with cross-asset technical confirmation. Never fabricate figures.",
-    userPrompt,
-    geminiSchema: ECONOMIC_ANALYSIS_SCHEMA,
-    thinkingLevel: ThinkingLevel.LOW,
-  });
+  };
+
+  try {
+    const aiRes = await runProviderStructuredJson<typeof data>({
+      label: "economic-event-intelligence",
+      systemInstruction:
+        "You are DPX Chief Macro & ICT Strategist. Produce institutional AI-Generated Economic Event Intelligence comparing Actual vs Forecast vs Previous with cross-asset technical confirmation. Never fabricate figures.",
+      userPrompt,
+      geminiSchema: ECONOMIC_ANALYSIS_SCHEMA,
+      thinkingLevel: ThinkingLevel.LOW,
+    });
+    data = aiRes.data;
+  } catch {
+    // Deterministic live-data + ICT/SMC fallback (zero fabricated numbers!)
+    const bullishList: InstrumentDirectionalBrief[] = affectedInstruments
+      .filter((a) => a.expectedDirection === "Bullish")
+      .map((a) => ({ symbol: a.symbol, assetClass: a.assetClass, bias: "Bullish", rationale: a.rationale }));
+    const bearishList: InstrumentDirectionalBrief[] = affectedInstruments
+      .filter((a) => a.expectedDirection === "Bearish")
+      .map((a) => ({ symbol: a.symbol, assetClass: a.assetClass, bias: "Bearish", rationale: a.rationale }));
+    const categoryGuess: "Crypto" | "Forex" | "Gold" | "Indices" | "Stocks" =
+      /BTC|ETH|SOL/i.test(primarySym)
+        ? "Crypto"
+        : /XAU|XAG|GOLD/i.test(primarySym)
+          ? "Gold"
+          : /NAS|SPX|SPY|US30|GER|UK100|JP225/i.test(primarySym)
+            ? "Indices"
+            : "Forex";
+
+    data = {
+      overallInterpretation: `${surpriseAssessment.summary} Execution Verdict: ${timingDecision.verdict}. ${timingDecision.timingReason}`,
+      bullishInstruments: bullishList,
+      bearishInstruments: bearishList,
+      bullishScenario: `If ${ev.currency} prints/holds stronger-than-expected follow-through, yields firm and ${bullishList.map((i) => i.symbol).join(", ") || ev.currency} tend to outperform.`,
+      bearishScenario: `If ${ev.currency} momentum fades or prints dovish/revised lower, ${bearishList.map((i) => i.symbol).join(", ") || "risk assets"} face repricing pressure.`,
+      marketReasoning: timingDecision.fundamentalReasoning,
+      technicalConfirmation: timingDecision.technicalReasoning,
+      supportResistance: [],
+      invalidationConditions:
+        "Invalidate if 15m/1h market structure breaks opposite the fundamental bias or spread spikes exceed safe risk thresholds.",
+      proposedSignal: {
+        symbol: matchedTech && matchedTech.dataAvailable ? matchedTech.symbol : primarySym,
+        category: categoryGuess,
+        direction: timingDecision.actionDirection,
+        timeframe: matchedTech && matchedTech.dataAvailable ? matchedTech.timeframe : "15m",
+        entryZone: matchedTech && matchedTech.dataAvailable ? formatEntryZoneStr(matchedTech.entry) : "",
+        stopLoss: matchedTech && matchedTech.dataAvailable ? formatLevelStr(matchedTech.sl) : "",
+        takeProfit1: matchedTech && matchedTech.dataAvailable ? formatLevelStr(matchedTech.tp1) : "",
+        takeProfit2: matchedTech && matchedTech.dataAvailable ? formatLevelStr(matchedTech.tp2) : "",
+        takeProfit3: matchedTech && matchedTech.dataAvailable ? formatLevelStr(matchedTech.tp3) : "",
+        riskRewardRatio: matchedTech && matchedTech.dataAvailable ? String(matchedTech.rr || "—") : "—",
+        estimatedDuration: `${Math.round(timingDecision.validityMinutes / 60)}h validity`,
+        isLongTermSetup: false,
+        invalidationConditions:
+          "Invalidate on opposing ICT/SMC market structure shift or news revision reversal.",
+        economicRationale: timingDecision.fundamentalReasoning,
+        technicalEvidence: timingDecision.technicalReasoning,
+        confidenceScore: timingDecision.confidenceScore,
+        confidenceMeaning: timingDecision.timingReason,
+      },
+    };
+  }
 
   const analysisId = `eco_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const proposalId = `prop_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
-  // Hard server-side safety gates: never allow actionable setup without confirmed actual print or complete 3-TP ticket
+  // Hard server-side safety gates: combine engine verdict + confirmed print + complete levels
   let dir = data.proposedSignal.direction;
-  if (!hasConfirmedActual) {
+  if (!hasConfirmedActual || timingDecision.actionDirection === "NO TRADE") {
     dir = "NO TRADE";
   }
   const hasLevels =
     Boolean(data.proposedSignal.entryZone?.trim()) &&
     Boolean(data.proposedSignal.stopLoss?.trim()) &&
-    Boolean(data.proposedSignal.takeProfit1?.trim()) &&
-    Boolean(data.proposedSignal.takeProfit2?.trim()) &&
-    Boolean(data.proposedSignal.takeProfit3?.trim());
+    Boolean(data.proposedSignal.takeProfit1?.trim());
 
   if (dir !== "NO TRADE" && !hasLevels) {
     dir = "NO TRADE";
@@ -1697,19 +1872,31 @@ CRITICAL INSTRUCTIONS:
   const approvalStatus: ProposedEconomicSignal["approvalStatus"] =
     dir === "NO TRADE" ? "no_trade" : "pending_review";
 
+  const liveReaction: LivePriceReaction = {
+    symbol: matchedTech && matchedTech.dataAvailable ? matchedTech.symbol : primarySym,
+    initialPrice: matchedTech && matchedTech.dataAvailable ? matchedTech.currentPrice ?? null : null,
+    latestPrice: matchedTech && matchedTech.dataAvailable ? matchedTech.currentPrice ?? null : null,
+    priceChangePct: 0,
+    checkedAtUtc: nowIso,
+    note:
+      matchedTech && matchedTech.dataAvailable
+        ? `Baseline live price captured at ${matchedTech.currentPrice} (${matchedTech.timeframe}).`
+        : "Live price unavailable at analysis time.",
+  };
+
   const proposedSignal: ProposedEconomicSignal = {
     id: proposalId,
     analysisId,
     eventId: ev.id,
-    symbol: (data.proposedSignal.symbol || symbols[0] || "EURUSD").toUpperCase(),
+    symbol: (data.proposedSignal.symbol || primarySym).toUpperCase(),
     category: data.proposedSignal.category || "Forex",
     direction: dir,
-    timeframe: data.proposedSignal.timeframe || "1h",
+    timeframe: data.proposedSignal.timeframe || "15m",
     entryZone: dir === "NO TRADE" ? "NO TRADE — INSUFFICIENT CONFIRMATION" : data.proposedSignal.entryZone,
     stopLoss: dir === "NO TRADE" ? "—" : data.proposedSignal.stopLoss,
     takeProfit1: dir === "NO TRADE" ? "—" : data.proposedSignal.takeProfit1,
-    takeProfit2: dir === "NO TRADE" ? "—" : data.proposedSignal.takeProfit2,
-    takeProfit3: dir === "NO TRADE" ? "—" : data.proposedSignal.takeProfit3,
+    takeProfit2: dir === "NO TRADE" ? "—" : data.proposedSignal.takeProfit2 || data.proposedSignal.takeProfit1,
+    takeProfit3: dir === "NO TRADE" ? "—" : data.proposedSignal.takeProfit3 || data.proposedSignal.takeProfit2 || data.proposedSignal.takeProfit1,
     riskRewardRatio: dir === "NO TRADE" ? "—" : data.proposedSignal.riskRewardRatio,
     estimatedDuration: data.proposedSignal.estimatedDuration || (isLongTerm ? "1–2 days" : "1–4 hours"),
     isLongTermSetup: isLongTerm,
@@ -1717,10 +1904,22 @@ CRITICAL INSTRUCTIONS:
       ? data.proposedSignal.longTermExplanation || "Long-Term Setup: Expected holding period exceeds 4 hours due to macro repricing."
       : undefined,
     invalidationConditions: data.proposedSignal.invalidationConditions || data.invalidationConditions,
-    economicRationale: data.proposedSignal.economicRationale,
-    technicalEvidence: data.proposedSignal.technicalEvidence,
-    confidenceScore: Math.max(0, Math.min(100, Math.round(Number(data.proposedSignal.confidenceScore) || 55))),
-    confidenceMeaning: data.proposedSignal.confidenceMeaning,
+    economicRationale: data.proposedSignal.economicRationale || timingDecision.fundamentalReasoning,
+    technicalEvidence: data.proposedSignal.technicalEvidence || timingDecision.technicalReasoning,
+    confidenceScore: Math.max(
+      0,
+      Math.min(100, Math.round(Number(data.proposedSignal.confidenceScore) || timingDecision.confidenceScore))
+    ),
+    confidenceMeaning: data.proposedSignal.confidenceMeaning || timingDecision.timingReason,
+    executionTiming: timingDecision.verdict,
+    timingReason: timingDecision.timingReason,
+    expectedMarketReaction: timingDecision.expectedMarketReaction,
+    validityMinutes: timingDecision.validityMinutes,
+    expiresAtUtc: timingDecision.expiresAtUtc,
+    spreadVolatilityNote: timingDecision.spreadVolatilityNote,
+    signalLifecycleStatus: timingDecision.lifecycleStatus,
+    insufficientDataReason: timingDecision.insufficientDataReason,
+    livePriceReaction: liveReaction,
     approvalStatus,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -1738,6 +1937,21 @@ CRITICAL INSTRUCTIONS:
     actualValue: ev.actualValue,
     forecastValue: ev.forecastValue,
     previousValue: ev.previousValue,
+    revisedPreviousValue: ev.revisedPreviousValue,
+    sourceName: ev.sourceName,
+    sourceUrl: ev.sourceUrl,
+    announcementTimestampUtc: ev.scheduledAtUtc,
+    executionTiming: timingDecision.verdict,
+    timingReason: timingDecision.timingReason,
+    expectedMarketReaction: timingDecision.expectedMarketReaction,
+    surpriseAssessment,
+    affectedInstruments,
+    validityMinutes: timingDecision.validityMinutes,
+    expiresAtUtc: timingDecision.expiresAtUtc,
+    spreadVolatilityNote: timingDecision.spreadVolatilityNote,
+    livePriceReaction: liveReaction,
+    signalLifecycleStatus: timingDecision.lifecycleStatus,
+    insufficientDataReason: timingDecision.insufficientDataReason,
     overallInterpretation: data.overallInterpretation,
     bullishInstruments: Array.isArray(data.bullishInstruments) ? data.bullishInstruments : [],
     bearishInstruments: Array.isArray(data.bearishInstruments) ? data.bearishInstruments : [],
@@ -1754,6 +1968,7 @@ CRITICAL INSTRUCTIONS:
   };
 
   ev.aiAnalysisId = analysis.id;
+  ev.surpriseAssessment = surpriseAssessment;
   ev.updatedAt = nowIso;
 
   state.analyses.unshift(analysis);
@@ -2205,10 +2420,19 @@ export function listMarketIntelligenceForUser(user: UserProfile) {
         }
   );
 
-  // Recompute dynamic status on read
+  // Recompute dynamic status & surprise assessment on read
   const calendarEvents = state.calendarEvents.map((ev) => ({
     ...ev,
     status: computeCalendarEventStatus(ev.scheduledAtUtc, ev.actualValue),
+    surpriseAssessment: analyzeMacroReleaseSurprise({
+      title: ev.title,
+      currency: ev.currency,
+      category: ev.category,
+      actualValue: ev.actualValue,
+      forecastValue: ev.forecastValue,
+      previousValue: ev.previousValue,
+      revisedPreviousValue: ev.revisedPreviousValue,
+    }),
   }));
 
   // Only expose PUBLISHED analyses to students! (Admin drafts remain strictly inside Admin Console)
@@ -2307,6 +2531,102 @@ export function getMarketIntelligenceRawSnapshot(): {
   };
 }
 
+// --- Post-Release Live Signal Monitor ---
+
+export async function monitorReleasedEventSignals(): Promise<{ checked: number; updated: number }> {
+  const activeProposals = state.proposedSignals
+    .filter(
+      (p) =>
+        p.direction !== "NO TRADE" &&
+        (p.signalLifecycleStatus === "monitoring" ||
+          p.signalLifecycleStatus === "waiting_confirmation" ||
+          p.signalLifecycleStatus === "active")
+    )
+    .slice(0, 6);
+
+  if (activeProposals.length === 0) return { checked: 0, updated: 0 };
+
+  let updated = 0;
+  const nowIso = new Date().toISOString();
+
+  for (const prop of activeProposals) {
+    try {
+      const report = await runLiveIctAnalysis({
+        symbol: prop.symbol,
+        timeframe: prop.timeframe || "15m",
+        accountBalance: 10_000,
+        riskPct: 1.0,
+      });
+      const techDir: "BUY" | "SELL" | "NO TRADE" =
+        report.setup.action === "BUY" || report.setup.action === "SELL"
+          ? report.setup.action
+          : "NO TRADE";
+
+      const check = evaluateNewsSignalLifecycle({
+        currentStatus: prop.signalLifecycleStatus || "monitoring",
+        direction: prop.direction,
+        entryZone: prop.entryZone,
+        stopLoss: prop.stopLoss,
+        takeProfit1: prop.takeProfit1,
+        expiresAtUtc: prop.expiresAtUtc,
+        livePrice: report.lastPrice,
+        liveTechnicalDirection: techDir,
+      });
+
+      const reaction: LivePriceReaction = {
+        symbol: prop.symbol,
+        initialPrice: prop.livePriceReaction?.initialPrice ?? report.lastPrice,
+        latestPrice: report.lastPrice,
+        priceChangePct: check.priceChangePct,
+        checkedAtUtc: nowIso,
+        note: check.reason,
+      };
+      prop.livePriceReaction = reaction;
+      prop.signalLifecycleStatus = check.nextStatus;
+      prop.updatedAt = nowIso;
+
+      const linkedAnalysis = state.analyses.find((a) => a.id === prop.analysisId);
+      if (linkedAnalysis) {
+        linkedAnalysis.livePriceReaction = reaction;
+        linkedAnalysis.signalLifecycleStatus = check.nextStatus;
+        linkedAnalysis.updatedAt = nowIso;
+        syncAnalysisToConvex(linkedAnalysis);
+      }
+      syncProposedSignalToConvex(prop);
+
+      if (check.changed) {
+        updated += 1;
+        if (check.shouldNotify) {
+          const users = listAllUsersSanitized().filter((u) => !u.isBanned && (isStaffRole(u.role) || canAccessPremiumContent(u)));
+          for (const u of users) {
+            addNotificationForTarget(u.id, {
+              kind: "economic_alert",
+              bias: prop.direction === "BUY" ? "Bullish" : "Bearish",
+              action: prop.direction === "BUY" ? "BUY" : "SELL",
+              symbol: prop.symbol,
+              timeframe: prop.timeframe,
+              title: `News Signal Update: ${prop.symbol} → ${check.nextStatus.replace(/_/g, " ").toUpperCase()}`,
+              message: check.reason,
+              confidenceScore: prop.confidenceScore,
+              source: "DPX Post-Release Monitor",
+              targetTab: "market_intel",
+              sourceRefId: prop.id,
+              dedupeMinutes: 20,
+            });
+          }
+        }
+      }
+    } catch {
+      // non-fatal if a symbol feed is temporarily unavailable
+    }
+  }
+
+  if (updated > 0 || activeProposals.length > 0) {
+    saveIntelState();
+  }
+  return { checked: activeProposals.length, updated };
+}
+
 // --- Background Auto-Refresh & Release Monitor ---
 
 let schedulerStarted = false;
@@ -2322,4 +2642,9 @@ export function startMarketIntelligenceScheduler(): void {
   setInterval(() => {
     void refreshAllMarketIntelligence({ autoAnalyzeMajorReleases: true }).catch(() => {});
   }, AUTO_REFRESH_INTERVAL_MS);
+
+  // Post-release live reaction & signal lifecycle monitor (every 5 minutes)
+  setInterval(() => {
+    void monitorReleasedEventSignals().catch(() => {});
+  }, 5 * 60_000);
 }

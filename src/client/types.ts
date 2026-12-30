@@ -1734,6 +1734,7 @@ export type PlatformViewTab =
   | "member_profile"
   | "journal"
   | "backtest"
+  | "scalping"
   | "admin";
 
 export interface PublicSignalView {
@@ -2340,9 +2341,64 @@ export type EconomicEventCategory =
   | "Central Bank"
   | "GDP"
   | "PPI"
+  | "PCE"
   | "Retail Sales"
   | "PMI"
   | "Macro";
+
+export type ExecutionTimingVerdict =
+  | "Enter immediately"
+  | "Wait for price confirmation"
+  | "Wait for volatility to settle"
+  | "Avoid trading";
+
+export type NewsSignalLifecycleStatus =
+  | "monitoring"
+  | "waiting_confirmation"
+  | "active"
+  | "tp_hit"
+  | "sl_hit"
+  | "invalidated"
+  | "expired";
+
+export interface MacroSurpriseAssessmentView {
+  category: EconomicEventCategory;
+  currency: string;
+  actualValue?: string;
+  forecastValue?: string;
+  previousValue?: string;
+  revisedPreviousValue?: string;
+  actualVsForecastDelta: number | null;
+  actualVsForecastPct: number | null;
+  previousRevisionDelta: number | null;
+  revisionConflict: boolean;
+  isInvertedIndicator: boolean;
+  surprise: "beat" | "miss" | "inline" | "pending" | "insufficient_data";
+  surpriseStrength: "strong" | "moderate" | "mild" | "none";
+  policyImplication: "hawkish" | "dovish" | "neutral" | "mixed" | "pending";
+  currencyBias: "Bullish" | "Bearish" | "Neutral";
+  hasSufficientData: boolean;
+  insufficientDataReason?: string;
+  summary: string;
+  marketExpectationNote: string;
+}
+
+export interface AffectedInstrumentAssessmentView {
+  symbol: string;
+  assetClass: "Forex" | "Commodities" | "Indices" | "Crypto" | "Bonds";
+  expectedDirection: "Bullish" | "Bearish" | "Neutral";
+  sensitivity: "high" | "medium";
+  rationale: string;
+}
+
+export interface LivePriceReactionView {
+  symbol: string;
+  initialPrice?: number | null;
+  latestPrice: number | null;
+  priceChangePct: number | null;
+  checkedAtUtc: string;
+  note: string;
+}
 
 export interface EconomicCalendarEventView {
   id: string;
@@ -2353,6 +2409,7 @@ export interface EconomicCalendarEventView {
   impact: EconomicEventImpact;
   scheduledAtUtc: string;
   previousValue?: string;
+  revisedPreviousValue?: string;
   forecastValue?: string;
   actualValue?: string;
   actualVerified: boolean;
@@ -2360,6 +2417,8 @@ export interface EconomicCalendarEventView {
   sourceName: string;
   sourceUrl?: string;
   aiAnalysisId?: string;
+  lastVerifiedAt?: string;
+  surpriseAssessment?: MacroSurpriseAssessmentView;
   updatedAt: string;
 }
 
@@ -2398,6 +2457,15 @@ export interface ProposedEconomicSignalView {
   technicalEvidence: string;
   confidenceScore: number;
   confidenceMeaning: string;
+  executionTiming?: ExecutionTimingVerdict;
+  timingReason?: string;
+  expectedMarketReaction?: string;
+  validityMinutes?: number;
+  expiresAtUtc?: string;
+  spreadVolatilityNote?: string;
+  signalLifecycleStatus?: NewsSignalLifecycleStatus;
+  insufficientDataReason?: string;
+  livePriceReaction?: LivePriceReactionView;
   approvalStatus: "pending_review" | "approved_published" | "rejected" | "no_trade";
   publishedSignalId?: string;
   reviewedById?: string;
@@ -2420,6 +2488,21 @@ export interface AiEconomicAnalysisView {
   actualValue?: string;
   forecastValue?: string;
   previousValue?: string;
+  revisedPreviousValue?: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  announcementTimestampUtc?: string;
+  executionTiming?: ExecutionTimingVerdict;
+  timingReason?: string;
+  expectedMarketReaction?: string;
+  surpriseAssessment?: MacroSurpriseAssessmentView;
+  affectedInstruments?: AffectedInstrumentAssessmentView[];
+  validityMinutes?: number;
+  expiresAtUtc?: string;
+  spreadVolatilityNote?: string;
+  livePriceReaction?: LivePriceReactionView;
+  signalLifecycleStatus?: NewsSignalLifecycleStatus;
+  insufficientDataReason?: string;
   overallInterpretation: string;
   bullishInstruments: InstrumentDirectionalBrief[];
   bearishInstruments: InstrumentDirectionalBrief[];

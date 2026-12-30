@@ -43,6 +43,7 @@ interface IctLightweightChartProps {
   beginnerMode?: boolean;
   bars: OHLCVBar[];
   drawings: IctDrawing[];
+  defaultEnabledCategories?: Partial<Record<DrawingCategory, boolean>>;
 }
 
 type MethodologyFilter = "ALL" | DrawingMethodology;
@@ -108,6 +109,7 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
   beginnerMode = false,
   bars,
   drawings,
+  defaultEnabledCategories,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -115,7 +117,9 @@ export const IctLightweightChart: React.FC<IctLightweightChartProps> = ({
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
 
-  const [enabledCats, setEnabledCats] = useState<Record<DrawingCategory, boolean>>(DEFAULT_ENABLED);
+  const [enabledCats, setEnabledCats] = useState<Record<DrawingCategory, boolean>>(() =>
+    defaultEnabledCategories ? { ...DEFAULT_ENABLED, ...defaultEnabledCategories } : DEFAULT_ENABLED
+  );
   const [methodologyFilter, setMethodologyFilter] = useState<MethodologyFilter>("ALL");
   const [localDrawings, setLocalDrawings] = useState<IctDrawing[]>(drawings);
   const [hiddenDrawingIds, setHiddenDrawingIds] = useState<Record<string, boolean>>({});

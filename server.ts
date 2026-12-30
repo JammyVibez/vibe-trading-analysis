@@ -9,6 +9,7 @@ import { runDueAutonomousScans } from "./src/server/aiAlertEngine.js";
 import { runDueIntelligenceAutoScan } from "./src/server/intelligenceScanner.js";
 import { startMarketIntelligenceScheduler } from "./src/server/marketIntelligence.js";
 import { checkAllUsersOpenJournalSetups } from "./src/server/outcomeTracker.js";
+import { startScalpingMonitorScheduler } from "./src/server/scalpingService.js";
 import { runDueAdminSniperAutoScan } from "./src/server/sniperScanner.js";
 import { runScheduledPositionMonitorSweep } from "./src/server/tradePositionMonitor.js";
 
@@ -136,6 +137,9 @@ async function startServer() {
 
   // Market Intelligence background news/calendar sync & major release monitor
   startMarketIntelligenceScheduler();
+
+  // AI Scalping Mode background monitor (live WS tracking & periodic multi-TF scans)
+  startScalpingMonitorScheduler();
 
   // Active Placed-Trade Deviation Monitor (checks open Admin signals & journal positions every 90s)
   const triggerPositionGuard = () => {

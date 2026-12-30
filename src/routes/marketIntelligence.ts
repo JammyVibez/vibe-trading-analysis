@@ -13,6 +13,7 @@ import {
   getAdminMarketIntelligenceOverview,
   getUserMarketAlertPreferences,
   listMarketIntelligenceForUser,
+  monitorReleasedEventSignals,
   publishAiEconomicAnalysis,
   refreshAllMarketIntelligence,
   reviewProposedEconomicSignal,
@@ -131,6 +132,41 @@ marketIntelligenceRouter.post("/api/market-intelligence/news/:id/impact", async 
   }
 });
 
+marketIntelligenceRouter.post(
+  "/api/market-intelligence/calendar/:eventId/analyze-live",
+  async (req: Request, res: Response) => {
+    try {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      if (!canAccessPremiumContent(user) && !isStaffRole(user.role)) {
+        res.status(403).json({
+          detail: "Upgrade to DPX Premium to run live fundamental + ICT/SMC event analysis.",
+          premiumRequired: true,
+        });
+        return;
+      }
+      const body = req.body ?? {};
+      const result = await runEconomicEventAiAnalysis({
+        eventId: String(req.params.eventId),
+        verifiedActual:
+          isStaffRole(user.role) && typeof body.verifiedActual === "string"
+            ? body.verifiedActual
+            : undefined,
+        revisedPrevious:
+          isStaffRole(user.role) && typeof body.revisedPrevious === "string"
+            ? body.revisedPrevious
+            : undefined,
+        triggerType: "manual_trigger",
+        actingUser: user,
+      });
+      await flushIfServerless();
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({ detail: formatProviderErrorMessage(err) });
+    }
+  }
+);
+
 marketIntelligenceRouter.get("/api/market-intelligence/preferences", (req: Request, res: Response) => {
   const user = requireAuth(req, res);
   if (!user) return;
@@ -221,6 +257,7 @@ marketIntelligenceRouter.post(
       const result = await runEconomicEventAiAnalysis({
         eventId: String(req.params.id),
         verifiedActual: typeof body.verifiedActual === "string" ? body.verifiedActual : undefined,
+        revisedPrevious: typeof body.revisedPrevious === "string" ? body.revisedPrevious : undefined,
         sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
         triggerType: body.triggerType,
         actingUser: staff,
@@ -229,6 +266,21 @@ marketIntelligenceRouter.post(
       res.status(201).json(result);
     } catch (err) {
       res.status(400).json({ detail: formatProviderErrorMessage(err) });
+    }
+  }
+);
+
+marketIntelligenceRouter.post(
+  "/api/admin/market-intelligence/monitor-released",
+  async (_req: Request, res: Response) => {
+    try {
+      const staff = requireStaff(res);
+      if (!staff) return;
+      const monitorResult = await monitorReleasedEventSignals();
+      await flushIfServerless();
+      res.json({ monitorResult, overview: getAdminMarketIntelligenceOverview(staff) });
+    } catch (err) {
+      res.status(500).json({ detail: err instanceof Error ? err.message : String(err) });
     }
   }
 );

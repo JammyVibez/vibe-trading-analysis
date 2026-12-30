@@ -27,6 +27,8 @@ import { apiRequest } from "../apiClient";
 import {
   AiEconomicAnalysisView,
   EconomicCalendarEventView,
+  EconomicEventCategory,
+  ExecutionTimingVerdict,
   MarketAlertPreferencesView,
   MarketIntelligenceSnapshot,
   MarketNewsCategory,
@@ -101,6 +103,47 @@ function impactBadgeClass(impact: EconomicCalendarEventView["impact"]): string {
   }
 }
 
+const CALENDAR_CATEGORIES: Array<"All" | EconomicEventCategory> = [
+  "All",
+  "NFP",
+  "CPI",
+  "Core CPI",
+  "PPI",
+  "PCE",
+  "FOMC",
+  "Interest Rate",
+  "GDP",
+  "Unemployment",
+  "PMI",
+  "Retail Sales",
+  "Central Bank",
+];
+
+function timingVerdictClass(verdict?: ExecutionTimingVerdict): string {
+  switch (verdict) {
+    case "Enter immediately":
+      return "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40";
+    case "Wait for price confirmation":
+      return "bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/40";
+    case "Wait for volatility to settle":
+      return "bg-orange-500/15 text-orange-600 dark:text-orange-300 border-orange-500/40";
+    default:
+      return "bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/35";
+  }
+}
+
+function formatExpiryCountdown(iso?: string): string {
+  if (!iso) return "—";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "—";
+  const diffMin = Math.round((ms - Date.now()) / 60_000);
+  if (diffMin <= 0) return "Expired";
+  if (diffMin < 60) return `Valid ${diffMin}m`;
+  const hrs = Math.floor(diffMin / 60);
+  const rem = diffMin % 60;
+  return rem > 0 ? `Valid ${hrs}h ${rem}m` : `Valid ${hrs}h`;
+}
+
 export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
   user,
   onNavigate,
@@ -123,7 +166,10 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
   // Calendar filters
   const [calScope, setCalScope] = useState<"all" | "upcoming" | "live_window" | "released" | "historical">("all");
   const [calImpact, setCalImpact] = useState<"All" | "High" | "Medium">("All");
+  const [calCategory, setCalCategory] = useState<"All" | EconomicEventCategory>("All");
   const [calQuery, setCalQuery] = useState("");
+  const [analyzingEventId, setAnalyzingEventId] = useState<string | null>(null);
+  const [localLiveAnalysis, setLocalLiveAnalysis] = useState<AiEconomicAnalysisView | null>(null);
 
   // Selected AI Analysis inspection
   const [selectedAnalysisId, setSelectedAnalysisId] = useState<string | null>(null);
@@ -256,21 +302,69 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
     });
   }, [snapshot, newsCategory, reportingFilter, newsQuery]);
 
+  const handleAnalyzeEventLive = async (eventId: string) => {
+    if (!snapshot?.hasPremiumAccess) {
+      onNavigate("membership");
+      return;
+    }
+    setAnalyzingEventId(eventId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiRequest<{
+        analysis: AiEconomicAnalysisView;
+        proposedSignal: AiEconomicAnalysisView["proposedSignal"];
+      }>(`/api/market-intelligence/calendar/${encodeURIComponent(eventId)}/analyze-live`, "POST", {});
+      const enriched: AiEconomicAnalysisView = {
+        ...res.analysis,
+        proposedSignal: res.proposedSignal,
+      };
+      setLocalLiveAnalysis(enriched);
+      setSelectedAnalysisId(enriched.id);
+      setSubTab("ai_macro");
+      setNotice(
+        `Live fundamental + ICT/SMC analysis generated for ${enriched.eventTitle} (${enriched.executionTiming || "Reviewed"}).`
+      );
+      void loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAnalyzingEventId(null);
+    }
+  };
+
   const filteredCalendar = useMemo(() => {
     if (!snapshot) return [];
     const q = calQuery.trim().toLowerCase();
     return snapshot.calendarEvents.filter((ev) => {
       if (calScope !== "all" && ev.status !== calScope) return false;
       if (calImpact !== "All" && ev.impact !== calImpact) return false;
+      if (calCategory !== "All" && ev.category !== calCategory) return false;
       if (q) {
         const hay = `${ev.title} ${ev.currency} ${ev.country} ${ev.category}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [snapshot, calScope, calImpact, calQuery]);
+  }, [snapshot, calScope, calImpact, calCategory, calQuery]);
 
-  const analyses = snapshot?.publishedAnalyses ?? [];
+  const calendarMonitorCounts = useMemo(() => {
+    const events = snapshot?.calendarEvents ?? [];
+    return {
+      liveWindow: events.filter((e) => e.status === "live_window").length,
+      released: events.filter((e) => e.status === "released").length,
+      highUpcoming: events.filter((e) => e.impact === "High" && e.status === "upcoming").length,
+    };
+  }, [snapshot]);
+
+  const analyses = useMemo(() => {
+    const base = snapshot?.publishedAnalyses ?? [];
+    if (localLiveAnalysis && !base.some((a) => a.id === localLiveAnalysis.id)) {
+      return [localLiveAnalysis, ...base];
+    }
+    return base;
+  }, [snapshot, localLiveAnalysis]);
+
   const activeAnalysis: AiEconomicAnalysisView | null = useMemo(() => {
     if (analyses.length === 0) return null;
     if (selectedAnalysisId) {
@@ -307,7 +401,7 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
               Global Market News, Economic Calendar &amp; Macro AI
             </h1>
             <p className="text-xs text-neutral-600 dark:text-dpx-muted max-w-3xl leading-relaxed">
-              Verified real-time headlines, CPI/NFP/FOMC releases, UTC + {localTz} scheduling, and admin-reviewed AI macro scenario breakdowns. No synthetic news or fabricated data.
+              Verified real-time headlines, NFP, CPI/Core CPI, PPI, PCE, FOMC, GDP, Jobless Claims, PMI, Retail Sales &amp; Central Bank speeches combined with live ICT/SMC structure and timing verdicts. Zero fabricated figures.
             </p>
           </div>
 
@@ -439,7 +533,7 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
               },
               {
                 id: "ai_macro",
-                label: "CPI / NFP AI Intelligence",
+                label: "Fundamental AI Signals",
                 icon: Brain,
                 count: analyses.length,
                 premiumTag: !hasPremium,
@@ -757,6 +851,52 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
       {/* TAB 2: LIVE ECONOMIC CALENDAR */}
       {subTab === "calendar" && snapshot && (
         <div className="space-y-4">
+          {/* Post-Release Monitor Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => setCalScope("live_window")}
+              className="rounded-xl border border-rose-500/30 bg-rose-500/5 px-4 py-3 text-left hover:border-rose-500/60 transition cursor-pointer"
+            >
+              <div className="text-[10px] font-mono uppercase tracking-wider text-rose-500 font-bold">
+                Live Release Window
+              </div>
+              <div className="text-lg font-display font-bold text-neutral-950 dark:text-white tabular-nums mt-0.5">
+                {calendarMonitorCounts.liveWindow}
+              </div>
+              <div className="text-[11px] text-neutral-500">Spread &amp; volatility caution active</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCalScope("released")}
+              className="rounded-xl border border-dpx-teal/35 bg-dpx-teal/5 px-4 py-3 text-left hover:border-dpx-teal/70 transition cursor-pointer"
+            >
+              <div className="text-[10px] font-mono uppercase tracking-wider text-dpx-teal font-bold">
+                Newly Released Prints
+              </div>
+              <div className="text-lg font-display font-bold text-neutral-950 dark:text-white tabular-nums mt-0.5">
+                {calendarMonitorCounts.released}
+              </div>
+              <div className="text-[11px] text-neutral-500">Ready for post-release ICT check</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCalScope("upcoming");
+                setCalImpact("High");
+              }}
+              className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-left hover:border-amber-500/60 transition cursor-pointer"
+            >
+              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-500 font-bold">
+                High-Impact Upcoming
+              </div>
+              <div className="text-lg font-display font-bold text-neutral-950 dark:text-white tabular-nums mt-0.5">
+                {calendarMonitorCounts.highUpcoming}
+              </div>
+              <div className="text-[11px] text-neutral-500">Monitored automatically</div>
+            </button>
+          </div>
+
           <div className="rounded-2xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
@@ -787,23 +927,35 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
               <div className="inline-flex items-center gap-1 text-xs">
                 <Filter className="w-3.5 h-3.5 text-neutral-400" />
                 <select
-                  aria-label="Impact filter"
-                  value={calImpact}
-                  onChange={(e) => setCalImpact(e.target.value as "All" | "High" | "Medium")}
+                  aria-label="Category filter"
+                  value={calCategory}
+                  onChange={(e) => setCalCategory(e.target.value as "All" | EconomicEventCategory)}
                   className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs font-medium"
                 >
-                  <option value="All">All Impact</option>
-                  <option value="High">High Impact Only</option>
-                  <option value="Medium">Medium Impact</option>
+                  {CALENDAR_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c === "All" ? "All Categories" : c}
+                    </option>
+                  ))}
                 </select>
               </div>
-              <div className="relative w-48">
+              <select
+                aria-label="Impact filter"
+                value={calImpact}
+                onChange={(e) => setCalImpact(e.target.value as "All" | "High" | "Medium")}
+                className="min-h-[34px] px-2.5 rounded-lg border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-elevated text-xs font-medium"
+              >
+                <option value="All">All Impact</option>
+                <option value="High">High Impact Only</option>
+                <option value="Medium">Medium Impact</option>
+              </select>
+              <div className="relative w-44">
                 <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={calQuery}
                   onChange={(e) => setCalQuery(e.target.value)}
-                  placeholder="CPI, NFP, USD, FOMC..."
+                  placeholder="PCE, CPI, NFP..."
                   className="w-full min-h-[34px] pl-8 pr-2.5 rounded-lg border border-neutral-200 dark:border-dpx-border bg-transparent text-xs"
                 />
               </div>
@@ -833,6 +985,7 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
                       <th className="py-3 px-3 text-right">Previous</th>
                       <th className="py-3 px-3 text-right">Forecast</th>
                       <th className="py-3 px-3 text-right">Actual</th>
+                      <th className="py-3 px-3">Surprise / Bias</th>
                       <th className="py-3 px-4 text-right">Intelligence</th>
                     </tr>
                   </thead>
@@ -841,6 +994,8 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
                       const ts = formatUtcAndLocal(ev.scheduledAtUtc);
                       const hasLinkedAnalysis =
                         ev.aiAnalysisId && analyses.some((a) => a.id === ev.aiAnalysisId);
+                      const sa = ev.surpriseAssessment;
+                      const isAnalyzingThis = analyzingEventId === ev.id;
                       return (
                         <tr
                           key={ev.id}
@@ -882,7 +1037,10 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
                             </span>
                           </td>
                           <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
-                            {ev.previousValue || "—"}
+                            <div>{ev.previousValue || "—"}</div>
+                            {ev.revisedPreviousValue && (
+                              <div className="text-[10px] text-amber-500">Rev: {ev.revisedPreviousValue}</div>
+                            )}
                           </td>
                           <td className="py-3 px-3 text-right font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
                             {ev.forecastValue || "—"}
@@ -896,31 +1054,69 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
                               <span className="text-[11px] font-sans text-neutral-400">Pending</span>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            {hasLinkedAnalysis ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedAnalysisId(ev.aiAnalysisId || null);
-                                  setSubTab("ai_macro");
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-bold text-[11px] cursor-pointer"
-                              >
-                                <Brain className="w-3 h-3" />
-                                AI Brief
-                              </button>
-                            ) : ev.sourceUrl ? (
-                              <a
-                                href={ev.sourceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] text-dpx-teal hover:underline"
-                              >
-                                Source <ExternalLink className="w-3 h-3" />
-                              </a>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            {sa?.surprise === "beat" || sa?.surprise === "miss" ? (
+                              <div className="flex flex-col items-start gap-0.5">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
+                                    sa.policyImplication === "hawkish"
+                                      ? "bg-emerald-500/15 text-emerald-500"
+                                      : sa.policyImplication === "dovish"
+                                        ? "bg-rose-500/15 text-rose-500"
+                                        : "bg-amber-500/15 text-amber-500"
+                                  }`}
+                                >
+                                  {sa.surprise} · {sa.policyImplication}
+                                </span>
+                                {sa.revisionConflict && (
+                                  <span className="text-[9px] font-mono font-bold text-amber-500 uppercase">
+                                    Rev Conflict
+                                  </span>
+                                )}
+                              </div>
+                            ) : sa?.surprise === "inline" ? (
+                              <span className="px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-800 text-[10px] font-mono text-neutral-600 dark:text-neutral-300 uppercase">
+                                Inline
+                              </span>
+                            ) : sa?.surprise === "insufficient_data" ? (
+                              <span className="text-[10px] text-neutral-400">No forecast</span>
                             ) : (
-                              <span className="text-[11px] text-neutral-400">—</span>
+                              <span className="text-[10px] text-neutral-400">Pending</span>
                             )}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {hasLinkedAnalysis && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedAnalysisId(ev.aiAnalysisId || null);
+                                    setSubTab("ai_macro");
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-dpx-teal text-black font-bold text-[11px] cursor-pointer"
+                                >
+                                  <Brain className="w-3 h-3" />
+                                  AI Brief
+                                </button>
+                              )}
+                              {!hasLinkedAnalysis && (ev.impact === "High" || ev.impact === "Medium") && (
+                                <button
+                                  type="button"
+                                  disabled={isAnalyzingThis}
+                                  onClick={() => void handleAnalyzeEventLive(ev.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dpx-teal/40 bg-dpx-teal/10 text-dpx-teal font-semibold text-[11px] cursor-pointer hover:bg-dpx-teal/20 disabled:opacity-50"
+                                >
+                                  {isAnalyzingThis ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : hasPremium ? (
+                                    <Brain className="w-3 h-3" />
+                                  ) : (
+                                    <Lock className="w-3 h-3" />
+                                  )}
+                                  {isAnalyzingThis ? "Analyzing..." : hasPremium ? "Analyze Live ICT" : "Unlock"}
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1050,14 +1246,84 @@ export const MarketIntelligenceView: React.FC<MarketIntelligenceViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Macro Interpretation */}
-                  <div className="space-y-1.5">
+                  {/* Execution Timing Verdict & Source Strip */}
+                  {(activeAnalysis.executionTiming || activeAnalysis.sourceName) && (
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                      {activeAnalysis.executionTiming && (
+                        <div
+                          className={`md:col-span-7 rounded-xl border p-3.5 space-y-1 ${timingVerdictClass(
+                            activeAnalysis.executionTiming
+                          )}`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10px] font-mono uppercase tracking-wider font-bold">
+                              Execution Timing Verdict
+                            </span>
+                            {activeAnalysis.expiresAtUtc && (
+                              <span className="text-[10px] font-mono font-bold">
+                                {formatExpiryCountdown(activeAnalysis.expiresAtUtc)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-sm font-display font-bold">
+                            {activeAnalysis.executionTiming}
+                          </div>
+                          {activeAnalysis.timingReason && (
+                            <p className="text-[11px] opacity-90 leading-relaxed">
+                              {activeAnalysis.timingReason}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      <div className="md:col-span-5 rounded-xl border border-neutral-200 dark:border-dpx-border bg-neutral-50 dark:bg-dpx-elevated/50 p-3.5 space-y-1 text-[11px]">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500 font-bold">
+                          Source &amp; Post-Release Monitor
+                        </div>
+                        <div className="font-semibold text-neutral-900 dark:text-white truncate">
+                          {activeAnalysis.sourceName || "Verified Calendar Feed"}
+                        </div>
+                        {activeAnalysis.announcementTimestampUtc && (
+                          <div className="font-mono text-neutral-500">
+                            {formatUtcAndLocal(activeAnalysis.announcementTimestampUtc).utc}
+                          </div>
+                        )}
+                        {activeAnalysis.signalLifecycleStatus && (
+                          <div className="font-mono text-[10px] uppercase font-bold text-dpx-teal">
+                            Status: {activeAnalysis.signalLifecycleStatus.replace(/_/g, " ")}
+                          </div>
+                        )}
+                        {activeAnalysis.livePriceReaction && activeAnalysis.livePriceReaction.latestPrice !== null && (
+                          <div className="font-mono text-[10px] text-neutral-600 dark:text-neutral-300">
+                            {activeAnalysis.livePriceReaction.symbol}: {activeAnalysis.livePriceReaction.latestPrice}
+                            {activeAnalysis.livePriceReaction.priceChangePct !== null
+                              ? ` (${activeAnalysis.livePriceReaction.priceChangePct >= 0 ? "+" : ""}${activeAnalysis.livePriceReaction.priceChangePct}%)`
+                              : ""}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Macro Interpretation & Expected Reaction */}
+                  <div className="space-y-2">
                     <div className="text-[11px] font-mono uppercase tracking-wider text-neutral-500 font-semibold">
-                      Macro Interpretation
+                      Macro Interpretation &amp; Expected Market Reaction
                     </div>
                     <p className="text-xs sm:text-sm text-neutral-800 dark:text-neutral-200 leading-relaxed">
                       {activeAnalysis.overallInterpretation}
                     </p>
+                    {activeAnalysis.expectedMarketReaction && (
+                      <div className="text-xs text-neutral-600 dark:text-neutral-300 rounded-lg bg-neutral-50 dark:bg-dpx-elevated/60 px-3 py-2 border border-neutral-200 dark:border-dpx-border">
+                        <strong>Expected Reaction:</strong> {activeAnalysis.expectedMarketReaction}
+                        {activeAnalysis.spreadVolatilityNote ? ` · ${activeAnalysis.spreadVolatilityNote}` : ""}
+                      </div>
+                    )}
+                    {activeAnalysis.revisedPreviousValue && (
+                      <div className="text-[11px] text-amber-600 dark:text-amber-300 font-mono">
+                        Prior figure revised from {activeAnalysis.previousValue || "N/A"} to {activeAnalysis.revisedPreviousValue}.
+                        {activeAnalysis.surpriseAssessment?.revisionConflict ? " (Revision conflicts with headline surprise!)" : ""}
+                      </div>
+                    )}
                   </div>
 
                   {activeAnalysis.lockedForFree ? (

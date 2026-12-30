@@ -23,6 +23,7 @@ import {
   User as UserIcon,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import {
   clearAuthToken,
@@ -98,6 +99,9 @@ const ProfileSettingsView = lazy(() =>
 const SignalsCentreView = lazy(() =>
   import("./components/SignalsCentreView").then((m) => ({ default: m.SignalsCentreView }))
 );
+const ScalpingModeView = lazy(() =>
+  import("./components/ScalpingModeView").then((m) => ({ default: m.ScalpingModeView }))
+);
 const StreamView = lazy(() =>
   import("./components/StreamView").then((m) => ({ default: m.StreamView }))
 );
@@ -153,6 +157,7 @@ const NAV_ITEMS: Array<{
   { id: "dpx_ai", label: "DPX AI", group: "main", icon: Brain, premiumOnly: true },
   { id: "stream", label: "Success Stories", group: "main", icon: Trophy },
   { id: "team_dm", label: "DPX Team & DMs", group: "main", icon: MessageSquare },
+  { id: "scalping", label: "Scalping Mode", group: "tools", icon: Zap, premiumOnly: true },
   { id: "journal", label: "Paper Journal", group: "tools", icon: BookOpenCheck, premiumOnly: true },
   { id: "backtest", label: "Backtest Lab", group: "tools", icon: Activity, premiumOnly: true },
   { id: "membership", label: "Membership", group: "account", icon: Crown },
@@ -193,6 +198,8 @@ export const App: React.FC = () => {
     signalId?: string;
     subtab?: string;
     journalEntryId?: string;
+    symbol?: string;
+    timeframe?: string;
   }>({});
   const [navHistory, setNavHistory] = useState<
     Array<{
@@ -205,6 +212,8 @@ export const App: React.FC = () => {
         signalId?: string;
         subtab?: string;
         journalEntryId?: string;
+        symbol?: string;
+        timeframe?: string;
       };
     }>
   >([]);
@@ -1639,6 +1648,15 @@ export const App: React.FC = () => {
 
           {nav === "signals" && (
             <SignalsCentreView user={user} onNavigate={handleNavigate} />
+          )}
+
+          {nav === "scalping" && (
+            <ScalpingModeView
+              user={user}
+              initialSymbol={navContext.symbol}
+              initialTimeframe={navContext.timeframe}
+              onNavigate={handleNavigate}
+            />
           )}
 
           {nav === "market_intel" && (

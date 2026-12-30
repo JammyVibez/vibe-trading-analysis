@@ -10,6 +10,7 @@ import { optionsRouter } from "./routes/options.js";
 import { platformRouter } from "./routes/platform.js";
 import { portfolioAndPaperRouter } from "./routes/portfolioAndPaper.js";
 import { runsRouter } from "./routes/runs.js";
+import { scalpingRouter } from "./routes/scalping.js";
 import { sessionsRouter } from "./routes/sessions.js";
 import { stubsRouter } from "./routes/stubs.js";
 import { systemRouter } from "./routes/system.js";
@@ -370,7 +371,9 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
       return authHeader.slice(7).trim();
     }
     if (
-      (req.path === "/notifications/stream" || req.path === "/platform/stream") &&
+      (req.path === "/notifications/stream" ||
+        req.path === "/platform/stream" ||
+        req.path === "/scalping/stream") &&
       typeof req.query.token === "string" &&
       req.query.token.trim()
     ) {
@@ -2817,6 +2820,7 @@ export async function createApiApp(options?: { attachErrorHandler?: boolean }): 
   app.use(platformRouter);
   app.use(marketIntelligenceRouter);
   app.use(intelligenceRouter);
+  app.use(scalpingRouter);
 
   // --- Existing Vibe-Trading Core Routers ---
   app.use(systemRouter);
