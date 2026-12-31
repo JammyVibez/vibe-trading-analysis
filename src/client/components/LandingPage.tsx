@@ -16,8 +16,8 @@ import {
 import { fetchJsonWithWarmup } from "../apiClient";
 import { WatchlistScanItem } from "../types";
 import { DpxLogo } from "./DpxLogo";
-import heroTerminalImg from "../../assets/images/hero_dpx_terminal_1796772164141.jpg";
-import capitalPrecisionImg from "../../assets/images/dpx_capital_precision_1796772163555.jpg";
+import heroTerminalImg from "../../assets/images/hero_dpx_terminal_1796772164141-full.webp";
+import capitalPrecisionImg from "../../assets/images/dpx_capital_precision_1796772163555-full.webp";
 
 const LiveLandingChart = lazy(() =>
   import("./LiveLandingChart").then((m) => ({ default: m.LiveLandingChart }))

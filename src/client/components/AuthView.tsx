@@ -25,7 +25,7 @@ import { fetchJsonWithWarmup, setAuthToken } from "../apiClient";
 import { AuthResponse } from "../types";
 import { DpxLogo } from "./DpxLogo";
 import { PreAuthOnboardingData } from "./PreAuthOnboarding";
-import heroTerminalImg from "../../assets/images/hero_dpx_terminal_1796772164141.jpg";
+import heroTerminalImg from "../../assets/images/hero_dpx_terminal_1796772164141-full.webp";
 
 interface AuthViewProps {
   initialMode: "login" | "register";

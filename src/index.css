@@ -126,6 +126,73 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* --- Shared dashboard surfaces -------------------------------------------------------------
+   One elevation scale and one focus ring for the whole product, so panels from different pages
+   stop looking like they were drawn by different people. */
+
+.dpx-panel {
+  border-radius: 1rem;
+  border: 1px solid var(--dpx-border);
+  background: var(--dpx-bg-card);
+  box-shadow: 0 1px 3px rgba(13, 16, 22, 0.04);
+}
+
+.dark .dpx-panel {
+  box-shadow: none;
+}
+
+.dpx-panel-hover {
+  transition:
+    border-color 150ms var(--dpx-ease),
+    box-shadow 150ms var(--dpx-ease),
+    transform 150ms var(--dpx-ease);
+}
+
+.dpx-panel-hover:hover {
+  border-color: color-mix(in srgb, var(--dpx-teal) 45%, var(--dpx-border));
+  box-shadow: 0 6px 18px rgba(10, 126, 116, 0.09);
+}
+
+/* Long feeds and tables: skip layout and paint for the parts that are off screen. The intrinsic
+   size keeps the scrollbar honest while the section is skipped. */
+.dpx-defer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+@keyframes dpxShimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.dpx-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: rgba(141, 149, 163, 0.16);
+}
+
+.dpx-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  animation: dpxShimmer 1.4s infinite;
+}
+
+:where(button, a, [role="button"], input, select, textarea):focus-visible {
+  outline: 2px solid var(--dpx-teal);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+/* Numbers that update live must not reflow as digits change width. */
+.dpx-num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

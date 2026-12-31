@@ -5,6 +5,7 @@ import compression from "compression";
 import express, { NextFunction, Request, Response } from "express";
 
 import { attachFinalErrorHandler, createApiApp } from "./src/app.js";
+import { earlyHints, readShellPreloads, servePrecompressed } from "./src/server/staticAssets.js";
 import { runDueAutonomousScans } from "./src/server/aiAlertEngine.js";
 import { runDueIntelligenceAutoScan } from "./src/server/intelligenceScanner.js";
 import { startSignalLifecycleMonitor } from "./src/server/platformStore.js";
@@ -16,9 +17,12 @@ import { runDueAdminSniperAutoScan } from "./src/server/sniperScanner.js";
 import { runScheduledPositionMonitorSweep } from "./src/server/tradePositionMonitor.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DIST_DIR = path.resolve(__dirname, "dist");
+// When the server is bundled into dist-server/, the shell lives one level up.
+const DIST_DIR = process.env.DPX_DIST_DIR ? path.resolve(process.env.DPX_DIST_DIR) : path.resolve(__dirname, "dist");
 
 const PORT = Number(process.env.PORT) || 3000;
+/** Populated in production so the boot log can report what the shell will preload. */
+let shellPreloadsForLog = "no shell assets";
 const HOST = "0.0.0.0";
 
 async function startServer() {
@@ -61,6 +65,10 @@ async function startServer() {
       }
     });
   } else {
+    const shellPreloads = readShellPreloads(DIST_DIR);
+    shellPreloadsForLog = shellPreloads.length > 0 ? `${shellPreloads.length} shell assets` : "no shell assets";
+    app.use(earlyHints(shellPreloads));
+    app.use(servePrecompressed(DIST_DIR));
     app.use(
       express.static(DIST_DIR, {
         etag: true,
@@ -87,6 +95,9 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     console.log(`DPX Trading Signals Server listening on http://${HOST}:${PORT}`);
+    if (process.env.NODE_ENV === "production") {
+      console.log(`[Static] ${shellPreloadsForLog} preloaded ahead of the shell`);
+    }
   });
 
   // Periodic background check across ALL user workspaces for OPEN paper journal setups (every 60 seconds)

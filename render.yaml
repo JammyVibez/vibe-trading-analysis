@@ -1,0 +1,21 @@
+# Render blueprint. The container is prebuilt and precompressed, so a deploy is a pull and a start
+# rather than an install and a build.
+services:
+  - type: web
+    name: dpx-trading-signals
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DPX_DIST_DIR
+        value: /app/dist
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

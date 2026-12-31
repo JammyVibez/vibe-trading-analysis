@@ -102,9 +102,11 @@ export default defineConfig({
           },
         ],
       },
+      // The dev service worker caches the shell against dev asset URLs. After a rebuild those URLs
+      // are gone, the cached shell loads nothing, and the app sits on the boot screen until the
+      // worker updates. Dev does not need offline support; production does.
       devOptions: {
-        enabled: true,
-        type: "module",
+        enabled: false,
       },
     }),
   ],
