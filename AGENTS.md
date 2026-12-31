@@ -44,6 +44,13 @@ Facts established by measurement (6 instruments, 400 x 5m bars, walk-forward):
 - The retracement entry misses roughly half of the setups the engine identifies (they run to target
   or through the zone first). Market-on-confirmation tested better in-sample and worse out-of-sample,
   so it was not adopted.
-- Mirrored trades win 56% in-sample / 76% out-of-sample where the engine's own direction wins
-  13% / 6%. That is a direction/entry-timing problem, not a parameter problem. Do not tune around it;
-  run a 30-day multi-instrument study before touching direction logic.
+- An earlier mirror test looked like proof of inverted direction. It was not: the harness fed the 5m
+  trend in as the higher-timeframe bias and mirrored the geometry asymmetrically (risking 2R to make
+  1R). With production multi-timeframe bias and a fair mirror both sides lose (limit entry -0.83R,
+  mirror -0.30R), so there is no direction flip to make.
+- Requiring a rejection close before entry (confirmation instead of resting limit) improves win rate
+  from 12% to 17% but stays negative (-0.67R). Not enough to ship.
+- The engine's real problem is expectancy, not direction or geometry: 12-17% wins against a 33%
+  breakeven. `scalpingEdgeGate` therefore withholds publishing unless the engine's own backtest on
+  that instrument shows positive expectancy over at least 8 trades (cached 45 min, config flag
+  `requirePositiveEdge`). Never re-enable publishing on the strength of a backtest alone.

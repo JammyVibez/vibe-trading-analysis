@@ -215,6 +215,8 @@ export interface ScalpingConfig {
   maxSpreadBps: number;
   /** Reject setups whose stop is further than this many ATR — those are swing trades, not scalps. */
   maxRiskAtr?: number;
+  /** Publish signals only when the engine's own backtest on this instrument shows positive expectancy. */
+  requirePositiveEdge?: boolean;
   spreadPolicy?: SpreadExecutionPolicy;
   autoExpireMinutes: number;
   notificationsEnabled: boolean;
@@ -296,6 +298,15 @@ export interface ScalpingAnalysisResult {
     confidenceScore: number;
     calibratedProbabilityPct?: number | null;
     calibratedSampleSize?: number;
+    /** Self-measured performance of this engine on this instrument; signals are withheld when negative. */
+    edgeAssessment?: {
+      validated: boolean;
+      trades: number;
+      expectancyR: number;
+      winRatePct: number | null;
+      reason: string;
+      evaluatedAt: string;
+    } | null;
     entryPrice: number | null;
     entryLow: number | null;
     entryHigh: number | null;
@@ -322,6 +333,7 @@ export const DEFAULT_SCALPING_CONFIG: ScalpingConfig = {
   minConfidence: 70,
   maxSpreadBps: 18,
   maxRiskAtr: 1.8,
+  requirePositiveEdge: true,
   spreadPolicy: "block_when_unavailable",
   autoExpireMinutes: 90,
   notificationsEnabled: true,

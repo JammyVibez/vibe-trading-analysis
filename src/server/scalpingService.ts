@@ -21,6 +21,7 @@ import {
   type ScalpingBacktestResult,
 } from "./scalpingBacktest.js";
 import { runEngineBacktest } from "./scalpingEngineBacktest.js";
+import { assessScalpEdge, type EdgeAssessment } from "./scalpingEdgeGate.js";
 import {
   computeLiveSpread,
   formatSpreadBps,
@@ -1075,6 +1076,38 @@ export async function analyzeSymbolForScalping(params: {
         : step
     ),
   };
+
+  // Withhold signals from an engine that has measured itself losing on this instrument.
+  let edgeAssessment: EdgeAssessment | null = null;
+  if (userStore.config.requirePositiveEdge !== false) {
+    const entryFeed = byTf.get(tf);
+    edgeAssessment = await assessScalpEdge({
+      symbol: inst.display,
+      timeframe: tf,
+      instrument: inst,
+      source: entryFeed?.source ?? primaryMarket.source,
+      bars: entryFeed?.bars ?? [],
+      fetchMore: async () => (await fetchMarketOHLCV(inst.display, tf, 600, exchange, false)).bars,
+      config: {
+        minTrades: 8,
+        minExpectancyR: 0,
+        cacheMinutes: 45,
+      },
+    });
+    enrichedCandidate.edgeAssessment = edgeAssessment;
+    if (!edgeAssessment.validated) {
+      enrichedCandidate.setupConfirmed = false;
+      enrichedCandidate.entryTriggered = false;
+      enrichedCandidate.ready = false;
+      enrichedCandidate.direction = "NO TRADE";
+      enrichedCandidate.orderType = "NONE";
+      enrichedCandidate.missingConditions = [...enrichedCandidate.missingConditions, edgeAssessment.reason];
+      enrichedCandidate.explanation = `${edgeAssessment.reason} ${enrichedCandidate.explanation}`;
+      enrichedCandidate.checklist = enrichedCandidate.checklist.map((step) =>
+        step.step === 9 ? { ...step, passed: false, detail: `Withheld — ${edgeAssessment?.reason ?? ""}` } : step
+      );
+    }
+  }
 
   // Update cached feed snapshot with real microstructure & bar price
   feedStateBySymbol.set(inst.display, {
