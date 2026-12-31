@@ -52,10 +52,10 @@ function makeBaseDetections(overrides?: Partial<ScalpingIctDetections>): Scalpin
   };
 }
 
-function makeMinimalReport(lastPrice = 100.4): IctAnalysisReport {
+function makeMinimalReport(lastPrice = 100.4, atr14 = 0.6): IctAnalysisReport {
   return {
     lastPrice,
-    atr14: 0.6,
+    atr14,
     setup: {
       entryZone: { low: 99.8, high: 100.2, triggerPrice: 100.0 },
     },
@@ -74,6 +74,25 @@ test("multi-timeframe bias weights higher timeframes over lower timeframes", () 
   assert.equal(res.htfBias, "Bullish");
   assert.equal(res.overallBias, "Bullish");
   assert.ok(res.score > 40);
+});
+
+test("setup whose stop sits beyond the ATR scalp tolerance fails step 7 as a swing trade", () => {
+  const result = evaluateScalpingEntrySetup({
+    symbol: "BTC-USDT",
+    timeframe: "5m",
+    report: makeMinimalReport(100.4, 0.12),
+    detections: makeBaseDetections(),
+    htfBias: "Bullish",
+    overallBias: "Bullish",
+    spreadBps: 4.5,
+    config: DEFAULT_SCALPING_CONFIG,
+  });
+
+  const step7 = result.checklist[6];
+  assert.equal(step7.passed, false);
+  assert.match(step7.detail, /scalp tolerance/);
+  assert.equal(result.setupConfirmed, false);
+  assert.equal(result.entryTriggered, false);
 });
 
 test("bullish BUY setup above entry zone is UPCOMING BUY — WAITING FOR RETRACEMENT, not ready/triggered", () => {

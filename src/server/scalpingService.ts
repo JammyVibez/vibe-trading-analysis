@@ -304,6 +304,7 @@ function evaluateAllUsersForTick(symbol: string, evt: LiveTickEvent) {
         const step = evaluateSignalLifecycleTick(sig, evt.lastPrice, {
           candleHigh: evt.candle?.high,
           candleLow: evt.candle?.low,
+          candleStartMs: evt.candle?.time,
           nowIso: evt.timestamp || new Date().toISOString(),
           autoExpireMinutes: userStore.config.autoExpireMinutes,
           spreadBps: updatedFeed.spreadBps,
@@ -998,6 +999,8 @@ export async function analyzeSymbolForScalping(params: {
     currentPrice,
     candleHigh: lastBar?.high,
     candleLow: lastBar?.low,
+    candleStartMs: lastBar?.time,
+    referenceMs: Date.parse(nowIso),
     spreadBps: spreadInfo.spreadBps,
     maxSpreadBps: userStore.config.maxSpreadBps,
     spreadPolicy,
@@ -1235,6 +1238,7 @@ export async function analyzeSymbolForScalping(params: {
       const step = evaluateSignalLifecycleTick(s, currentPrice, {
         candleHigh: lastBar.high,
         candleLow: lastBar.low,
+        candleStartMs: lastBar.time,
         nowIso,
         autoExpireMinutes: userStore.config.autoExpireMinutes,
         spreadBps: spreadInfo.spreadBps,
