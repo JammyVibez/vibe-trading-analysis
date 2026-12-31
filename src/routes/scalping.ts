@@ -22,6 +22,8 @@ import {
 } from "../server/strategies/strategyService.js";
 import { measureStrategyReadiness } from "../server/strategies/strategyReadiness.js";
 import { currentPairsSignals } from "../server/strategies/pairsSignals.js";
+import { loadPaperAccount, createPaperAccount, savePaperAccount } from "../server/paperTrading.js";
+import { lastStrategyReview, runStrategyReview } from "../server/strategies/strategyScheduler.js";
 
 export const scalpingRouter = Router();
 
@@ -178,6 +180,33 @@ scalpingRouter.get("/api/scalping/strategies/readiness", requireStaffScalpingEng
     });
   } catch (err) {
     res.status(502).json({ detail: err instanceof Error ? err.message : "Readiness measurement failed" });
+  }
+});
+
+scalpingRouter.get("/api/scalping/paper/account", requirePremiumScalpSignals, (_req: Request, res: Response) => {
+  res.json({ account: loadPaperAccount() });
+});
+
+scalpingRouter.post("/api/scalping/paper/reset", requireStaffScalpingEngine, (req: Request, res: Response) => {
+  const body = req.body ?? {};
+  const account = createPaperAccount({
+    startingBalance: typeof body.startingBalance === "number" ? body.startingBalance : 5,
+    riskPerTradePct: typeof body.riskPerTradePct === "number" ? body.riskPerTradePct : 1,
+    riskMultiplier: typeof body.riskMultiplier === "number" ? body.riskMultiplier : 0.25,
+  });
+  savePaperAccount(account);
+  res.json({ account });
+});
+
+scalpingRouter.get("/api/scalping/strategies/review", requireStaffScalpingEngine, (_req: Request, res: Response) => {
+  res.json({ review: lastStrategyReview() });
+});
+
+scalpingRouter.post("/api/scalping/strategies/review/run", requireStaffScalpingEngine, async (_req: Request, res: Response) => {
+  try {
+    res.json({ review: await runStrategyReview() });
+  } catch (err) {
+    res.status(502).json({ detail: err instanceof Error ? err.message : "Strategy review failed" });
   }
 });
 
