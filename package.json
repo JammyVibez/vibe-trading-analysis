@@ -10,7 +10,8 @@
     "build:vercel": "if [ -n \"$CONVEX_DEPLOY_KEY\" ]; then unset CONVEX_DEPLOY_CONFIG; npx convex deploy --cmd 'npm run build'; else npm run build; fi",
     "start": "node server.ts",
     "lint": "eslint src server.ts",
-    "analyze:chart": "node scripts/dpx_chart_analyzer.mjs"
+    "analyze:chart": "node scripts/dpx_chart_analyzer.mjs",
+    "test": "DPX_DATA_DIR=/tmp/dpx-test-data tsx --test src/server/*.test.ts src/shared/*.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

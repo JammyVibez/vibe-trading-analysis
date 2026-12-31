@@ -1,4 +1,5 @@
 import type { OHLCVBar } from "./marketData.js";
+import { ENTRY_MODELS, type EntryModel } from "./adaptiveSetupPolicy.js";
 
 export type AnalysisDecisionStatus =
   | "ANALYSING"
@@ -1029,6 +1030,8 @@ export interface QualificationEvaluation {
   finalStatus: AnalysisDecisionStatus;
   publicationEligibility: PublicationEligibility;
   scoringMethodology: ScoringMethodologyDoc;
+  /** Entry model applied by the adaptive policy, when one was supplied. */
+  entryModel?: EntryModel;
 }
 
 export function evaluatePublicationEligibility(params: {
@@ -1113,6 +1116,8 @@ export function qualifyTradingAnalysis(params: {
   minRiskReward?: number;
   setupCategory?: SetupCategory;
   shortTermProfit?: ShortTermProfitTargetMetrics | null;
+  /** When supplied, only the evidence this entry model requires is mandatory. */
+  entryModel?: EntryModel;
 }): QualificationEvaluation {
   const setupCategory: SetupCategory = params.setupCategory ?? "directional_trend";
   const isShortTermMode = setupCategory === "short_term_profit";
@@ -1122,6 +1127,10 @@ export function qualifyTradingAnalysis(params: {
   const minSetup = params.minSetupQuality ?? SCORING_METHODOLOGY.thresholds.minSetupQuality;
   const minRr =
     params.minRiskReward ?? (isShortTermMode ? 1.5 : SCORING_METHODOLOGY.thresholds.minRiskReward);
+
+  const modelRequirements = params.entryModel ? new Set(ENTRY_MODELS[params.entryModel].requires) : null;
+  const evidenceRequiredByModel = (criterion: "structure_shift" | "poi_fvg"): boolean =>
+    modelRequirements === null || modelRequirements.has(criterion);
 
   const directionalConfidence = Math.max(0, Math.min(100, Math.round(params.directionalConfidence || 0)));
   const passedCriteria: string[] = [];
@@ -1224,7 +1233,7 @@ export function qualifyTradingAnalysis(params: {
   } else {
     const msg = "No verified BOS, MSS, or CHOCH market-structure shift supporting the setup.";
     failedCriteria.push(msg);
-    mandatoryFailures.push(msg);
+    if (evidenceRequiredByModel("structure_shift")) mandatoryFailures.push(msg);
   }
 
   // 4. Dealing zone validation (STRICTLY using proposed zone location, not spot price location)
@@ -1248,7 +1257,7 @@ export function qualifyTradingAnalysis(params: {
   } else {
     const msg = "No unmitigated Fair Value Gap or Institutional Order Block POI found.";
     failedCriteria.push(msg);
-    mandatoryFailures.push(msg);
+    if (evidenceRequiredByModel("poi_fvg")) mandatoryFailures.push(msg);
   }
 
   if (params.hasLiquidityEvidence) {
@@ -1526,6 +1535,7 @@ export function qualifyTradingAnalysis(params: {
     finalStatus,
     publicationEligibility,
     scoringMethodology: SCORING_METHODOLOGY,
+    entryModel: params.entryModel,
   };
 }
 

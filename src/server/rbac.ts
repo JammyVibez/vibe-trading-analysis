@@ -10,6 +10,7 @@ import type {
   ScoreFactorsBreakdown,
   ScoringMethodologyDoc,
 } from "./analysisQualification.js";
+import type { SignalLifecycleState } from "./signalLifecycle.js";
 
 export type UserRole =
   | "super_admin"
@@ -182,7 +183,29 @@ export interface PublishedSignalRecord {
   tier: "free" | "premium";
   status: "draft" | "under_review" | "approved" | "published" | "archived";
   workflowState?: PublicationWorkflowState;
-  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED" | "MISSED_ENTRY";
+  /**
+   * Evidence-based lifecycle state. Unlike `outcomeStatus` this records what
+   * actually happened to the entry, so a setup that was never filled can never
+   * be reported as a stop-out.
+   */
+  lifecycleState?: SignalLifecycleState;
+  entryTriggered?: boolean;
+  entryTriggeredAt?: string;
+  entryFillPrice?: number | null;
+  expiresAt?: string;
+  lifecycleReason?: string;
+  lifecycleEvidence?: {
+    price: number | null;
+    source: string;
+    fetchedAtIso: string;
+    ageMs: number;
+    stale: boolean;
+    spreadBps?: number | null;
+    bid?: number | null;
+    ask?: number | null;
+  } | null;
+  lastLifecycleCheckAt?: string;
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number;
@@ -243,6 +266,14 @@ export interface PublicSignalView {
   status: PublishedSignalRecord["status"];
   workflowState?: PublicationWorkflowState;
   outcomeStatus: PublishedSignalRecord["outcomeStatus"];
+  lifecycleState: SignalLifecycleState | null;
+  entryTriggered: boolean;
+  entryTriggeredAt: string | null;
+  entryFillPrice: number | null;
+  expiresAt: string | null;
+  lifecycleReason: string | null;
+  lifecycleEvidence: PublishedSignalRecord["lifecycleEvidence"];
+  lastLifecycleCheckAt: string | null;
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;
   confidenceScore: number | null;
@@ -303,6 +334,14 @@ export function sanitizeSignalForUser(
       status: signal.status,
       workflowState: signal.workflowState,
       outcomeStatus: signal.outcomeStatus,
+      lifecycleState: signal.lifecycleState ?? null,
+      entryTriggered: Boolean(signal.entryTriggered),
+      entryTriggeredAt: signal.entryTriggeredAt ?? null,
+      entryFillPrice: signal.entryFillPrice ?? null,
+      expiresAt: signal.expiresAt ?? null,
+      lifecycleReason: signal.lifecycleReason ?? null,
+      lifecycleEvidence: signal.lifecycleEvidence ?? null,
+      lastLifecycleCheckAt: signal.lastLifecycleCheckAt ?? null,
       publicationTrack: signal.publicationTrack ?? "approved_signal",
       analysisStatus: signal.analysisStatus,
       confidenceScore: null,
@@ -354,6 +393,14 @@ export function sanitizeSignalForUser(
     status: signal.status,
     workflowState: signal.workflowState,
     outcomeStatus: signal.outcomeStatus,
+    lifecycleState: signal.lifecycleState ?? null,
+    entryTriggered: Boolean(signal.entryTriggered),
+    entryTriggeredAt: signal.entryTriggeredAt ?? null,
+    entryFillPrice: signal.entryFillPrice ?? null,
+    expiresAt: signal.expiresAt ?? null,
+    lifecycleReason: signal.lifecycleReason ?? null,
+    lifecycleEvidence: signal.lifecycleEvidence ?? null,
+    lastLifecycleCheckAt: signal.lastLifecycleCheckAt ?? null,
     publicationTrack: signal.publicationTrack ?? "approved_signal",
     analysisStatus: signal.analysisStatus,
     confidenceScore: signal.confidenceScore,

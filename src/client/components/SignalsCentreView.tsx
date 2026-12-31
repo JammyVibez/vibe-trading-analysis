@@ -29,7 +29,7 @@ import {
   normalizeLeverageLabel,
 } from "../../shared/cryptoSignalFormat";
 import { apiRequest } from "../apiClient";
-import { PlatformViewTab, PublicSignalView, UserProfile } from "../types";
+import { PlatformViewTab, PublicSignalView, SignalLifecycleStateView, UserProfile } from "../types";
 import { RoleBadge } from "./RoleBadge";
 
 interface SignalsCentreViewProps {
@@ -95,6 +95,53 @@ function outcomeTextClass(status: PublicSignalView["outcomeStatus"]): string {
     default:
       return "text-[#0B847A] dark:text-[#17C6B8]";
   }
+}
+
+function lifecycleLabel(state: SignalLifecycleStateView): string {
+  switch (state) {
+    case "UPCOMING":
+      return "Awaiting Entry";
+    case "WAITING_FOR_CONFIRMATION":
+      return "Awaiting Confirmation";
+    case "ENTRY_TRIGGERED":
+      return "Entry Triggered";
+    case "MISSED_ENTRY":
+      return "Missed Entry";
+    case "INVALIDATED":
+      return "Invalidated";
+    case "EXPIRED":
+      return "Expired";
+    case "TP_REACHED":
+      return "TP Reached";
+    case "SL_REACHED":
+      return "SL Reached";
+    default:
+      return "Active";
+  }
+}
+
+function lifecycleTextClass(state: SignalLifecycleStateView): string {
+  switch (state) {
+    case "MISSED_ENTRY":
+    case "INVALIDATED":
+    case "EXPIRED":
+      return "text-[#6B7280] dark:text-[#9CA3AF]";
+    case "ENTRY_TRIGGERED":
+    case "ACTIVE":
+      return "text-[#16A34A] dark:text-[#22C55E]";
+    case "SL_REACHED":
+      return "text-[#DC2626] dark:text-[#EF4444]";
+    default:
+      return "text-[#D97706] dark:text-[#F59E0B]";
+  }
+}
+
+function formatEvidenceAge(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  return `${Math.round(minutes / 60)}h ago`;
 }
 
 export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNavigate }) => {
@@ -370,6 +417,22 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                         <span className={`font-semibold ${outcomeTextClass(sig.outcomeStatus)}`}>
                           {sig.outcomeStatus.replace("_", " ")}
                         </span>
+                        {sig.lifecycleState && sig.lifecycleState !== "ACTIVE" && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className={`font-semibold ${lifecycleTextClass(sig.lifecycleState)}`}>
+                              {lifecycleLabel(sig.lifecycleState)}
+                            </span>
+                          </>
+                        )}
+                        {sig.entryTriggered && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-[#16A34A] dark:text-[#22C55E]">
+                              Entry Filled
+                            </span>
+                          </>
+                        )}
                         {sig.publicationTrack === "educational_breakdown" && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -435,6 +498,18 @@ export const SignalsCentreView: React.FC<SignalsCentreViewProps> = ({ user, onNa
                           role={sig.createdByName.toLowerCase() === "ceo" ? "ceo" : "admin"}
                         />
                       </div>
+
+                      {sig.lifecycleEvidence && (
+                        <div className="mt-1 text-[10px] font-mono text-[#8A93A3] dark:text-[#6B7280]">
+                          Feed: {sig.lifecycleEvidence.source} ·{" "}
+                          {formatEvidenceAge(sig.lifecycleEvidence.ageMs)}
+                          {sig.lifecycleEvidence.spreadBps != null
+                            ? ` · spread ${sig.lifecycleEvidence.spreadBps.toFixed(1)}bps`
+                            : ""}
+                          {sig.lifecycleEvidence.stale ? " · STALE" : ""}
+                          {sig.expiresAt ? ` · setup expires ${new Date(sig.expiresAt).toLocaleTimeString()}` : ""}
+                        </div>
+                      )}
                     </div>
 
                     {sig.locked ? (

@@ -12,6 +12,7 @@ import {
   type UserProfile,
 } from "./journalStore.js";
 import { PublicationRestrictionError, createOrDraftAdminSignal } from "./platformStore.js";
+import { validateSignalGeometry } from "./signalGeometryValidation.js";
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "./rbac.js";
 import {
   type AffectedInstrumentAssessment,
@@ -1861,6 +1862,45 @@ CRITICAL INSTRUCTIONS:
     dir = "NO TRADE";
   }
 
+  // Anchor the proposed levels to live spot. An AI-authored zone that sits far
+  // from the traded price can never fill, so it is replaced by the engine's own
+  // live-derived levels (or dropped) instead of being published as actionable.
+  let geometryNote = "";
+  if (dir !== "NO TRADE") {
+    const livePrice = matchedTech && matchedTech.dataAvailable ? matchedTech.currentPrice ?? null : null;
+    const geometry = validateSignalGeometry({
+      direction: dir,
+      entryZone: data.proposedSignal.entryZone,
+      stopLoss: data.proposedSignal.stopLoss,
+      takeProfit1: data.proposedSignal.takeProfit1,
+      livePrice,
+      timeframe: data.proposedSignal.timeframe,
+    });
+
+    if (geometry.status === "invalid") {
+      const engineLevelsAvailable =
+        Boolean(matchedTech && matchedTech.dataAvailable) &&
+        Boolean(formatEntryZoneStr(matchedTech?.entry).trim()) &&
+        Boolean(formatLevelStr(matchedTech?.sl).trim()) &&
+        Boolean(formatLevelStr(matchedTech?.tp1).trim());
+
+      if (engineLevelsAvailable) {
+        data.proposedSignal.entryZone = formatEntryZoneStr(matchedTech?.entry);
+        data.proposedSignal.stopLoss = formatLevelStr(matchedTech?.sl);
+        data.proposedSignal.takeProfit1 = formatLevelStr(matchedTech?.tp1);
+        data.proposedSignal.takeProfit2 = formatLevelStr(matchedTech?.tp2) || data.proposedSignal.takeProfit1;
+        data.proposedSignal.takeProfit3 = formatLevelStr(matchedTech?.tp3) || data.proposedSignal.takeProfit2;
+        data.proposedSignal.riskRewardRatio = String(matchedTech?.rr || data.proposedSignal.riskRewardRatio || "—");
+        geometryNote = `AI levels rejected (${geometry.errors[0]}) — replaced with live-derived ICT levels at ${matchedTech?.currentPrice}.`;
+      } else {
+        dir = "NO TRADE";
+        geometryNote = `AI levels rejected (${geometry.errors[0]}) and no live-derived levels available — setup dropped.`;
+      }
+    } else if (geometry.warnings.length > 0) {
+      geometryNote = geometry.warnings[0];
+    }
+  }
+
   const tfLower = (data.proposedSignal.timeframe || "1h").toLowerCase();
   const isLongTerm =
     Boolean(data.proposedSignal.isLongTermSetup) ||
@@ -1904,7 +1944,9 @@ CRITICAL INSTRUCTIONS:
       : undefined,
     invalidationConditions: data.proposedSignal.invalidationConditions || data.invalidationConditions,
     economicRationale: data.proposedSignal.economicRationale || timingDecision.fundamentalReasoning,
-    technicalEvidence: data.proposedSignal.technicalEvidence || timingDecision.technicalReasoning,
+    technicalEvidence: [data.proposedSignal.technicalEvidence || timingDecision.technicalReasoning, geometryNote]
+      .filter(Boolean)
+      .join(" "),
     confidenceScore: Math.max(
       0,
       Math.min(100, Math.round(Number(data.proposedSignal.confidenceScore) || timingDecision.confidenceScore))

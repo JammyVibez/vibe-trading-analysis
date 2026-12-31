@@ -51,8 +51,29 @@ import {
   type ScoreFactorsBreakdown,
   type ScoringMethodologyDoc,
 } from "./analysisQualification.js";
+import {
+  DEFAULT_LIFECYCLE_POLICY,
+  canRecordSignalOutcome,
+  computeSignalPerformanceBreakdown,
+  computeSignalPerformanceCounters,
+  evaluateSignalLifecycle,
+  isTerminalLifecycleState,
+  type LifecycleEvent,
+  type PriceEvidence,
+  type SignalLifecycleState,
+  type SignalPerformanceInput,
+} from "./signalLifecycle.js";
+import { fetchLiveMarketMicrostructure, fetchMarketOHLCV } from "./marketData.js";
 
 export type { PublishedSignalRecord, PublicSignalView };
+
+const DEFAULT_SIGNAL_VALIDITY_MINUTES = DEFAULT_LIFECYCLE_POLICY.defaultValidityMinutes;
+
+function computeDefaultSignalExpiry(publishedAtIso: string, minutes = DEFAULT_SIGNAL_VALIDITY_MINUTES): string {
+  const base = Date.parse(publishedAtIso);
+  const start = Number.isFinite(base) ? base : Date.now();
+  return new Date(start + minutes * 60_000).toISOString();
+}
 
 export class PublicationRestrictionError extends Error {
   statusCode = 422;
@@ -2192,6 +2213,12 @@ export function createOrDraftAdminSignal(
     createdByName: actingUser.displayName,
     approvedById: status === "approved" || status === "published" ? actingUser.id : undefined,
     publishedAt: status === "published" ? now : undefined,
+    lifecycleState: status === "published" ? "UPCOMING" : undefined,
+    entryTriggered: false,
+    entryTriggeredAt: undefined,
+    entryFillPrice: null,
+    expiresAt: status === "published" ? computeDefaultSignalExpiry(now) : undefined,
+    lastLifecycleCheckAt: undefined,
     createdAt: now,
     updatedAt: now,
     comments: [],
@@ -2316,7 +2343,24 @@ export function updateAdminSignal(
   if (patch.direction === "BUY" || patch.direction === "SELL") sig.direction = patch.direction;
   if (typeof patch.timeframe === "string" && patch.timeframe.trim()) sig.timeframe = patch.timeframe.trim();
   if (patch.tier === "free" || patch.tier === "premium") sig.tier = patch.tier;
-  if (patch.outcomeStatus) sig.outcomeStatus = patch.outcomeStatus;
+  if (patch.outcomeStatus) {
+    if (patch.outcomeStatus === "TP_HIT" || patch.outcomeStatus === "SL_HIT") {
+      const gate = canRecordSignalOutcome({
+        requestedOutcome: patch.outcomeStatus,
+        entryTriggered: Boolean(sig.entryTriggered),
+        lifecycleState: sig.lifecycleState ?? "UPCOMING",
+      });
+      if (!gate.allowed) {
+        throw new PublicationRestrictionError(gate.reason ?? "Outcome rejected: entry never triggered.");
+      }
+    }
+    sig.outcomeStatus = patch.outcomeStatus;
+    if (patch.outcomeStatus === "TP_HIT") sig.lifecycleState = "TP_REACHED";
+    else if (patch.outcomeStatus === "SL_HIT") sig.lifecycleState = "SL_REACHED";
+    else if (patch.outcomeStatus === "MISSED_ENTRY") sig.lifecycleState = "MISSED_ENTRY";
+    else if (patch.outcomeStatus === "INVALIDATED") sig.lifecycleState = "INVALIDATED";
+    else if (patch.outcomeStatus === "EXPIRED") sig.lifecycleState = "EXPIRED";
+  }
   sig.publicationTrack = nextTrack;
   if (patch.analysisStatus) sig.analysisStatus = patch.analysisStatus;
   if (patch.scoreFactors) sig.scoreFactors = patch.scoreFactors;
@@ -2613,6 +2657,333 @@ export function evaluatePublishedSignalsAgainstSnapshot(params: {
     }
   }
   return updated;
+}
+
+// ---------------------------------------------------------------------------
+// Evidence-based lifecycle monitoring
+// ---------------------------------------------------------------------------
+
+const LIFECYCLE_TO_OUTCOME: Record<SignalLifecycleState, PublishedSignalRecord["outcomeStatus"]> = {
+  UPCOMING: "ACTIVE",
+  WAITING_FOR_CONFIRMATION: "ACTIVE",
+  ENTRY_TRIGGERED: "ACTIVE",
+  ACTIVE: "ACTIVE",
+  TP_REACHED: "TP_HIT",
+  SL_REACHED: "SL_HIT",
+  MISSED_ENTRY: "MISSED_ENTRY",
+  INVALIDATED: "INVALIDATED",
+  EXPIRED: "EXPIRED",
+};
+
+const LIFECYCLE_EVENT_NOTIFICATION: Partial<Record<LifecycleEvent, string>> = {
+  entry_triggered: "Entry zone reached — the setup is now live.",
+  tp_reached: "Take-profit reached.",
+  sl_reached: "Stop-loss reached.",
+  missed_entry: "Entry zone was never filled — opportunity missed.",
+  invalidated: "Setup invalidated before entry.",
+  expired: "Setup expired without a fill.",
+};
+
+/**
+ * Resolves the freshest trustworthy price for a symbol, preferring a live
+ * microstructure quote (bid/ask/spread) and falling back to the latest candle
+ * close. Returns null when nothing verifiable is available.
+ */
+async function resolveLifecyclePrice(
+  symbol: string,
+  timeframe: string
+): Promise<PriceEvidence | null> {
+  const fetchedAtMs = Date.now();
+  try {
+    const micro = await fetchLiveMarketMicrostructure(symbol, "auto").catch(() => null);
+    if (micro && micro.lastPrice !== null && Number.isFinite(micro.lastPrice) && micro.lastPrice > 0) {
+      const quoteMs = Date.parse(micro.fetchedAt);
+      const ageMs = Number.isFinite(quoteMs) ? Math.max(0, fetchedAtMs - quoteMs) : 0;
+      return {
+        price: micro.lastPrice,
+        bid: micro.bestBid,
+        ask: micro.bestAsk,
+        spreadBps: micro.spreadBps,
+        source: micro.provider,
+        fetchedAtIso: micro.fetchedAt,
+        ageMs,
+        stale: micro.dataFreshness === "stale" || ageMs > DEFAULT_LIFECYCLE_POLICY.staleFeedMs,
+      };
+    }
+  } catch {
+    // fall through to candle close
+  }
+
+  try {
+    const tf = (timeframe || "1h") as Parameters<typeof fetchMarketOHLCV>[1];
+    const market = await fetchMarketOHLCV(symbol, tf, 2, "auto", false);
+    const lastBar = market.bars[market.bars.length - 1];
+    if (!lastBar || !Number.isFinite(lastBar.close) || lastBar.close <= 0) return null;
+    const barMs = Number.isFinite(lastBar.time) ? lastBar.time : Date.parse(lastBar.date);
+    const ageMs = Number.isFinite(barMs) ? Math.max(0, fetchedAtMs - barMs) : DEFAULT_LIFECYCLE_POLICY.staleFeedMs + 1;
+    // A closed candle lags by up to one interval; treat it as usable only when
+    // it is no older than two intervals plus the staleness budget.
+    const intervalMs = timeframeToMs(timeframe);
+    const stale = ageMs > intervalMs * 2 + DEFAULT_LIFECYCLE_POLICY.staleFeedMs;
+    return {
+      price: lastBar.close,
+      source: market.source,
+      fetchedAtIso: Number.isFinite(barMs) ? new Date(barMs).toISOString() : new Date(fetchedAtMs).toISOString(),
+      ageMs,
+      stale,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function timeframeToMs(timeframe: string): number {
+  const m = String(timeframe || "").trim().toLowerCase().match(/^(\d+)\s*(m|h|d|w)?$/);
+  if (!m) return 60 * 60_000;
+  const n = Number(m[1]);
+  const unit = m[2] ?? "m";
+  const mult = unit === "h" ? 3_600_000 : unit === "d" ? 86_400_000 : unit === "w" ? 604_800_000 : 60_000;
+  return n * mult;
+}
+
+export interface LifecycleMonitorResult {
+  evaluated: number;
+  advanced: { signalId: string; from: SignalLifecycleState; to: SignalLifecycleState; reason: string }[];
+  skipped: string[];
+}
+
+/** Published signals older than this are archived history, not live setups. */
+const LIFECYCLE_BACKLOG_DAYS = 14;
+
+/**
+ * Re-evaluates every open published signal against live price. This is the only
+ * path that may advance a signal to TP/SL, which is what prevents stop-outs
+ * being attributed to setups that were never filled.
+ */
+export async function monitorPublishedSignalLifecycles(): Promise<LifecycleMonitorResult> {
+  loadPlatformFromDisk();
+  const backlogFloor = Date.now() - LIFECYCLE_BACKLOG_DAYS * 24 * 60 * 60 * 1000;
+  const open = state.signals.filter((s) => {
+    if (s.status !== "published" || s.outcomeStatus !== "ACTIVE") return false;
+    if (isTerminalLifecycleState(s.lifecycleState ?? "UPCOMING")) return false;
+    const publishedMs = Date.parse(s.publishedAt ?? s.createdAt);
+    // Older signals are historical record, not live opportunity: leave them alone.
+    return Number.isFinite(publishedMs) && publishedMs >= backlogFloor;
+  });
+  const result: LifecycleMonitorResult = { evaluated: 0, advanced: [], skipped: [] };
+  if (open.length === 0) return result;
+
+  const priceCache = new Map<string, PriceEvidence | null>();
+
+  for (const sig of open) {
+    const key = `${sig.symbol.toUpperCase()}::${sig.timeframe.toLowerCase()}`;
+    if (!priceCache.has(key)) {
+      priceCache.set(key, await resolveLifecyclePrice(sig.symbol, sig.timeframe));
+    }
+    const evidence = priceCache.get(key) ?? null;
+    result.evaluated += 1;
+    if (!evidence) {
+      result.skipped.push(`${sig.id}: no verifiable price`);
+      continue;
+    }
+
+    const now = Date.now();
+    const previousState = sig.lifecycleState ?? "UPCOMING";
+    const evaluation = evaluateSignalLifecycle(
+      {
+        id: sig.id,
+        direction: sig.direction,
+        entryZone: sig.entryZone,
+        stopLoss: sig.stopLoss,
+        takeProfit1: sig.takeProfit1,
+        takeProfit2: sig.takeProfit2,
+        takeProfit3: sig.takeProfit3,
+        invalidationLevel: sig.invalidationLevel,
+        publishedAtIso: sig.publishedAt ?? sig.createdAt,
+        lifecycleState: previousState,
+        entryTriggered: Boolean(sig.entryTriggered),
+        entryTriggeredAtIso: sig.entryTriggeredAt ?? null,
+        entryFillPrice: sig.entryFillPrice ?? null,
+        expiresAtIso: sig.expiresAt ?? null,
+      },
+      evidence,
+      DEFAULT_LIFECYCLE_POLICY,
+      now
+    );
+
+    sig.lastLifecycleCheckAt = new Date(now).toISOString();
+    sig.lifecycleEvidence = {
+      price: evidence.price,
+      source: evidence.source,
+      fetchedAtIso: evidence.fetchedAtIso,
+      ageMs: evidence.ageMs,
+      stale: evidence.stale,
+      spreadBps: evidence.spreadBps ?? null,
+      bid: evidence.bid ?? null,
+      ask: evidence.ask ?? null,
+    };
+
+    if (!evaluation.changed) {
+      sig.lifecycleReason = evaluation.reason;
+      continue;
+    }
+
+    sig.lifecycleState = evaluation.state;
+    sig.lifecycleReason = evaluation.reason;
+    sig.entryTriggered = evaluation.entryTriggered;
+    if (evaluation.entryTriggered) {
+      sig.entryTriggeredAt = evaluation.entryTriggeredAtIso ?? sig.entryTriggeredAt;
+      sig.entryFillPrice = evaluation.entryFillPrice ?? sig.entryFillPrice;
+    }
+    sig.outcomeStatus = LIFECYCLE_TO_OUTCOME[evaluation.state];
+    sig.analysisStatus = evaluation.state === "INVALIDATED" || evaluation.state === "EXPIRED" ? evaluation.state : sig.analysisStatus;
+    sig.executionNote = `${evaluation.state}: ${evaluation.reason}`;
+    sig.updatedAt = new Date(now).toISOString();
+
+    result.advanced.push({
+      signalId: sig.id,
+      from: previousState,
+      to: evaluation.state,
+      reason: evaluation.reason,
+    });
+  }
+
+  if (result.advanced.length > 0) {
+    savePlatformState();
+    for (const sig of open) {
+      const advance = result.advanced.find((a) => a.signalId === sig.id);
+      if (!advance) continue;
+      syncSignalToConvex(sig);
+      emitPlatformEvent({ type: "signal:updated", signalId: sig.id, action: "updated" });
+      notifySignalLifecycleEvent(sig, advance.to);
+    }
+  }
+  return result;
+}
+
+function notifySignalLifecycleEvent(sig: PublishedSignalRecord, nextState: SignalLifecycleState): void {
+  const eventKey =
+    nextState === "TP_REACHED"
+      ? "tp_reached"
+      : nextState === "SL_REACHED"
+        ? "sl_reached"
+        : nextState === "MISSED_ENTRY"
+          ? "missed_entry"
+          : nextState === "INVALIDATED"
+            ? "invalidated"
+            : nextState === "EXPIRED"
+              ? "expired"
+              : nextState === "ENTRY_TRIGGERED" || nextState === "ACTIVE"
+                ? "entry_triggered"
+                : null;
+  if (!eventKey) return;
+  const headline = LIFECYCLE_EVENT_NOTIFICATION[eventKey as LifecycleEvent];
+  if (!headline) return;
+  const actionable = eventKey === "entry_triggered";
+
+  broadcastAppNotification({
+    settingKey: "signals",
+    buildForUser: (recipient) => {
+      const hasPremium = canAccessPremiumContent({
+        role: recipient.role,
+        membershipTier: recipient.membershipTier,
+        premiumExpiresAt: recipient.premiumExpiresAt,
+      });
+      const locked = sig.tier === "premium" && !hasPremium;
+      return {
+        kind: actionable ? "signal_drop" : "outcome_update",
+        bias: sig.direction === "SELL" ? "Bearish" : "Bullish",
+        action: sig.direction,
+        symbol: sig.symbol,
+        timeframe: sig.timeframe.toUpperCase(),
+        title: `${sig.symbol} ${sig.timeframe.toUpperCase()} ${sig.direction} — ${nextState.replace(/_/g, " ")}`,
+        message: locked
+          ? `${headline} Upgrade to premium to view the full setup.`
+          : `${headline} Entry ${sig.entryZone} · SL ${sig.stopLoss} · TP1 ${sig.takeProfit1}.`,
+        confidenceScore: sig.confidenceScore ?? 0,
+        entryZone: locked ? undefined : sig.entryZone,
+        stopLoss: locked ? undefined : sig.stopLoss,
+        takeProfit: locked ? undefined : sig.takeProfit1,
+        sourceRefId: `sig_life:${sig.id}:${nextState}`,
+        targetTab: "signals",
+        dedupeMinutes: 1,
+      };
+    },
+  });
+}
+
+export interface SignalPerformanceReport {
+  generatedAt: string;
+  overall: ReturnType<typeof computeSignalPerformanceCounters>;
+  byInstrument: ReturnType<typeof computeSignalPerformanceBreakdown>;
+  byTimeframe: ReturnType<typeof computeSignalPerformanceBreakdown>;
+  bySetupType: ReturnType<typeof computeSignalPerformanceBreakdown>;
+}
+
+/** Legacy records carry an outcome but no lifecycle state; map it faithfully. */
+function legacyLifecycleState(s: PublishedSignalRecord): SignalLifecycleState {
+  if (s.lifecycleState) return s.lifecycleState;
+  switch (s.outcomeStatus) {
+    case "TP_HIT":
+      return "TP_REACHED";
+    case "SL_HIT":
+      return "SL_REACHED";
+    case "INVALIDATED":
+      return "INVALIDATED";
+    case "EXPIRED":
+      return "EXPIRED";
+    case "MISSED_ENTRY":
+      return "MISSED_ENTRY";
+    default:
+      return s.entryTriggered ? "ACTIVE" : "UPCOMING";
+  }
+}
+
+/** Performance statistics computed over published signals, triggered-only for win rate. */
+export function getSignalPerformanceReport(): SignalPerformanceReport {
+  loadPlatformFromDisk();
+  const inputs: SignalPerformanceInput[] = state.signals
+    .filter((s) => s.status === "published")
+    .map((s) => ({
+      symbol: s.symbol,
+      timeframe: s.timeframe,
+      setupType: String(s.category ?? "unknown"),
+      lifecycleState: legacyLifecycleState(s),
+      entryTriggered: Boolean(s.entryTriggered),
+    }));
+
+  return {
+    generatedAt: new Date().toISOString(),
+    overall: computeSignalPerformanceCounters(inputs),
+    byInstrument: computeSignalPerformanceBreakdown(inputs, "symbol"),
+    byTimeframe: computeSignalPerformanceBreakdown(inputs, "timeframe"),
+    bySetupType: computeSignalPerformanceBreakdown(inputs, "setupType"),
+  };
+}
+
+let signalLifecycleMonitorStarted = false;
+
+/**
+ * Starts the background entry-timing monitor. Runs faster than the analysis
+ * scanner because late entries and missed fills are decided by intra-setup
+ * price movement, not by the scan cadence.
+ */
+export function startSignalLifecycleMonitor(intervalMs = 20_000): void {
+  if (signalLifecycleMonitorStarted) return;
+  signalLifecycleMonitorStarted = true;
+  const tick = () => {
+    void monitorPublishedSignalLifecycles()
+      .then((res) => {
+        if (res.advanced.length > 0) {
+          console.log(`[SignalLifecycle] Advanced ${res.advanced.length} signal(s).`);
+        }
+      })
+      .catch((err) => {
+        console.warn("[SignalLifecycle] monitor tick failed:", err instanceof Error ? err.message : String(err));
+      });
+  };
+  setTimeout(tick, 12_000);
+  setInterval(tick, intervalMs);
 }
 
 export function deleteAdminSignal(actingUser: UserProfile, signalId: string): boolean {

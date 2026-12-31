@@ -450,9 +450,11 @@ const DEFAULT_USER_ID = "default_trader";
 const IS_VERCEL_RUNTIME = Boolean(
   process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
-const DATA_DIR = IS_VERCEL_RUNTIME
-  ? path.join("/tmp", ".dpx-data")
-  : path.resolve(process.cwd(), ".vibe-data");
+const DATA_DIR = process.env.DPX_DATA_DIR
+  ? path.resolve(process.env.DPX_DATA_DIR)
+  : IS_VERCEL_RUNTIME
+    ? path.join("/tmp", ".dpx-data")
+    : path.resolve(process.cwd(), ".vibe-data");
 const STATE_FILE = path.join(DATA_DIR, "state.json");
 const LEGACY_TMP_STATE_FILE = "/tmp/vibe_trading_hybrid_state.json";
 

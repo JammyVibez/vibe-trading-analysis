@@ -1742,6 +1742,57 @@ export type PlatformViewTab =
   | "scalping"
   | "admin";
 
+export type SignalLifecycleStateView =
+  | "UPCOMING"
+  | "WAITING_FOR_CONFIRMATION"
+  | "ENTRY_TRIGGERED"
+  | "ACTIVE"
+  | "TP_REACHED"
+  | "SL_REACHED"
+  | "MISSED_ENTRY"
+  | "INVALIDATED"
+  | "EXPIRED";
+
+export interface SignalLifecycleEvidenceView {
+  price: number | null;
+  source: string;
+  fetchedAtIso: string;
+  ageMs: number;
+  stale: boolean;
+  spreadBps?: number | null;
+  bid?: number | null;
+  ask?: number | null;
+}
+
+export interface SignalPerformanceCountersView {
+  opportunitiesIdentified: number;
+  entriesReached: number;
+  entriesMissed: number;
+  signalsTriggered: number;
+  signalsExpired: number;
+  signalsInvalidated: number;
+  actualSlOutcomes: number;
+  actualTpOutcomes: number;
+  openOrPending: number;
+  entryFillRatePct: number | null;
+  missedRatePct: number | null;
+  /** Win rate over filled setups only; null when nothing has resolved yet. */
+  winRatePct: number | null;
+}
+
+export interface SignalPerformanceBreakdownView {
+  key: string;
+  counters: SignalPerformanceCountersView;
+}
+
+export interface SignalPerformanceReportView {
+  generatedAt: string;
+  overall: SignalPerformanceCountersView;
+  byInstrument: SignalPerformanceBreakdownView[];
+  byTimeframe: SignalPerformanceBreakdownView[];
+  bySetupType: SignalPerformanceBreakdownView[];
+}
+
 export interface PublicSignalView {
   id: string;
   symbol: string;
@@ -1750,7 +1801,15 @@ export interface PublicSignalView {
   timeframe: string;
   tier: "free" | "premium";
   status: "draft" | "under_review" | "approved" | "published" | "archived";
-  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED" | "MISSED_ENTRY";
+  lifecycleState?: SignalLifecycleStateView | null;
+  entryTriggered?: boolean;
+  entryTriggeredAt?: string | null;
+  entryFillPrice?: number | null;
+  expiresAt?: string | null;
+  lifecycleReason?: string | null;
+  lifecycleEvidence?: SignalLifecycleEvidenceView | null;
+  lastLifecycleCheckAt?: string | null;
   workflowState?: PublicationWorkflowState;
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;
@@ -1809,7 +1868,15 @@ export interface AdminSignalRecord {
   timeframe: string;
   tier: "free" | "premium";
   status: "draft" | "under_review" | "approved" | "published" | "archived";
-  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED";
+  outcomeStatus: "ACTIVE" | "TP_HIT" | "SL_HIT" | "INVALIDATED" | "EXPIRED" | "CLOSED" | "MISSED_ENTRY";
+  lifecycleState?: SignalLifecycleStateView | null;
+  entryTriggered?: boolean;
+  entryTriggeredAt?: string | null;
+  entryFillPrice?: number | null;
+  expiresAt?: string | null;
+  lifecycleReason?: string | null;
+  lifecycleEvidence?: SignalLifecycleEvidenceView | null;
+  lastLifecycleCheckAt?: string | null;
   workflowState?: PublicationWorkflowState;
   publicationTrack?: PublicationTrack;
   analysisStatus?: AnalysisDecisionStatus;

@@ -7,6 +7,7 @@ import express, { NextFunction, Request, Response } from "express";
 import { attachFinalErrorHandler, createApiApp } from "./src/app.js";
 import { runDueAutonomousScans } from "./src/server/aiAlertEngine.js";
 import { runDueIntelligenceAutoScan } from "./src/server/intelligenceScanner.js";
+import { startSignalLifecycleMonitor } from "./src/server/platformStore.js";
 import { startMarketIntelligenceScheduler } from "./src/server/marketIntelligence.js";
 import { checkAllUsersOpenJournalSetups } from "./src/server/outcomeTracker.js";
 import { startScalpingMonitorScheduler } from "./src/server/scalpingService.js";
@@ -140,6 +141,9 @@ async function startServer() {
 
   // AI Scalping Mode background monitor (live WS tracking & periodic multi-TF scans)
   startScalpingMonitorScheduler();
+
+  // Evidence-based signal lifecycle & entry-timing monitor (fills, misses, TP/SL)
+  startSignalLifecycleMonitor();
 
   // Active Placed-Trade Deviation Monitor (checks open Admin signals & journal positions every 90s)
   const triggerPositionGuard = () => {

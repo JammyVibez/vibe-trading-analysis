@@ -65,6 +65,8 @@ import {
   getOrCreateDirectThread,
   getPlatformAnalyticsForAdmin,
   getPublishedSignalDetailForUser,
+  getSignalPerformanceReport,
+  monitorPublishedSignalLifecycles,
   getStudentAiSession,
   listActiveNotesForUser,
   listAdminSignals,
@@ -117,6 +119,7 @@ import {
   voteCommunityPoll,
 } from "../server/platformStore.js";
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "../server/rbac.js";
+import { validateInstrumentFeed } from "../server/marketDataValidation.js";
 import { runStudentAiAssistant } from "../server/studentAi.js";
 
 const IS_SERVERLESS = Boolean(
@@ -217,6 +220,39 @@ platformRouter.get("/api/signals", (req: Request, res: Response) => {
     signals: listPublishedSignalsForUser(user, { category, tier }),
     hasPremiumAccess: canAccessPremiumContent(user),
   });
+});
+
+platformRouter.get("/api/market/data-validation", async (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const symbol = typeof req.query.symbol === "string" ? req.query.symbol.trim() : "";
+  const timeframe = typeof req.query.timeframe === "string" ? req.query.timeframe.trim() : "5m";
+  if (!symbol) {
+    res.status(400).json({ detail: "Query parameter 'symbol' is required." });
+    return;
+  }
+  try {
+    res.json(await validateInstrumentFeed(symbol, timeframe));
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+platformRouter.get("/api/signals/performance", (req: Request, res: Response) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json(getSignalPerformanceReport());
+});
+
+platformRouter.post("/api/admin/signals/lifecycle/refresh", async (req: Request, res: Response) => {
+  try {
+    const staff = requireStaff(res);
+    if (!staff) return;
+    const result = await monitorPublishedSignalLifecycles();
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 platformRouter.get("/api/signals/:id", (req: Request, res: Response) => {

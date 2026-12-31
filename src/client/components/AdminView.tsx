@@ -80,6 +80,8 @@ import {
   AdminPlatformAnalytics,
   AdminSignalRecord,
   AdminUserSummary,
+  SignalPerformanceCountersView,
+  SignalPerformanceReportView,
   AgentSession,
   AiEconomicAnalysisView,
   AiProviderStatusResponse,
@@ -291,6 +293,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // Signals CMS state
   const [signals, setSignals] = useState<AdminSignalRecord[]>([]);
+  const [signalPerformance, setSignalPerformance] = useState<SignalPerformanceCountersView | null>(null);
   const [editingSignalId, setEditingSignalId] = useState<string | null>(null);
   const [sigSymbol, setSigSymbol] = useState("BTCUSDT");
   const [sigCategory, setSigCategory] = useState<AdminSignalRecord["category"]>("Crypto");
@@ -507,6 +510,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           deliveryRecords?: AlertDeliveryRecordView[];
         }>("/api/admin/market-intelligence/overview"),
         fetchJsonWithWarmup<{ monitor: ActivePositionMonitorSummary }>("/api/admin/position-monitor"),
+        fetchJsonWithWarmup<SignalPerformanceReportView>("/api/signals/performance"),
       ]);
 
       const unwrap = <T,>(idx: number) => {
@@ -597,6 +601,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         setMiProposals(miRes.data.proposedSignals || []);
         setMiDeliveries(miRes.data.deliveryRecords || []);
       }
+      const perfRes = unwrap<SignalPerformanceReportView>(18);
+      if (perfRes?.ok && perfRes.data?.overall) setSignalPerformance(perfRes.data.overall);
       const posRes = unwrap<{ monitor: ActivePositionMonitorSummary }>(17);
       if (posRes?.ok && posRes.data?.monitor) {
         setPositionMonitor(posRes.data.monitor);
@@ -3221,6 +3227,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Directional vs Setup Quality · Track &amp; Gate Enforcement
               </span>
             </div>
+            {signalPerformance && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-3 text-[11px] font-mono">
+                <div>
+                  <p className="text-neutral-500">Opportunities</p>
+                  <p className="font-bold text-neutral-950 dark:text-white">
+                    {signalPerformance.opportunitiesIdentified}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-neutral-500">Entry Fill Rate</p>
+                  <p className="font-bold text-neutral-950 dark:text-white">
+                    {signalPerformance.entryFillRatePct === null ? "—" : `${signalPerformance.entryFillRatePct}%`}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-neutral-500">Missed Entries</p>
+                  <p className="font-bold text-amber-600 dark:text-amber-400">
+                    {signalPerformance.entriesMissed}
+                    {signalPerformance.missedRatePct === null ? "" : ` (${signalPerformance.missedRatePct}%)`}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-neutral-500">Win Rate (filled only)</p>
+                  <p className="font-bold text-neutral-950 dark:text-white">
+                    {signalPerformance.winRatePct === null ? "—" : `${signalPerformance.winRatePct}%`}
+                  </p>
+                </div>
+              </div>
+            )}
             {signals.length === 0 ? (
               <div className="rounded-xl border border-neutral-200 dark:border-dpx-border bg-white dark:bg-dpx-surface p-8 text-center text-neutral-500">
                 No signals created yet. Author one on the left or import from Private AI Studio.
@@ -3300,7 +3335,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <span className="px-2 py-0.5 rounded bg-dpx-teal/15 text-dpx-teal font-mono text-[10px]">
                           {sig.outcomeStatus}
                         </span>
+                        {sig.lifecycleState && (
+                          <span
+                            className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${
+                              sig.lifecycleState === "MISSED_ENTRY" ||
+                              sig.lifecycleState === "INVALIDATED" ||
+                              sig.lifecycleState === "EXPIRED"
+                                ? "border-neutral-300 dark:border-dpx-border text-neutral-500 dark:text-neutral-400"
+                                : sig.lifecycleState === "SL_REACHED"
+                                  ? "border-red-300 dark:border-red-900 text-red-600 dark:text-red-400"
+                                  : sig.lifecycleState === "TP_REACHED" ||
+                                      sig.lifecycleState === "ENTRY_TRIGGERED" ||
+                                      sig.lifecycleState === "ACTIVE"
+                                    ? "border-emerald-300 dark:border-emerald-900 text-emerald-600 dark:text-emerald-400"
+                                    : "border-amber-300 dark:border-amber-900 text-amber-600 dark:text-amber-400"
+                            }`}
+                            title={sig.lifecycleReason ?? undefined}
+                          >
+                            {sig.lifecycleState}
+                          </span>
+                        )}
+                        {sig.entryTriggered === false && sig.status === "published" && (
+                          <span
+                            className="px-2 py-0.5 rounded border border-amber-300 dark:border-amber-900 font-mono text-[10px] text-amber-600 dark:text-amber-400"
+                            title="No fill evidence yet — TP/SL cannot be recorded for this setup."
+                          >
+                            NO FILL
+                          </span>
+                        )}
                       </div>
+                      {(sig.lifecycleReason || sig.lifecycleEvidence) && (
+                        <p className="mt-1 text-[10px] font-mono text-neutral-500 dark:text-neutral-400">
+                          {sig.lifecycleEvidence
+                            ? `last check ${new Date(sig.lifecycleEvidence.fetchedAtIso).toLocaleTimeString()} via ${sig.lifecycleEvidence.source} @ ${sig.lifecycleEvidence.price}`
+                            : ""}
+                          {sig.lifecycleReason ? ` — ${sig.lifecycleReason}` : ""}
+                        </p>
+                      )}
                     </div>
 
                     {/* Separated Directional vs Setup Quality & Dealing Zone Readout */}
