@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { PairsPriceLevels } from "./strategies/pairsRelativeValue.js";
 
 const DATA_DIR = process.env.DPX_DATA_DIR
   ? path.resolve(process.env.DPX_DATA_DIR)
@@ -17,6 +18,8 @@ export interface PaperPosition {
   targetZ: number;
   /** Dollars at risk if the stop is hit. P&L is this amount times the R result. */
   riskAmount: number;
+  /** The ladder as priced when the trade opened. Absent on positions opened before levels existed. */
+  levels?: PairsPriceLevels | null;
   openedAt: string;
   timeframe: string;
 }
@@ -102,16 +105,83 @@ export function riskAmountFor(account: PaperAccount): number {
   return Number(Math.max(0, raw * account.riskMultiplier).toFixed(6));
 }
 
+/** R multiple of an open position at a given z. Negative past the entry, -1 at the stop. */
+export function positionR(position: PaperPosition, z: number): number | null {
+  const risk = Math.abs(position.stopZ - position.entryZ);
+  if (risk <= 0) return null;
+  const moved = position.spreadSide === "short_spread" ? position.entryZ - z : z - position.entryZ;
+  return moved / risk;
+}
+
+/** How far the ratio has travelled from entry toward its target, clamped to 0..100. */
+export function positionProgressPct(position: PaperPosition, z: number): number | null {
+  const span = Math.abs(position.targetZ - position.entryZ);
+  if (span <= 0) return null;
+  const r = positionR(position, z);
+  if (r === null) return null;
+  return Number(Math.max(0, Math.min(1, r / (span / Math.abs(position.stopZ - position.entryZ))) * 100).toFixed(1));
+}
+
+export interface PaperPositionView {
+  id: string;
+  symbolA: string;
+  symbolB: string;
+  spreadSide: "long_spread" | "short_spread";
+  directionA: "BUY" | "SELL";
+  directionB: "BUY" | "SELL";
+  entryZ: number;
+  stopZ: number;
+  targetZ: number;
+  timeframe: string;
+  openedAt: string;
+  riskAmount: number;
+  currentZ: number | null;
+  r: number | null;
+  pnl: number | null;
+  progressPct: number | null;
+  levels: PairsPriceLevels | null;
+}
+
+/** Mark every open position against the current z: what it is worth now and how far it has run. */
+export function markOpenPositions(
+  account: PaperAccount,
+  currentZ: Record<string, number>
+): PaperPositionView[] {
+  return account.open.map((position) => {
+    const z = currentZ[`${position.symbolA}/${position.symbolB}`];
+    const marked = typeof z === "number";
+    const r = marked ? positionR(position, z) : null;
+    return {
+      id: position.id,
+      symbolA: position.symbolA,
+      symbolB: position.symbolB,
+      spreadSide: position.spreadSide,
+      directionA: position.directionA,
+      directionB: position.directionB,
+      entryZ: position.entryZ,
+      stopZ: position.stopZ,
+      targetZ: position.targetZ,
+      timeframe: position.timeframe,
+      openedAt: position.openedAt,
+      riskAmount: position.riskAmount,
+      currentZ: marked ? Number(z.toFixed(2)) : null,
+      r: r === null ? null : Number(r.toFixed(3)),
+      pnl: r === null ? null : Number((r * position.riskAmount).toFixed(6)),
+      progressPct: marked ? positionProgressPct(position, z) : null,
+      levels: position.levels ?? null,
+    };
+  });
+}
+
 /** Equity = realised balance plus the mark-to-market of open positions. */
 export function currentEquity(account: PaperAccount, currentZ: Record<string, number>): number {
   let pnl = 0;
   for (const position of account.open) {
     const z = currentZ[`${position.symbolA}/${position.symbolB}`];
     if (typeof z !== "number") continue;
-    const risk = Math.abs(position.stopZ - position.entryZ);
-    if (risk <= 0) continue;
-    const moved = position.spreadSide === "short_spread" ? position.entryZ - z : z - position.entryZ;
-    pnl += (moved / risk) * position.riskAmount;
+    const r = positionR(position, z);
+    if (r === null) continue;
+    pnl += r * position.riskAmount;
   }
   return Number((account.balance + pnl).toFixed(6));
 }
@@ -126,6 +196,7 @@ export interface PaperOpenRequest {
   stopZ: number;
   targetZ: number;
   timeframe: string;
+  levels?: PairsPriceLevels | null;
   now?: string;
 }
 
@@ -150,6 +221,7 @@ export function openPaperPosition(account: PaperAccount, request: PaperOpenReque
         stopZ: request.stopZ,
         targetZ: request.targetZ,
         riskAmount,
+        levels: request.levels ?? null,
         openedAt: now,
         timeframe: request.timeframe,
       },
@@ -224,6 +296,7 @@ export interface PaperSummary {
   riskPerTrade: number;
   riskMultiplier: number;
   lastTradeAt: string | null;
+  positions: PaperPositionView[];
 }
 
 export function summarisePaperAccount(
@@ -246,5 +319,6 @@ export function summarisePaperAccount(
     riskPerTrade: riskAmountFor(account),
     riskMultiplier: account.riskMultiplier,
     lastTradeAt: account.closed.length > 0 ? account.closed[account.closed.length - 1].closedAt : null,
+    positions: markOpenPositions(account, currentZ),
   };
 }

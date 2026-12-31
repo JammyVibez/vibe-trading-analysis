@@ -121,3 +121,19 @@ State as of 2026-12-31, chosen deliberately rather than by accident:
   from the fill z, so they track the signal that actually fired.
 - The measured backtest exits at TP3 (z=0). TP1/TP2 are optional scale-outs and are not what the
   +1.13R / +0.80R expectancy was measured on — do not present them as measured.
+
+#### Open positions carry their ladder (2026-12-31)
+
+- `PaperPosition.levels` stores the `PairsPriceLevels` priced at open, so a position shows the levels
+  it was actually taken on, not today's levels. Positions opened before this field existed have
+  `levels: null` and render as z-targets only.
+- `markOpenPositions()` returns `PaperPositionView[]` (currentZ, r, pnl, progressPct, levels), now in
+  `PaperSummary.positions`. `positionR()` is shared by the view and `currentEquity()`, so the equity
+  number and the per-position R can never disagree.
+- An unquoted pair marks as `null`, never 0 — a zero would render as a fake break-even.
+- `currentPairsZ()` gives z without running the backtest (60s cache) for the account route; the page
+  polls every 60s and must not trigger four backtests each time.
+- Known entry-quality issue, deliberately not changed: `evaluatePairs` fills anywhere between
+  entryZ 2 and stopZ 3.5, so a fill at 3.01 leaves 0.49σ of room. The backtest scores those fills the
+  same way, so the +1.13R is honest, but a minimum fill-to-stop distance should be measured before
+  being adopted — changing it invalidates the current numbers.

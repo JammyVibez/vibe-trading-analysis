@@ -7,6 +7,7 @@ import {
   createPaperAccount,
   currentEquity,
   loadPaperAccount,
+  markOpenPositions,
   openPaperPosition,
   riskAmountFor,
   savePaperAccount,
@@ -119,4 +120,70 @@ test("the summary reports growth against the starting balance", () => {
   assert.equal(summary.startingBalance, 5);
   assert.equal(summary.trades, 0);
   assert.equal(summary.winRatePct, null, "no trades means no win rate, not 0%");
+});
+
+const withLevels = {
+  legA: { symbol: "XAUUSD", direction: "BUY" as const, entry: 3582.42, stop: 3542.3, tp1: 3631.81, tp2: 3656.76, tp3: 3681.88 },
+  legB: { symbol: "XAGUSD", direction: "SELL" as const, entry: 42.973, stop: 43.46, tp1: 42.389, tp2: 42.099, tp3: 41.812 },
+  z: { entry: -2.48, stop: -3.5, tp1: -1.24, tp2: -0.62, tp3: 0 },
+  r: { stop: -1, tp1: 1.12, tp2: 1.82, tp3: 2.43 },
+  assumed: "test",
+};
+
+test("the ladder is kept with the position it was priced for", () => {
+  const account = openPaperPosition(createPaperAccount({ startingBalance: 5 }), {
+    ...signalRequest,
+    levels: withLevels,
+  });
+  assert.deepEqual(account.open[0].levels, withLevels);
+});
+
+test("an open position is marked to its own live R, not just booked", () => {
+  const account = openPaperPosition(createPaperAccount({ startingBalance: 5 }), {
+    ...signalRequest,
+    levels: withLevels,
+  });
+  // entry z 2.4, stop 3.5: z=1.0 has travelled 1.4 of the 1.1 risk.
+  const [view] = markOpenPositions(account, { "XAUUSD/XAGUSD": 1.0 });
+  assert.equal(view.currentZ, 1);
+  assert.equal(view.r, 1.273);
+  assert.equal(view.pnl, Number((1.2727 * 0.0125).toFixed(6)));
+  assert.deepEqual(view.levels, withLevels);
+});
+
+test("progress runs from zero at entry to a hundred at target", () => {
+  const account = openPaperPosition(createPaperAccount({ startingBalance: 5 }), signalRequest);
+  const key = { "XAUUSD/XAGUSD": 0 };
+  assert.equal(markOpenPositions(account, { "XAUUSD/XAGUSD": 2.4 })[0].progressPct, 0);
+  assert.equal(markOpenPositions(account, key)[0].progressPct, 100);
+  const half = markOpenPositions(account, { "XAUUSD/XAGUSD": 1.2 })[0].progressPct!;
+  assert.ok(half > 45 && half < 55, `half way should read about 50, got ${half}`);
+});
+
+test("a position past its stop reports negative R rather than being hidden", () => {
+  const account = openPaperPosition(createPaperAccount({ startingBalance: 5 }), signalRequest);
+  const [view] = markOpenPositions(account, { "XAUUSD/XAGUSD": 4.6 });
+  assert.ok(view.r !== null && view.r < -1, "worse than -1R is reported as such");
+  assert.equal(view.progressPct, 0, "progress cannot go negative");
+});
+
+test("a pair with no quote is unmarked, never zero", () => {
+  const account = openPaperPosition(createPaperAccount({ startingBalance: 5 }), signalRequest);
+  const [view] = markOpenPositions(account, {});
+  assert.equal(view.currentZ, null);
+  assert.equal(view.r, null);
+  assert.equal(view.pnl, null);
+  assert.equal(view.progressPct, null);
+});
+
+test("the summary carries the marked positions alongside the totals", () => {
+  const account = openPaperPosition(createPaperAccount({ startingBalance: 5 }), {
+    ...signalRequest,
+    levels: withLevels,
+  });
+  const summary = summarisePaperAccount(account, { "XAUUSD/XAGUSD": 1.0 });
+  assert.equal(summary.openPositions, 1);
+  assert.equal(summary.positions.length, 1);
+  assert.equal(summary.positions[0].r, 1.273);
+  assert.ok(summary.equity > summary.balance, "equity must reflect the open profit");
 });
