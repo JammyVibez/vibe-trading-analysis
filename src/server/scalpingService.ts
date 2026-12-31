@@ -157,6 +157,18 @@ function schedulePersist() {
     } catch {
       // ignore write failure
     }
+    const { convexClient, fireConvexWrite } = getPlatformConvexSync();
+    if (convexClient) {
+      fireConvexWrite(
+        () =>
+          convexClient.mutation("tradingMemory.upsertPlatformSnapshot", {
+            snapshotKey: "scalping_state",
+            payloadJson: JSON.stringify(storeData),
+            updatedAt: new Date().toISOString(),
+          }),
+        { optionalSchema: true, label: "upsertScalpingSnapshot" }
+      );
+    }
   }, 500);
 }
 
@@ -1593,10 +1605,31 @@ export async function runScalpingBacktestForUser(params: {
 
 let schedulerStarted = false;
 
+async function hydrateScalpingFromRemote(): Promise<void> {
+  const { convexClient } = getPlatformConvexSync();
+  if (!convexClient) return;
+  try {
+    const snap = (await convexClient.query("tradingMemory.getPlatformSnapshot", {
+      snapshotKey: "scalping_state",
+    })) as { payloadJson?: string } | null;
+    if (snap?.payloadJson) {
+      const parsed = JSON.parse(snap.payloadJson) as Partial<PersistedScalpingFile>;
+      if (parsed && typeof parsed === "object" && parsed.users && typeof parsed.users === "object") {
+        if (Object.keys(storeData.users).length === 0) {
+          storeData = { version: 1, users: parsed.users };
+        }
+      }
+    }
+  } catch {
+    // ignore when SQL migration is pending
+  }
+}
+
 export function startScalpingMonitorScheduler(): void {
   if (schedulerStarted) return;
   schedulerStarted = true;
   ensureStoreLoaded();
+  void hydrateScalpingFromRemote();
   syncStreamSubscriptions();
 
   setInterval(() => {

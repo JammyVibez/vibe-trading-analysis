@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
-import { anyApi } from "convex/server";
 import {
   activatePremiumForUser,
   assertUserNotMuted,
@@ -688,7 +687,7 @@ function savePlatformState(syncRemote = true): void {
       const updatedAt = state.updatedAt;
       fireConvexWrite(
         () =>
-          convexClient.mutation(anyApi.tradingMemory.upsertPlatformSnapshot, {
+          convexClient.mutation("tradingMemory.upsertPlatformSnapshot", {
             snapshotKey: "main",
             payloadJson,
             updatedAt,
@@ -772,7 +771,7 @@ function syncSignalToConvex(sig: PublishedSignalRecord): void {
     (c) =>
       mutateWithLegacyFallback(
         () =>
-          c.mutation(anyApi.platformTables.upsertSignal, {
+          c.mutation("platformTables.upsertSignal", {
             ...baseArgs,
             takeProfit3: sig.takeProfit3,
             estimatedDuration: sig.estimatedDuration,
@@ -783,7 +782,7 @@ function syncSignalToConvex(sig: PublishedSignalRecord): void {
             executionNote: sig.executionNote,
           }),
         () =>
-          c.mutation(anyApi.platformTables.upsertSignal, {
+          c.mutation("platformTables.upsertSignal", {
             ...baseArgs,
             chartImageUrl: safeFallbackImage,
           })
@@ -795,7 +794,7 @@ function syncSignalToConvex(sig: PublishedSignalRecord): void {
 function syncNoteToConvex(note: UserNote): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertNote, {
+      c.mutation("platformTables.upsertNote", {
         noteId: note.id,
         userId: note.userId,
         userName: note.userName,
@@ -818,7 +817,7 @@ function syncNoteToConvex(note: UserNote): void {
 function syncSpaceReadToConvex(userId: string, spaceId: string, lastReadAt: string): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertSpaceRead, {
+      c.mutation("platformTables.upsertSpaceRead", {
         readKey: `${userId}:${spaceId}`,
         userId,
         spaceId,
@@ -831,7 +830,7 @@ function syncSpaceReadToConvex(userId: string, spaceId: string, lastReadAt: stri
 function syncReportToConvex(rep: ContentReport): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertContentReport, {
+      c.mutation("platformTables.upsertContentReport", {
         reportId: rep.id,
         targetType: rep.targetType,
         targetId: rep.targetId,
@@ -852,7 +851,7 @@ function syncReportToConvex(rep: ContentReport): void {
 function syncCourseToConvex(course: AcademyCourse): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertAcademyCourse, {
+      c.mutation("platformTables.upsertAcademyCourse", {
         courseId: course.id,
         title: course.title,
         slug: course.slug,
@@ -875,7 +874,7 @@ function syncCourseToConvex(course: AcademyCourse): void {
 function syncModuleToConvex(mod: AcademyModule): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertAcademyModule, {
+      c.mutation("platformTables.upsertAcademyModule", {
         moduleId: mod.id,
         courseId: mod.courseId,
         title: mod.title,
@@ -889,7 +888,7 @@ function syncModuleToConvex(mod: AcademyModule): void {
 function syncLessonToConvex(lesson: AcademyLesson): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertAcademyLesson, {
+      c.mutation("platformTables.upsertAcademyLesson", {
         lessonId: lesson.id,
         moduleId: lesson.moduleId,
         courseId: lesson.courseId,
@@ -908,7 +907,7 @@ function syncLessonToConvex(lesson: AcademyLesson): void {
 function syncEnrollmentToConvex(enr: CourseEnrollment): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertCourseEnrollment, {
+      c.mutation("platformTables.upsertCourseEnrollment", {
         enrollmentId: enr.id,
         userId: enr.userId,
         courseId: enr.courseId,
@@ -924,7 +923,7 @@ function syncEnrollmentToConvex(enr: CourseEnrollment): void {
 function syncLessonNoteToConvex(note: LessonNote): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertLessonNote, {
+      c.mutation("platformTables.upsertLessonNote", {
         userId: note.userId,
         lessonId: note.lessonId,
         note: note.note,
@@ -937,7 +936,7 @@ function syncLessonNoteToConvex(note: LessonNote): void {
 function syncLessonQuestionToConvex(q: LessonQuestion): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertLessonQuestion, {
+      c.mutation("platformTables.upsertLessonQuestion", {
         questionId: q.id,
         lessonId: q.lessonId,
         courseId: q.courseId,
@@ -957,7 +956,7 @@ function syncLessonQuestionToConvex(q: LessonQuestion): void {
 function syncUpcomingClassToConvex(cls: UpcomingLiveClass): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertUpcomingClass, {
+      c.mutation("platformTables.upsertUpcomingClass", {
         classId: cls.id,
         title: cls.title,
         topic: cls.topic,
@@ -978,7 +977,7 @@ function syncUpcomingClassToConvex(cls: UpcomingLiveClass): void {
 function syncStreamVideoToConvex(v: StreamVideoItem): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertStreamVideo, {
+      c.mutation("platformTables.upsertStreamVideo", {
         videoId: v.id,
         title: v.title,
         caption: v.caption,
@@ -1020,11 +1019,11 @@ function syncChallengeToConvex(ch: LearningChallenge): void {
     (c) =>
       mutateWithLegacyFallback(
         () =>
-          c.mutation(anyApi.platformTables.upsertChallenge, {
+          c.mutation("platformTables.upsertChallenge", {
             ...baseArgs,
             taskChecklist: ch.taskChecklist || [],
           }),
-        () => c.mutation(anyApi.platformTables.upsertChallenge, baseArgs)
+        () => c.mutation("platformTables.upsertChallenge", baseArgs)
       ),
     { optionalSchema: true, label: "upsertChallenge" }
   );
@@ -1033,7 +1032,7 @@ function syncChallengeToConvex(ch: LearningChallenge): void {
 function syncChallengeSubmissionToConvex(sub: ChallengeSubmission): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertChallengeSubmission, {
+      c.mutation("platformTables.upsertChallengeSubmission", {
         submissionId: sub.id,
         challengeId: sub.challengeId,
         userId: sub.userId,
@@ -1052,7 +1051,7 @@ function syncChallengeSubmissionToConvex(sub: ChallengeSubmission): void {
 function syncAnnouncementToConvex(ann: PlatformAnnouncement): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertAnnouncement, {
+      c.mutation("platformTables.upsertAnnouncement", {
         announcementId: ann.id,
         title: ann.title,
         body: ann.body,
@@ -1070,7 +1069,7 @@ function syncAnnouncementToConvex(ann: PlatformAnnouncement): void {
 function syncPaymentTransactionToConvex(tx: PaystackTransactionRecord): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertPaymentTransaction, {
+      c.mutation("platformTables.upsertPaymentTransaction", {
         txId: tx.id,
         reference: tx.reference,
         userId: tx.userId,
@@ -1093,7 +1092,7 @@ function syncPaymentTransactionToConvex(tx: PaystackTransactionRecord): void {
 function syncStudentAiSessionToConvex(sess: StudentAiSession): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertStudentAiSession, {
+      c.mutation("platformTables.upsertStudentAiSession", {
         sessionId: sess.id,
         userId: sess.userId,
         title: sess.title,
@@ -1122,11 +1121,11 @@ function syncCommunitySpaceToConvex(spc: CommunitySpace): void {
     (c) =>
       mutateWithLegacyFallback(
         () =>
-          c.mutation(anyApi.platformTables.upsertCommunitySpace, {
+          c.mutation("platformTables.upsertCommunitySpace", {
             ...baseArgs,
             avatarUrl: spc.avatarUrl,
           }),
-        () => c.mutation(anyApi.platformTables.upsertCommunitySpace, baseArgs)
+        () => c.mutation("platformTables.upsertCommunitySpace", baseArgs)
       ),
     { optionalSchema: true, label: "upsertCommunitySpace" }
   );
@@ -1153,7 +1152,7 @@ function syncCommunityMessageToConvex(msg: CommunityMessage): void {
     (c) =>
       mutateWithLegacyFallback(
         () =>
-          c.mutation(anyApi.platformTables.upsertCommunityMessage, {
+          c.mutation("platformTables.upsertCommunityMessage", {
             ...coreArgs,
             videoUrl: msg.videoUrl,
             voiceUrl: msg.voiceUrl,
@@ -1167,7 +1166,7 @@ function syncCommunityMessageToConvex(msg: CommunityMessage): void {
             forwardedFromJson: msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : undefined,
             pollJson: msg.poll ? JSON.stringify(msg.poll) : undefined,
           }),
-        () => c.mutation(anyApi.platformTables.upsertCommunityMessage, coreArgs)
+        () => c.mutation("platformTables.upsertCommunityMessage", coreArgs)
       ),
     { optionalSchema: true, label: "upsertCommunityMessage" }
   );
@@ -1176,7 +1175,7 @@ function syncCommunityMessageToConvex(msg: CommunityMessage): void {
 function syncDirectThreadToConvex(thread: DirectMessageThread): void {
   fireConvexTableWrite(
     (c) =>
-      c.mutation(anyApi.platformTables.upsertDirectThread, {
+      c.mutation("platformTables.upsertDirectThread", {
         threadId: thread.id,
         participantIds: thread.participantIds,
         subject: thread.subject,
@@ -1207,7 +1206,7 @@ function syncDirectMessageToConvex(msg: DirectMessageRecord): void {
     (c) =>
       mutateWithLegacyFallback(
         () =>
-          c.mutation(anyApi.platformTables.upsertDirectMessage, {
+          c.mutation("platformTables.upsertDirectMessage", {
             ...coreArgs,
             voiceUrl: msg.voiceUrl,
             voiceDurationSec: msg.voiceDurationSec,
@@ -1220,7 +1219,7 @@ function syncDirectMessageToConvex(msg: DirectMessageRecord): void {
             isPinned: Boolean(msg.isPinned),
             editedAt: msg.editedAt,
           }),
-        () => c.mutation(anyApi.platformTables.upsertDirectMessage, coreArgs)
+        () => c.mutation("platformTables.upsertDirectMessage", coreArgs)
       ),
     { optionalSchema: true, label: "upsertDirectMessage" }
   );
@@ -1244,15 +1243,15 @@ export async function initPlatformStore(): Promise<void> {
   try {
     const [snap, tables] = await Promise.all([
       convexClient
-        .query(anyApi.tradingMemory.getPlatformSnapshot, { snapshotKey: "main" })
+        .query("tradingMemory.getPlatformSnapshot", { snapshotKey: "main" })
         .catch((err) => {
-          console.warn("[Convex] getPlatformSnapshot warning:", err instanceof Error ? err.message : String(err));
+          console.warn("[Supabase] getPlatformSnapshot warning:", err instanceof Error ? err.message : String(err));
           return null;
         }) as Promise<{ payloadJson?: string; updatedAt?: string } | null>,
       convexClient
-        .query(anyApi.platformTables.listPlatformTablesState, {})
+        .query("platformTables.listPlatformTablesState", {})
         .catch((err) => {
-          console.warn("[Convex] listPlatformTablesState warning:", err instanceof Error ? err.message : String(err));
+          console.warn("[Supabase] listPlatformTablesState warning:", err instanceof Error ? err.message : String(err));
           return null;
         }) as Promise<Record<string, any[]> | null>,
     ]);
@@ -2626,7 +2625,7 @@ export function deleteAdminSignal(actingUser: UserProfile, signalId: string): bo
   state.signals.splice(idx, 1);
   savePlatformState();
   fireConvexTableWrite(
-    (c) => c.mutation(anyApi.platformTables.deleteSignal, { signalId }),
+    (c) => c.mutation("platformTables.deleteSignal", { signalId }),
     { optionalSchema: true, label: "deleteSignal" }
   );
   emitPlatformEvent({ type: "signal:updated", signalId, action: "deleted" });
@@ -3197,7 +3196,7 @@ export function deleteCommunityMessage(
   }
   state.spaceMessages.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteCommunityMessage, { messageId }));
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteCommunityMessage", { messageId }));
   emitPlatformEvent({ type: "community:delete", spaceId, messageId });
   return true;
 }
@@ -3665,7 +3664,7 @@ export function deleteDirectMessage(
   }
   state.directMessages.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteDirectMessage, { messageId }));
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteDirectMessage", { messageId }));
   emitPlatformEvent({ type: "dm:delete", threadId, messageId });
   return true;
 }
@@ -3902,7 +3901,7 @@ export function deleteAcademyCourse(actingUser: UserProfile, courseId: string): 
   state.enrollments = state.enrollments.filter((e) => e.courseId !== courseId);
   state.lessonQuestions = state.lessonQuestions.filter((q) => q.courseId !== courseId);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteAcademyCourse, { courseId }));
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteAcademyCourse", { courseId }));
   return true;
 }
 
@@ -3914,7 +3913,7 @@ export function deleteAcademyLesson(actingUser: UserProfile, lessonId: string): 
   state.lessons.splice(idx, 1);
   state.lessonQuestions = state.lessonQuestions.filter((q) => q.lessonId !== lessonId);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteAcademyLesson, { lessonId }));
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteAcademyLesson", { lessonId }));
   return true;
 }
 
@@ -4253,7 +4252,7 @@ export function deleteUpcomingClass(actingUser: UserProfile, classId: string): b
   if (idx < 0) return false;
   state.upcomingClasses.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteUpcomingClass, { classId }), {
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteUpcomingClass", { classId }), {
     label: "deleteUpcomingClass",
   });
   return true;
@@ -4356,7 +4355,7 @@ export function deleteStreamVideo(actingUser: UserProfile, videoId: string): boo
   if (idx < 0) return false;
   state.streamVideos.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStreamVideo, { videoId }), {
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteStreamVideo", { videoId }), {
     label: "deleteStreamVideo",
   });
   return true;
@@ -4506,7 +4505,7 @@ export function deleteChallenge(actingUser: UserProfile, challengeId: string): b
   if (idx < 0) return false;
   state.challenges.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteChallenge, { challengeId }), {
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteChallenge", { challengeId }), {
     label: "deleteChallenge",
   });
   return true;
@@ -4678,7 +4677,7 @@ export function deleteAnnouncement(actingUser: UserProfile, announcementId: stri
   if (idx < 0) return false;
   state.announcements.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteAnnouncement, { announcementId }), {
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteAnnouncement", { announcementId }), {
     label: "deleteAnnouncement",
   });
   return true;
@@ -4854,7 +4853,7 @@ export function deleteStudentAiSession(userId: string, sessionId: string): boole
   state.studentAiSessions.splice(idx, 1);
   savePlatformState();
   fireConvexTableWrite(
-    (c) => c.mutation(anyApi.platformTables.deleteStudentAiSession, { sessionId }),
+    (c) => c.mutation("platformTables.deleteStudentAiSession", { sessionId }),
     { label: "deleteStudentAiSession" }
   );
   return true;
@@ -5042,7 +5041,7 @@ export function deleteUserNote(actingUser: UserProfile, noteId: string): boolean
   }
   state.notes.splice(idx, 1);
   savePlatformState();
-  fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteNote, { noteId }), {
+  fireConvexTableWrite((c) => c.mutation("platformTables.deleteNote", { noteId }), {
     optionalSchema: true,
     label: "deleteNote",
   });
@@ -5135,31 +5134,31 @@ export function purgeUserPlatformData(userId: string): void {
   savePlatformState();
 
   for (const noteId of deletedNoteIds) {
-    fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteNote, { noteId }), {
+    fireConvexTableWrite((c) => c.mutation("platformTables.deleteNote", { noteId }), {
       optionalSchema: true,
       label: "deleteNote",
     });
   }
   for (const videoId of deletedStreamIds) {
-    fireConvexTableWrite((c) => c.mutation(anyApi.platformTables.deleteStreamVideo, { videoId }), {
+    fireConvexTableWrite((c) => c.mutation("platformTables.deleteStreamVideo", { videoId }), {
       optionalSchema: true,
       label: "deleteStreamVideo",
     });
   }
   for (const messageId of deletedCommunityMsgIds) {
     fireConvexTableWrite(
-      (c) => c.mutation(anyApi.platformTables.deleteCommunityMessage, { messageId }),
+      (c) => c.mutation("platformTables.deleteCommunityMessage", { messageId }),
       { optionalSchema: true, label: "deleteCommunityMessage" }
     );
   }
   for (const sessionId of deletedSessionIds) {
     fireConvexTableWrite(
-      (c) => c.mutation(anyApi.platformTables.deleteStudentAiSession, { sessionId }),
+      (c) => c.mutation("platformTables.deleteStudentAiSession", { sessionId }),
       { label: "deleteStudentAiSession" }
     );
   }
   fireConvexTableWrite(
-    (c) => c.mutation(anyApi.platformTables.purgeUserPlatformData, { userId }),
+    (c) => c.mutation("platformTables.purgeUserPlatformData", { userId }),
     { optionalSchema: true, label: "purgeUserPlatformData" }
   );
 }

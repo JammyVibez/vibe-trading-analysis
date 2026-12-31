@@ -53,7 +53,7 @@ portfolioAndPaperRouter.get("/api/portfolio/settings", (_req: Request, res: Resp
   const profile = getCurrentUserProfile();
   const sources = [
     {
-      connection_id: "dpx_convex_wallet",
+      connection_id: "dpx_supabase_wallet",
       source_kind: "paper",
       label: "DPX Personal Signal Wallet",
       enabled: true,

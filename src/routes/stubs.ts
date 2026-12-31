@@ -36,6 +36,14 @@ stubsRouter.put("/api/settings", async (req: Request, res: Response) => {
 stubsRouter.get("/api/connections", (_req: Request, res: Response) => {
   const status = getStorageStatus();
   res.json({
+    supabase: {
+      configured: status.supabaseUrlConfigured,
+      synced: status.supabaseSynced,
+      backend: status.backend,
+      keySource: status.supabaseKeySource,
+      schemaPendingDeploy: status.schemaPendingDeploy,
+      lastError: status.lastSupabaseError,
+    },
     convex: {
       configured: status.convexUrlConfigured,
       synced: status.convexSynced,

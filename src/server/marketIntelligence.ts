@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Type, ThinkingLevel } from "@google/genai";
-import { anyApi } from "convex/server";
 import { runProviderStructuredJson } from "./aiProviders.js";
 import { runLiveIctAnalysis } from "./ictEngine.js";
 import {
@@ -464,7 +463,7 @@ function fireIntelConvexWrite(
 function syncSourceToConvex(src: NewsSourceConfig): void {
   fireIntelConvexWrite(
     (c) =>
-      c.mutation(anyApi.marketIntelligence.upsertNewsSource, {
+      c.mutation("marketIntelligence.upsertNewsSource", {
         sourceId: src.id,
         name: src.name,
         url: src.url,
@@ -485,7 +484,7 @@ function syncSourceToConvex(src: NewsSourceConfig): void {
 function syncArticleToConvex(art: NewsArticleRecord): void {
   fireIntelConvexWrite(
     (c) =>
-      c.mutation(anyApi.marketIntelligence.upsertNewsArticle, {
+      c.mutation("marketIntelligence.upsertNewsArticle", {
         articleId: art.id,
         sourceId: art.sourceId,
         sourceName: art.sourceName,
@@ -510,7 +509,7 @@ function syncArticleToConvex(art: NewsArticleRecord): void {
 function syncCalendarEventToConvex(ev: EconomicCalendarEvent): void {
   fireIntelConvexWrite(
     (c) =>
-      c.mutation(anyApi.marketIntelligence.upsertEconomicCalendarEvent, {
+      c.mutation("marketIntelligence.upsertEconomicCalendarEvent", {
         eventId: ev.id,
         title: ev.title,
         country: ev.country,
@@ -535,7 +534,7 @@ function syncCalendarEventToConvex(ev: EconomicCalendarEvent): void {
 function syncAnalysisToConvex(a: AiEconomicAnalysis): void {
   fireIntelConvexWrite(
     (c) =>
-      c.mutation(anyApi.marketIntelligence.upsertAiEconomicAnalysis, {
+      c.mutation("marketIntelligence.upsertAiEconomicAnalysis", {
         analysisId: a.id,
         eventId: a.eventId,
         eventTitle: a.eventTitle,
@@ -571,7 +570,7 @@ function syncAnalysisToConvex(a: AiEconomicAnalysis): void {
 function syncProposedSignalToConvex(p: ProposedEconomicSignal): void {
   fireIntelConvexWrite(
     (c) =>
-      c.mutation(anyApi.marketIntelligence.upsertProposedEconomicSignal, {
+      c.mutation("marketIntelligence.upsertProposedEconomicSignal", {
         proposalId: p.id,
         analysisId: p.analysisId,
         eventId: p.eventId,
@@ -608,7 +607,7 @@ function syncProposedSignalToConvex(p: ProposedEconomicSignal): void {
 
 function syncAlertPrefToConvex(pref: MarketAlertPreferences): void {
   fireIntelConvexWrite(
-    (c) => c.mutation(anyApi.marketIntelligence.upsertMarketAlertPreference, pref),
+    (c) => c.mutation("marketIntelligence.upsertMarketAlertPreference", pref),
     "upsertMarketAlertPreference"
   );
 }
@@ -616,7 +615,7 @@ function syncAlertPrefToConvex(pref: MarketAlertPreferences): void {
 function syncDeliveryToConvex(rec: AlertDeliveryRecord): void {
   fireIntelConvexWrite(
     (c) =>
-      c.mutation(anyApi.marketIntelligence.createAlertDeliveryRecord, {
+      c.mutation("marketIntelligence.createAlertDeliveryRecord", {
         deliveryId: rec.id,
         triggerKind: rec.triggerKind,
         title: rec.title,
@@ -694,13 +693,13 @@ export async function initMarketIntelligenceStore(): Promise<void> {
     try {
       const [cSources, cArticles, cEvents, cAnalyses, cProposals, cPrefs, cDeliveries] =
         await Promise.all([
-          convexClient.query(anyApi.marketIntelligence.listNewsSources, {}).catch(() => null),
-          convexClient.query(anyApi.marketIntelligence.listNewsArticles, {}).catch(() => null),
-          convexClient.query(anyApi.marketIntelligence.listEconomicCalendarEvents, {}).catch(() => null),
-          convexClient.query(anyApi.marketIntelligence.listAiEconomicAnalyses, {}).catch(() => null),
-          convexClient.query(anyApi.marketIntelligence.listProposedEconomicSignals, {}).catch(() => null),
-          convexClient.query(anyApi.marketIntelligence.listMarketAlertPreferences, {}).catch(() => null),
-          convexClient.query(anyApi.marketIntelligence.listAlertDeliveryRecords, {}).catch(() => null),
+          convexClient.query("marketIntelligence.listNewsSources", {}).catch(() => null),
+          convexClient.query("marketIntelligence.listNewsArticles", {}).catch(() => null),
+          convexClient.query("marketIntelligence.listEconomicCalendarEvents", {}).catch(() => null),
+          convexClient.query("marketIntelligence.listAiEconomicAnalyses", {}).catch(() => null),
+          convexClient.query("marketIntelligence.listProposedEconomicSignals", {}).catch(() => null),
+          convexClient.query("marketIntelligence.listMarketAlertPreferences", {}).catch(() => null),
+          convexClient.query("marketIntelligence.listAlertDeliveryRecords", {}).catch(() => null),
         ]);
 
       if (Array.isArray(cSources) && cSources.length > 0) {

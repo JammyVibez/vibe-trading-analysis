@@ -160,13 +160,17 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
   const ruleCount = memories.filter((m) => m.category === "user_preference").length;
 
   const storageLabel =
-    storageStatus?.backend === "convex"
+    storageStatus?.backend === "supabase"
       ? storageStatus.schemaPendingDeploy
-        ? "Convex Synced (Deploy schema for Notes tables)"
-        : storageStatus.convexWalletReady
-          ? "Convex Cloud + Wallet Synced"
-          : "Convex Synced (Run npx convex dev for wallet table)"
-      : `Durable Disk (${storageStatus?.dataFile || ".vibe-data/state.json"})`;
+        ? "Supabase Connected (Run SQL migration)"
+        : storageStatus.supabaseWalletReady ?? storageStatus.convexWalletReady
+          ? "Supabase Cloud + Wallet Synced"
+          : "Supabase Cloud Synced"
+      : storageStatus?.supabaseUrlConfigured && storageStatus.schemaPendingDeploy
+        ? "Supabase Connected (Pending SQL tables)"
+        : storageStatus?.backend === "convex"
+          ? "Convex Cloud Synced"
+          : `Durable Disk (${storageStatus?.dataFile || ".vibe-data/state.json"})`;
 
   return (
     <div className="space-y-6">

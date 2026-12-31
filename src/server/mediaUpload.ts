@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { anyApi } from "convex/server";
 import { getPlatformConvexSync } from "./journalStore.js";
+import {
+  removeMediaFromSupabaseStorage,
+  uploadMediaToSupabaseStorage,
+} from "./supabaseClient.js";
 
 const ALLOWED_IMAGE_MIME = new Map<string, string>([
   ["image/jpeg", "jpg"],
@@ -210,31 +213,27 @@ export async function saveUploadedMediaFromDevice(params: {
   const { convexClient } = getPlatformConvexSync();
   if (convexClient) {
     try {
-      const uploadUrl = (await convexClient.mutation(anyApi.platformTables.generateUploadUrl, {})) as string;
-      if (uploadUrl) {
-        const upRes = await fetch(uploadUrl, {
-          method: "POST",
-          headers: { "Content-Type": normalizedMime },
-          body: new Uint8Array(buf),
-          signal: AbortSignal.timeout(25_000),
-        });
-        if (upRes.ok) {
-          const { storageId } = (await upRes.json()) as { storageId?: string };
-          if (storageId) {
-            const registered = (await convexClient.mutation(anyApi.platformTables.registerMediaAsset, {
-              assetId,
-              uploaderId: params.uploaderId,
-              mimeType: normalizedMime,
-              fileName: params.fileName?.slice(0, 120) || storedName,
-              sizeBytes: buf.length,
-              storageId,
-              createdAt,
-            })) as { publicUrl?: string };
-            if (registered?.publicUrl) {
-              publicUrl = registered.publicUrl;
-            }
-          }
-        }
+      const uploaded = await uploadMediaToSupabaseStorage({
+        fileName: storedName,
+        mimeType: normalizedMime,
+        buffer: buf,
+      });
+      if (uploaded?.publicUrl) {
+        publicUrl = uploaded.publicUrl;
+        await convexClient
+          .mutation("platformTables.registerMediaAsset", {
+            assetId,
+            uploaderId: params.uploaderId,
+            mimeType: normalizedMime,
+            fileName: params.fileName?.slice(0, 120) || storedName,
+            sizeBytes: buf.length,
+            storageId: uploaded.storagePath,
+            publicUrl,
+            createdAt,
+          })
+          .catch(() => {
+            // Storage upload succeeded even if SQL migration is pending
+          });
       }
     } catch {
       // keep local /api/media/ path fallback
@@ -300,11 +299,11 @@ export async function listAllMediaAssets(): Promise<AdminMediaAssetRecord[]> {
     // non-fatal
   }
 
-  // 2. Merge Convex mediaAssets if available
+  // 2. Merge Supabase media_assets if available
   const { convexClient } = getPlatformConvexSync();
   if (convexClient) {
     try {
-      const rows = (await convexClient.query(anyApi.platformTables.listMediaAssets, {})) as Array<{
+      const rows = (await convexClient.query("platformTables.listMediaAssets", {})) as Array<{
         assetId: string;
         uploaderId: string;
         mimeType: string;
@@ -364,7 +363,9 @@ export async function deleteMediaAssetById(assetIdOrFile: string): Promise<boole
   const { convexClient } = getPlatformConvexSync();
   if (convexClient) {
     try {
-      const ok = (await convexClient.mutation(anyApi.platformTables.deleteMediaAsset, {
+      const removedFromStorage = await removeMediaFromSupabaseStorage(assetIdOrFile);
+      if (removedFromStorage) removed = true;
+      const ok = (await convexClient.mutation("platformTables.deleteMediaAsset", {
         assetId: cleanId,
       })) as boolean;
       if (ok) removed = true;

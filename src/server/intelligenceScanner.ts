@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Type } from "@google/genai";
-import { anyApi } from "convex/server";
 import {
   SCORING_METHODOLOGY,
   type AnalysisDecisionStatus,
@@ -409,7 +408,7 @@ function syncRunToConvex(run: IntelligenceScanRun) {
   const resultsJson = JSON.stringify(compactItems).slice(0, 750_000);
   const heatmapJson = JSON.stringify(run.heatmap).slice(0, 120_000);
   dispatchConvex(() =>
-    convexClient.mutation(anyApi.platformTables.upsertIntelligenceScanRun, {
+    convexClient.mutation("platformTables.upsertIntelligenceScanRun", {
       scanId: run.id,
       triggerKind: run.triggerKind,
       marketsJson: JSON.stringify(run.markets),
@@ -433,7 +432,7 @@ function syncConfigToConvex(cfg: IntelligenceScannerConfig, userId?: string) {
   const { convexClient } = getPlatformConvexSync();
   if (!convexClient) return;
   dispatchConvex(() =>
-    convexClient.mutation(anyApi.platformTables.upsertIntelligenceScannerConfig, {
+    convexClient.mutation("platformTables.upsertIntelligenceScannerConfig", {
       configId: "global_default",
       autoScanEnabled: cfg.autoScanEnabled,
       intervalMinutes: cfg.intervalMinutes,
@@ -453,7 +452,7 @@ function syncDecisionToConvex(dec: IntelligenceAdminDecision) {
   const { convexClient } = getPlatformConvexSync();
   if (!convexClient) return;
   dispatchConvex(() =>
-    convexClient.mutation(anyApi.platformTables.insertIntelligenceAdminDecision, {
+    convexClient.mutation("platformTables.insertIntelligenceAdminDecision", {
       decisionId: dec.id,
       scanId: dec.scanId,
       symbol: dec.symbol,

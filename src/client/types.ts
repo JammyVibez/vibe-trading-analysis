@@ -811,12 +811,17 @@ export interface TradingMemory {
 }
 
 export interface MemoryStorageStatus {
-  backend: "convex" | "local-durable-disk";
+  backend: "supabase" | "convex" | "local-durable-disk";
+  supabaseUrlConfigured?: boolean;
+  supabaseSynced?: boolean;
+  supabaseWalletReady?: boolean;
+  supabaseKeySource?: "service_role" | "secret" | "none";
   convexUrlConfigured: boolean;
   convexSynced: boolean;
   convexWalletReady?: boolean;
   schemaPendingDeploy?: boolean;
   dataFile?: string;
+  lastSupabaseError?: string | null;
   lastConvexError: string | null;
   sessionCount: number;
   journalCount: number;

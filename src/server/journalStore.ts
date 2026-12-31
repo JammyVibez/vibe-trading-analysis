@@ -3,8 +3,12 @@ import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
-import { ConvexHttpClient } from "convex/browser";
-import { anyApi } from "convex/server";
+import {
+  createSupabaseBackendClient,
+  getSupabaseConfig,
+  isMissingSupabaseTableError,
+  type SupabaseBackendClient,
+} from "./supabaseClient.js";
 import {
   ALL_USER_ROLES,
   canAccessPremiumContent,
@@ -467,6 +471,8 @@ function getSigningSeedFromEnv(): string {
     process.env.AUTH_TOKEN_SECRET ||
     process.env.VIBE_TRADING_API_KEY ||
     process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
     process.env.CONVEX_URL ||
     process.env.VITE_CONVEX_URL ||
     ""
@@ -515,17 +521,15 @@ const aiProviderRouting: AiProviderRoutingConfig = {
   updatedAt: "",
 };
 
-const CONVEX_URL = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || "").trim();
-let convexClient: ConvexHttpClient | null = CONVEX_URL ? new ConvexHttpClient(CONVEX_URL) : null;
+let convexClient: SupabaseBackendClient | null = createSupabaseBackendClient();
 let convexSynced = false;
 let convexWalletReady = false;
 let convexSchemaPendingDeploy = false;
 let lastConvexError: string | null = null;
 
-function ensureConvexClient(): ConvexHttpClient | null {
+function ensureConvexClient(): SupabaseBackendClient | null {
   if (convexClient) return convexClient;
-  const url = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || "").trim();
-  if (url) convexClient = new ConvexHttpClient(url);
+  convexClient = createSupabaseBackendClient();
   return convexClient;
 }
 
@@ -1125,7 +1129,7 @@ export function decodeAiProviderRoutingCookieValue(rawCookie: string | undefined
 
 function syncAiProviderRoutingToConvex(config: AiProviderRoutingConfig): void {
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.upsertAiRoutingConfig, {
+    convexClient!.mutation("tradingMemory.upsertAiRoutingConfig", {
       priorityOrder: [...config.priorityOrder],
       enabledProvidersJson: JSON.stringify(config.enabledProviders),
       modelOverridesJson: JSON.stringify(config.modelOverrides),
@@ -1349,7 +1353,7 @@ function saveLocalState(): void {
 function syncDeletedUsersTombstonesToConvex(): void {
   fireConvexWrite(
     () =>
-      convexClient!.mutation(anyApi.tradingMemory.upsertPlatformSnapshot, {
+      convexClient!.mutation("tradingMemory.upsertPlatformSnapshot", {
         snapshotKey: "deleted_users",
         payloadJson: JSON.stringify({
           ids: Array.from(deletedUserIds).slice(-1000),
@@ -1384,6 +1388,7 @@ export function runWithConvexWriteBatch<T>(fn: () => T): T {
 }
 
 export function isMissingConvexFunctionError(err: unknown): boolean {
+  if (isMissingSupabaseTableError(err)) return true;
   const msg = err instanceof Error ? err.message : String(err);
   return (
     /could not find public function|function .* does not exist/i.test(msg) ||
@@ -1413,10 +1418,10 @@ function fireConvexWrite(op: () => Promise<unknown>, opts?: ConvexWriteOptions):
     .catch((err) => {
       const errObj = err instanceof Error ? err : new Error(String(err));
       const msg = errObj.message;
-      if (entry.optionalSchema && isMissingConvexFunctionError(errObj)) {
+      if (isMissingSupabaseTableError(errObj) || (entry.optionalSchema && isMissingConvexFunctionError(errObj))) {
         if (!convexSchemaPendingDeploy) {
           console.warn(
-            `[Convex] Optional table function pending 'npx convex deploy' (${entry.label || "notes/spaceReads"}): ${msg}`
+            `[Supabase] Tables pending SQL migration — run supabase/migrations/20261230_init_dpx_schema.sql in Supabase SQL Editor (${entry.label || "migration pending"}).`
           );
         }
         convexSchemaPendingDeploy = true;
@@ -1424,7 +1429,7 @@ function fireConvexWrite(op: () => Promise<unknown>, opts?: ConvexWriteOptions):
       }
       entry.error = errObj;
       lastConvexError = msg;
-      console.error(`[Convex] Mutation error${entry.label ? ` (${entry.label})` : ""}:`, msg);
+      console.error(`[Supabase] Write error${entry.label ? ` (${entry.label})` : ""}:`, msg);
     })
     .finally(() => {
       pendingConvexWrites.delete(entry);
@@ -1451,7 +1456,7 @@ export async function flushConvexWrites(timeoutMs = 4000): Promise<void> {
 function syncUserToConvex(user: StoredUserRecord): void {
   fireConvexWrite(
     () =>
-      convexClient!.mutation(anyApi.tradingMemory.upsertUser, {
+      convexClient!.mutation("tradingMemory.upsertUser", {
         userId: user.id,
         email: user.email,
         passwordHash: user.passwordHash,
@@ -1510,8 +1515,7 @@ function syncUserToConvex(user: StoredUserRecord): void {
 
 export async function initMemoryStore(): Promise<void> {
   if (!convexClient) {
-    const url = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || "").trim();
-    if (url) convexClient = new ConvexHttpClient(url);
+    convexClient = createSupabaseBackendClient();
   }
   if (!convexClient) return;
 
@@ -1525,19 +1529,19 @@ export async function initMemoryStore(): Promise<void> {
       remoteMemories,
     ] = await Promise.all([
       convexClient
-        .query(anyApi.tradingMemory.getPlatformSnapshot, { snapshotKey: "deleted_users" })
+        .query("tradingMemory.getPlatformSnapshot", { snapshotKey: "deleted_users" })
         .catch(() => null) as Promise<{ payloadJson?: string } | null>,
-      convexClient.query(anyApi.tradingMemory.listUsers, {}).catch(() => []) as Promise<
+      convexClient.query("tradingMemory.listUsers", {}).catch(() => []) as Promise<
         StoredUserRecord[]
       >,
-      convexClient.query(anyApi.tradingMemory.listAuthSessions, {}).catch(() => []) as Promise<
+      convexClient.query("tradingMemory.listAuthSessions", {}).catch(() => []) as Promise<
         AuthSessionRecord[]
       >,
-      convexClient.query(anyApi.tradingMemory.listSessionsWithTurns, {}) as Promise<
+      convexClient.query("tradingMemory.listSessionsWithTurns", {}) as Promise<
         AgentSession[]
       >,
-      convexClient.query(anyApi.tradingMemory.listJournalEntries, {}) as Promise<JournalEntry[]>,
-      convexClient.query(anyApi.tradingMemory.listMemories, {}) as Promise<TradingMemory[]>,
+      convexClient.query("tradingMemory.listJournalEntries", {}) as Promise<JournalEntry[]>,
+      convexClient.query("tradingMemory.listMemories", {}) as Promise<TradingMemory[]>,
     ]);
 
     if (deletedUsersSnapshot?.payloadJson) {
@@ -1583,7 +1587,7 @@ export async function initMemoryStore(): Promise<void> {
           if (deletedUserIds.has(u.id)) {
             fireConvexWrite(
               () =>
-                convexClient!.mutation(anyApi.tradingMemory.deleteUserAccount, {
+                convexClient!.mutation("tradingMemory.deleteUserAccount", {
                   userId: u.id,
                 }),
               { optionalSchema: true, label: "cleanupDeletedRemoteUser" }
@@ -1598,7 +1602,7 @@ export async function initMemoryStore(): Promise<void> {
       ensureInitialAdminAssigned(true);
     }
     const remoteFollows = (await convexClient
-      .query(anyApi.platformTables.listFollows, {})
+      .query("platformTables.listFollows", {})
       .catch(() => [])) as Array<{ followerId?: string; followingId?: string }>;
     if (Array.isArray(remoteFollows)) {
       for (const rel of remoteFollows) {
@@ -1676,7 +1680,7 @@ export async function initMemoryStore(): Promise<void> {
 
     try {
       const walletBundle = (await convexClient.query(
-        anyApi.tradingMemory.listAllWalletsAndTransactions,
+        "tradingMemory.listAllWalletsAndTransactions",
         {}
       )) as { wallets?: any[]; transactions?: any[] };
       convexWalletReady = true;
@@ -1728,16 +1732,16 @@ export async function initMemoryStore(): Promise<void> {
     try {
       const [remoteReports, remoteResets, remoteNotifications, remoteAlertPrefs] = await Promise.all([
         convexClient
-          .query(anyApi.tradingMemory.listAnalysisReports, {})
+          .query("tradingMemory.listAnalysisReports", {})
           .catch(() => []) as Promise<HistoricalAnalysisReport[]>,
         convexClient
-          .query(anyApi.tradingMemory.listPasswordResets, {})
+          .query("tradingMemory.listPasswordResets", {})
           .catch(() => []) as Promise<PasswordResetRecord[]>,
         convexClient
-          .query(anyApi.tradingMemory.listNotifications, {})
+          .query("tradingMemory.listNotifications", {})
           .catch(() => []) as Promise<TradeNotification[]>,
         convexClient
-          .query(anyApi.tradingMemory.listAlertPreferences, {})
+          .query("tradingMemory.listAlertPreferences", {})
           .catch(() => []) as Promise<AutoAlertPreferences[]>,
       ]);
       if (Array.isArray(remoteReports) && remoteReports.length > 0) {
@@ -1807,7 +1811,7 @@ export async function initMemoryStore(): Promise<void> {
 
     try {
       const remoteRouting = (await convexClient
-        .query(anyApi.tradingMemory.getAiRoutingConfig, {})
+        .query("tradingMemory.getAiRoutingConfig", {})
         .catch(() => null)) as {
         priorityOrder?: string[];
         enabledProvidersJson?: string;
@@ -1835,14 +1839,21 @@ export async function initMemoryStore(): Promise<void> {
     }
 
     convexSynced = true;
+    convexSchemaPendingDeploy = false;
     lastConvexError = null;
     saveLocalState();
     console.log(
-      `[Convex] Synced ${usersById.size} users, ${workspacesByUser.size} workspaces (wallet ready: ${convexWalletReady})`
+      `[Supabase] Synced ${usersById.size} users, ${workspacesByUser.size} workspaces (wallet ready: ${convexWalletReady})`
     );
   } catch (err) {
+    if (isMissingSupabaseTableError(err)) {
+      convexSchemaPendingDeploy = true;
+      lastConvexError = "Tables not created yet — run supabase/migrations/20261230_init_dpx_schema.sql in Supabase SQL Editor.";
+      console.warn(`[Supabase] ${lastConvexError}`);
+      return;
+    }
     lastConvexError = err instanceof Error ? err.message : String(err);
-    console.warn("[Convex] Falling back to durable workspace store:", lastConvexError);
+    console.warn("[Supabase] Falling back to durable workspace store:", lastConvexError);
   }
 }
 
@@ -2077,7 +2088,7 @@ export function registerUser(params: {
   saveLocalState();
   syncUserToConvex(userRec);
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+    convexClient!.mutation("tradingMemory.createAuthSession", {
       tokenId,
       userId,
       createdAt: now,
@@ -2086,7 +2097,7 @@ export function registerUser(params: {
   );
   for (const s of ws.sessions.values()) {
     fireConvexWrite(() =>
-      convexClient!.mutation(anyApi.tradingMemory.createSession, {
+      convexClient!.mutation("tradingMemory.createSession", {
         sessionId: s.id,
         userId,
         title: s.title,
@@ -2134,7 +2145,7 @@ export function loginUser(params: {
   saveLocalState();
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+    convexClient!.mutation("tradingMemory.createAuthSession", {
       tokenId,
       userId: rec.id,
       createdAt: now,
@@ -2276,7 +2287,7 @@ export function loginOrRegisterGoogleUser(params: {
     syncUserToConvex(rec);
     for (const s of ws.sessions.values()) {
       fireConvexWrite(() =>
-        convexClient!.mutation(anyApi.tradingMemory.createSession, {
+        convexClient!.mutation("tradingMemory.createSession", {
           sessionId: s.id,
           userId,
           title: s.title,
@@ -2293,7 +2304,7 @@ export function loginOrRegisterGoogleUser(params: {
   saveLocalState();
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+    convexClient!.mutation("tradingMemory.createAuthSession", {
       tokenId,
       userId: rec.id,
       createdAt: now,
@@ -2405,7 +2416,7 @@ export function logoutAuthToken(rawToken: string): void {
   authSessions.delete(tokenId);
   saveLocalState();
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.deleteAuthSession, { tokenId })
+    convexClient!.mutation("tradingMemory.deleteAuthSession", { tokenId })
   );
 }
 
@@ -2639,7 +2650,7 @@ export function completeUserOnboarding(
     authSessions.set(tokenId, { tokenId, userId: rec.id, createdAt: now, expiresAt });
     saveLocalState();
     fireConvexWrite(() =>
-      convexClient!.mutation(anyApi.tradingMemory.createAuthSession, {
+      convexClient!.mutation("tradingMemory.createAuthSession", {
         tokenId,
         userId: rec.id,
         createdAt: now,
@@ -2728,7 +2739,7 @@ export async function requestPasswordReset(params: {
   saveLocalState();
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.createPasswordReset, {
+    convexClient!.mutation("tradingMemory.createPasswordReset", {
       resetId,
       userId: rec.id,
       email,
@@ -2823,7 +2834,7 @@ export function resetPasswordWithToken(params: {
     if (sess.userId === user.id) {
       authSessions.delete(tid);
       fireConvexWrite(() =>
-        convexClient!.mutation(anyApi.tradingMemory.deleteAuthSession, { tokenId: tid })
+        convexClient!.mutation("tradingMemory.deleteAuthSession", { tokenId: tid })
       );
     }
   }
@@ -2831,7 +2842,7 @@ export function resetPasswordWithToken(params: {
   saveLocalState();
   syncUserToConvex(user);
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.markPasswordResetUsed, {
+    convexClient!.mutation("tradingMemory.markPasswordResetUsed", {
       tokenHash,
       usedAt: now,
     })
@@ -2841,21 +2852,27 @@ export function resetPasswordWithToken(params: {
 }
 
 export function getStorageStatus() {
-  const configured = Boolean(CONVEX_URL || process.env.CONVEX_URL || process.env.VITE_CONVEX_URL);
+  const sb = getSupabaseConfig();
   const ws = getWorkspace();
   return {
-    backend: configured && convexSynced ? ("convex" as const) : ("local-durable-disk" as const),
-    convexUrlConfigured: configured,
+    backend: sb.configured && convexSynced ? ("supabase" as const) : ("local-durable-disk" as const),
+    supabaseUrlConfigured: sb.configured,
+    supabaseSynced: convexSynced,
+    supabaseWalletReady: convexWalletReady,
+    supabaseKeySource: sb.keySource,
+    convexUrlConfigured: sb.configured,
     convexSynced,
     convexWalletReady,
     schemaPendingDeploy: convexSchemaPendingDeploy,
     dataFile: ".vibe-data/state.json",
+    lastSupabaseError: lastConvexError,
     lastConvexError,
     sessionCount: ws.sessions.size,
     journalCount: ws.journalEntries.length,
     memoryCount: ws.memories.length,
     reportCount: ws.analysisReports.length,
     integrations: {
+      supabase: sb.configured,
       oanda: Boolean((process.env.OANDA_API_KEY || "").trim()),
       finnhub: Boolean((process.env.FINNHUB_API_KEY || "").trim()),
       twelvedata: Boolean((process.env.TWELVEDATA_API_KEY || "").trim()),
@@ -3039,7 +3056,7 @@ export function saveAnalysisReport(
   const compactImage =
     report.imageDataUrl && report.imageDataUrl.length <= 120_000 ? report.imageDataUrl : undefined;
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.saveAnalysisReport, {
+    convexClient!.mutation("tradingMemory.saveAnalysisReport", {
       reportId: report.id,
       userId: uid,
       createdAt: report.createdAt,
@@ -3067,7 +3084,7 @@ export function deleteAnalysisReport(id: string): boolean {
   ws.analysisReports.splice(idx, 1);
   saveLocalState();
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.deleteAnalysisReport, { reportId: id })
+    convexClient!.mutation("tradingMemory.deleteAnalysisReport", { reportId: id })
   );
   return true;
 }
@@ -3098,7 +3115,7 @@ export function createAgentSession(title?: string): AgentSession {
   saveLocalState();
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.createSession, {
+    convexClient!.mutation("tradingMemory.createSession", {
       sessionId: s.id,
       userId: uid,
       title: s.title,
@@ -3147,7 +3164,7 @@ export function appendSessionTurn(sessionId: string, turn: ChatTurn, maybeTitle?
     : undefined;
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.appendTurn, {
+    convexClient!.mutation("tradingMemory.appendTurn", {
       sessionId: s!.id,
       userId: uid,
       maybeTitle,
@@ -3180,7 +3197,7 @@ export function renameAgentSession(sessionId: string, title: string): AgentSessi
   s.updatedAt = new Date().toISOString();
   saveLocalState();
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.renameSession, {
+    convexClient!.mutation("tradingMemory.renameSession", {
       sessionId,
       title: clean,
     })
@@ -3207,7 +3224,7 @@ export function deleteAgentSession(sessionId: string): boolean {
   }
   saveLocalState();
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.deleteSession, {
+    convexClient!.mutation("tradingMemory.deleteSession", {
       sessionId,
     })
   );
@@ -3231,7 +3248,7 @@ export function addJournalEntry(input: Omit<JournalEntry, "id" | "createdAt">): 
   saveLocalState();
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.addJournalEntry, {
+    convexClient!.mutation("tradingMemory.addJournalEntry", {
       entryId: entry.id,
       userId: uid,
       createdAt: entry.createdAt,
@@ -3269,7 +3286,7 @@ export function updateJournalEntry(
   saveLocalState();
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.updateJournalEntry, {
+    convexClient!.mutation("tradingMemory.updateJournalEntry", {
       entryId: id,
       outcome: patch.outcome,
       pnlPct: patch.pnlPct,
@@ -3287,7 +3304,7 @@ export function deleteJournalEntry(id: string): boolean {
   ws.journalEntries.splice(idx, 1);
   saveLocalState();
 
-  fireConvexWrite(() => convexClient!.mutation(anyApi.tradingMemory.deleteJournalEntry, { entryId: id }));
+  fireConvexWrite(() => convexClient!.mutation("tradingMemory.deleteJournalEntry", { entryId: id }));
   return true;
 }
 
@@ -3334,7 +3351,7 @@ function mapSourceForConvex(
 
 function syncWalletToConvex(userId: string, walletState: InternalWalletState, tx?: PaperWalletTransaction): void {
   fireConvexWrite(async () => {
-    await convexClient!.mutation(anyApi.tradingMemory.upsertWalletState, {
+    await convexClient!.mutation("tradingMemory.upsertWalletState", {
       walletId: walletState.walletId,
       userId,
       startingBalance: walletState.startingBalance,
@@ -3347,7 +3364,7 @@ function syncWalletToConvex(userId: string, walletState: InternalWalletState, tx
       updatedAt: walletState.updatedAt,
     });
     if (tx) {
-      await convexClient!.mutation(anyApi.tradingMemory.addWalletTransaction, {
+      await convexClient!.mutation("tradingMemory.addWalletTransaction", {
         txId: tx.id,
         userId,
         createdAt: tx.createdAt,
@@ -3783,7 +3800,7 @@ export function addMemory(input: Omit<TradingMemory, "id" | "createdAt">): Tradi
   saveLocalState();
 
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.addMemory, {
+    convexClient!.mutation("tradingMemory.addMemory", {
       memoryId: mem.id,
       userId: uid,
       createdAt: mem.createdAt,
@@ -3809,7 +3826,7 @@ export function deleteMemory(id: string): boolean {
   ws.memories.splice(idx, 1);
   saveLocalState();
 
-  fireConvexWrite(() => convexClient!.mutation(anyApi.tradingMemory.deleteMemory, { memoryId: id }));
+  fireConvexWrite(() => convexClient!.mutation("tradingMemory.deleteMemory", { memoryId: id }));
   return true;
 }
 
@@ -4146,7 +4163,7 @@ export function addNotification(
         isRead: notif.isRead,
       };
       try {
-        await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+        await convexClient!.mutation("tradingMemory.createNotification", {
           ...baseArgs,
           kind: convexKind,
           adminOnlyRadar: notif.adminOnlyRadar,
@@ -4159,14 +4176,14 @@ export function addNotification(
       } catch (err) {
         if (!isMissingConvexFunctionError(err)) throw err;
         try {
-          await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+          await convexClient!.mutation("tradingMemory.createNotification", {
             ...baseArgs,
             kind: convexKind,
             adminOnlyRadar: notif.adminOnlyRadar,
           });
         } catch (err2) {
           if (!isMissingConvexFunctionError(err2)) throw err2;
-          await convexClient!.mutation(anyApi.tradingMemory.createNotification, {
+          await convexClient!.mutation("tradingMemory.createNotification", {
             ...baseArgs,
             kind: legacyKind,
           });
@@ -4254,7 +4271,7 @@ export function markNotificationRead(id: string, isRead = true): boolean {
   saveLocalState();
   fireConvexWrite(
     () =>
-      convexClient!.mutation(anyApi.tradingMemory.markNotificationRead, {
+      convexClient!.mutation("tradingMemory.markNotificationRead", {
         notificationId: id,
         isRead,
       }),
@@ -4271,7 +4288,7 @@ export function markAllNotificationsRead(): void {
   }
   saveLocalState();
   fireConvexWrite(
-    () => convexClient!.mutation(anyApi.tradingMemory.markAllNotificationsRead, { userId: uid }),
+    () => convexClient!.mutation("tradingMemory.markAllNotificationsRead", { userId: uid }),
     { optionalSchema: true, label: "markAllNotificationsRead" }
   );
 }
@@ -4283,7 +4300,7 @@ export function deleteNotification(id: string): boolean {
   ws.notifications.splice(idx, 1);
   saveLocalState();
   fireConvexWrite(
-    () => convexClient!.mutation(anyApi.tradingMemory.deleteNotification, { notificationId: id }),
+    () => convexClient!.mutation("tradingMemory.deleteNotification", { notificationId: id }),
     { optionalSchema: true, label: "deleteNotification" }
   );
   return true;
@@ -4295,7 +4312,7 @@ export function clearNotifications(): void {
   ws.notifications.splice(0, ws.notifications.length);
   saveLocalState();
   fireConvexWrite(
-    () => convexClient!.mutation(anyApi.tradingMemory.clearUserNotifications, { userId: uid }),
+    () => convexClient!.mutation("tradingMemory.clearUserNotifications", { userId: uid }),
     { optionalSchema: true, label: "clearUserNotifications" }
   );
 }
@@ -4352,7 +4369,7 @@ export function updateAlertPreferences(
 
   saveLocalState();
   fireConvexWrite(() =>
-    convexClient!.mutation(anyApi.tradingMemory.upsertAlertPreferences, {
+    convexClient!.mutation("tradingMemory.upsertAlertPreferences", {
       userId: uid,
       enabled: prefs.enabled,
       intervalMinutes: prefs.intervalMinutes,
@@ -4377,7 +4394,7 @@ function getRealUsers(): StoredUserRecord[] {
 
 export function getPlatformConvexSync(): {
   dataDir: string;
-  convexClient: ConvexHttpClient | null;
+  convexClient: SupabaseBackendClient | null;
   fireConvexWrite: (op: () => Promise<unknown>, opts?: ConvexWriteOptions) => void;
 } {
   return {
@@ -4473,7 +4490,7 @@ export function toggleFollowUser(
   syncUserToConvex(rec);
   if (convexClient) {
     fireConvexWrite(() =>
-      convexClient!.mutation(anyApi.platformTables.setUserFollow, {
+      convexClient!.mutation("platformTables.setUserFollow", {
         followerId: userId,
         followingId: targetUserId,
         following: !exists,
@@ -4966,7 +4983,7 @@ function revokeAllSessionsForUser(userId: string): void {
       revokedTokenIds.add(tokenId);
       authSessions.delete(tokenId);
       fireConvexWrite(() =>
-        convexClient!.mutation(anyApi.tradingMemory.deleteAuthSession, { tokenId })
+        convexClient!.mutation("tradingMemory.deleteAuthSession", { tokenId })
       );
     }
   }
@@ -5137,11 +5154,11 @@ function purgeLocalAndRemoteUserRecord(target: StoredUserRecord): void {
   }
 
   fireConvexWrite(
-    () => convexClient!.mutation(anyApi.tradingMemory.deleteUserAccount, { userId: target.id }),
+    () => convexClient!.mutation("tradingMemory.deleteUserAccount", { userId: target.id }),
     { optionalSchema: true, label: "deleteUserAccount" }
   );
   fireConvexWrite(
-    () => convexClient!.mutation(anyApi.platformTables.purgeUserPlatformData, { userId: target.id }),
+    () => convexClient!.mutation("platformTables.purgeUserPlatformData", { userId: target.id }),
     { optionalSchema: true, label: "purgeUserPlatformData" }
   );
 }
