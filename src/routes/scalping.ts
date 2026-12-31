@@ -21,6 +21,7 @@ import {
   runStrategyBacktestForUser,
 } from "../server/strategies/strategyService.js";
 import { measureStrategyReadiness } from "../server/strategies/strategyReadiness.js";
+import { currentPairsSignals } from "../server/strategies/pairsSignals.js";
 
 export const scalpingRouter = Router();
 
@@ -177,6 +178,22 @@ scalpingRouter.get("/api/scalping/strategies/readiness", requireStaffScalpingEng
     });
   } catch (err) {
     res.status(502).json({ detail: err instanceof Error ? err.message : "Readiness measurement failed" });
+  }
+});
+
+scalpingRouter.get("/api/scalping/strategies/pairs-signals", requirePremiumScalpSignals, async (req: Request, res: Response) => {
+  try {
+    const timeframe = typeof req.query.timeframe === "string" ? req.query.timeframe : "1h";
+    const reports = await currentPairsSignals({ timeframe });
+    const live = reports.filter((r) => r.plan?.publishable);
+    res.json({
+      timeframe,
+      liveSignals: live.length,
+      riskMultiplier: live[0]?.plan?.riskMultiplier ?? 0,
+      reports,
+    });
+  } catch (err) {
+    res.status(502).json({ detail: err instanceof Error ? err.message : "Pairs scan failed" });
   }
 });
 

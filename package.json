@@ -11,7 +11,7 @@
     "start": "node server.ts",
     "lint": "eslint src server.ts",
     "analyze:chart": "node scripts/dpx_chart_analyzer.mjs",
-    "test": "DPX_DATA_DIR=/tmp/dpx-test-data DPX_DISABLE_REMOTE=1 tsx --test src/server/*.test.ts src/shared/*.test.ts",
+    "test": "DPX_DATA_DIR=/tmp/dpx-test-data DPX_DISABLE_REMOTE=1 tsx --test src/server/*.test.ts src/server/**/*.test.ts src/shared/*.test.ts",
     "seed:academy": "tsx scripts/seedAcademy.ts"
   },
   "dependencies": {
