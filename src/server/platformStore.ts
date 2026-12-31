@@ -1779,6 +1779,23 @@ export function listPublishedSignalsForUser(
     .map((s) => sanitizeSignalForUser(s, hasPremium));
 }
 
+/**
+ * Directions of signals still live on an instrument. Used to refuse a new
+ * setup that would hedge against an existing call on the same symbol.
+ */
+export function listActiveSignalDirections(symbol: string): ("BUY" | "SELL")[] {
+  loadPlatformFromDisk();
+  const key = String(symbol ?? "").trim().toUpperCase();
+  if (!key) return [];
+  const terminal = new Set(["TP_HIT", "SL_HIT", "INVALIDATED", "CLOSED", "EXPIRED"]);
+  return state.signals
+    .filter((s) => String(s.symbol ?? "").trim().toUpperCase() === key)
+    .filter((s) => s.status === "published" || s.status === "approved")
+    .filter((s) => !terminal.has(String(s.outcomeStatus ?? "")))
+    .map((s) => s.direction)
+    .filter((d): d is "BUY" | "SELL" => d === "BUY" || d === "SELL");
+}
+
 export function getPublishedSignalDetailForUser(
   user: UserProfile | null,
   signalId: string

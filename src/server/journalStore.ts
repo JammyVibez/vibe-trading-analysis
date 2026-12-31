@@ -18,6 +18,7 @@ import {
   isSeniorAdminRole,
   isStaffRole,
   normalizeUserRole,
+  resolveRoleForEmail,
   type UserRole,
 } from "./rbac.js";
 import type { SignalCategory } from "../shared/cryptoSignalFormat.js";
@@ -2031,7 +2032,10 @@ export function registerUser(params: {
   const handle = `${rawHandle || "learner"}${Math.floor(100 + Math.random() * 899)}`;
   const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
   const isFirstUser = getRealUsers().length === 0;
-  const assignedRole: UserRole = isFirstUser ? "super_admin" : "free_student";
+  const assignedRole: UserRole = resolveRoleForEmail(
+    email,
+    isFirstUser ? "super_admin" : "free_student"
+  );
 
   const userRec: StoredUserRecord = {
     id: userId,
@@ -2141,6 +2145,12 @@ export function loginUser(params: {
   }
 
   const now = new Date().toISOString();
+  const reconciledRole = resolveRoleForEmail(rec.email, rec.role);
+  if (reconciledRole !== rec.role) {
+    rec.role = reconciledRole;
+    rec.updatedAt = now;
+    syncUserToConvex(rec);
+  }
   const tokenId = buildSessionTokenId(rec);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   authSessions.set(tokenId, { tokenId, userId: rec.id, createdAt: now, expiresAt });
@@ -2226,6 +2236,7 @@ export function loginOrRegisterGoogleUser(params: {
     if (!rec.displayName && params.displayName) rec.displayName = params.displayName;
     rec.authProvider = rec.passwordHash ? "both" : "google";
     rec.hasPassword = Boolean(rec.passwordHash);
+    rec.role = resolveRoleForEmail(rec.email, rec.role);
     rec.updatedAt = now;
     syncUserToConvex(rec);
   } else {
@@ -2239,7 +2250,10 @@ export function loginOrRegisterGoogleUser(params: {
     const handle = `${rawHandle || "learner"}${Math.floor(100 + Math.random() * 899)}`;
     const avatarColor = AVATAR_PALETTE[usersById.size % AVATAR_PALETTE.length];
     const isFirstUser = getRealUsers().length === 0;
-    const assignedRole: UserRole = isFirstUser ? "super_admin" : "free_student";
+    const assignedRole: UserRole = resolveRoleForEmail(
+      email,
+      isFirstUser ? "super_admin" : "free_student"
+    );
 
     rec = {
       id: userId,

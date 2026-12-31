@@ -23,6 +23,7 @@ import {
   UserProfile,
   verifyEmailCode,
 } from "../server/journalStore.js";
+import { gateAdminSignalPublication } from "../server/adminSignalGate.js";
 import { learnFromClosedSignalOutcome } from "../server/mistakeLearning.js";
 import { assessAllActiveAdminPositions } from "../server/tradePositionMonitor.js";
 import {
@@ -1337,7 +1338,26 @@ platformRouter.post("/api/admin/signals", async (req: Request, res: Response) =>
   try {
     const staff = requireStaff(res);
     if (!staff) return;
-    const signal = createOrDraftAdminSignal(staff, req.body ?? {});
+    const body = req.body ?? {};
+    const publishing =
+      String(body.status ?? "").trim().toLowerCase() === "published" ||
+      String(body.workflowState ?? "").trim().toUpperCase() === "PUBLISHED";
+    if (publishing) {
+      const gate = await gateAdminSignalPublication({
+        symbol: String(body.symbol ?? ""),
+        direction: body.direction === "SELL" ? "SELL" : body.direction === "BUY" ? "BUY" : "NO TRADE",
+        entryZone: body.entryZone ?? null,
+        stopLoss: body.stopLoss ?? null,
+        takeProfit1: body.takeProfit1 ?? null,
+        timeframe: body.timeframe ?? null,
+        allowUnverifiedLevels: body.allowUnverifiedLevels === true,
+      });
+      if (!gate.allowed) {
+        res.status(422).json({ detail: gate.reason, geometry: gate.geometry });
+        return;
+      }
+    }
+    const signal = createOrDraftAdminSignal(staff, body);
     await flushIfServerless();
     res.status(201).json({ signal });
   } catch (err) {
@@ -1437,6 +1457,24 @@ platformRouter.post("/api/admin/signals/:id/transition", async (req: Request, re
     if (!validStates.has(rawState as PublicationWorkflowState)) {
       res.status(400).json({ detail: `Unsupported nextState '${rawState}'.` });
       return;
+    }
+    if (rawState === "PUBLISHED") {
+      const target = listAdminSignals(staff).find((item) => item.id === String(req.params.id));
+      if (target) {
+        const gate = await gateAdminSignalPublication({
+          symbol: target.symbol,
+          direction: target.direction === "SELL" ? "SELL" : target.direction === "BUY" ? "BUY" : "NO TRADE",
+          entryZone: target.entryZone,
+          stopLoss: target.stopLoss,
+          takeProfit1: target.takeProfit1,
+          timeframe: target.timeframe,
+          allowUnverifiedLevels: req.body?.allowUnverifiedLevels === true,
+        });
+        if (!gate.allowed) {
+          res.status(422).json({ detail: gate.reason, geometry: gate.geometry });
+          return;
+        }
+      }
     }
     const signal = transitionAdminSignalWorkflow(
       staff,

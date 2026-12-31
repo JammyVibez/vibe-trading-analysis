@@ -11,7 +11,13 @@ export interface SupabaseStatusInfo {
 let cachedClient: SupabaseClient | null = null;
 let cachedKey = "";
 
+/** Test and offline runs must never reach the shared remote database. */
+function isRemoteDisabled(): boolean {
+  return /^(1|true|yes)$/i.test(String(process.env.DPX_DISABLE_REMOTE ?? "").trim());
+}
+
 export function getSupabaseConfig(): SupabaseStatusInfo {
+  if (isRemoteDisabled()) return { configured: false, url: "", keySource: "none" };
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
   const serviceRole = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
   const secretKey = (process.env.SUPABASE_SECRET_KEY || "").trim();
@@ -28,6 +34,7 @@ export function getSupabaseConfig(): SupabaseStatusInfo {
 }
 
 export function getSupabaseAdminClient(): SupabaseClient | null {
+  if (isRemoteDisabled()) return null;
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
   const key = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
