@@ -9,6 +9,19 @@ export interface StrategyReadiness {
   symbol: string;
   timeframe: string;
   assessment: EdgeAssessment;
+  /** Trades still needed before the result is a track record rather than an indication. */
+  tradesToValidation: number;
+}
+
+const VALIDATION_TRADES = 100;
+
+function withProgress(
+  base: Omit<StrategyReadiness, "tradesToValidation">
+): StrategyReadiness {
+  return {
+    ...base,
+    tradesToValidation: Math.max(0, VALIDATION_TRADES - base.assessment.trades),
+  };
 }
 
 /** Instruments each strategy is measured on before it is allowed to publish anything. */
@@ -86,16 +99,18 @@ export async function measureStrategyReadiness(params?: {
               bars: barsA,
               pairbars: { symbol: B.display, bars: barsB },
             });
-            out.push({
-              strategyId,
-              symbol: `${A.display}/${B.display}`,
-              timeframe,
-              assessment: decideEdgeGate({
-                trades: result.overall.trades,
-                expectancyR: result.overall.expectancyR,
-                winRatePct: result.overall.winRatePct,
-              }),
-            });
+            out.push(
+              withProgress({
+                strategyId,
+                symbol: `${A.display}/${B.display}`,
+                timeframe,
+                assessment: decideEdgeGate({
+                  trades: result.overall.trades,
+                  expectancyR: result.overall.expectancyR,
+                  winRatePct: result.overall.winRatePct,
+                }),
+              })
+            );
             continue;
           }
 
@@ -113,16 +128,18 @@ export async function measureStrategyReadiness(params?: {
             timeframe: strategyTf,
             bars: mkt.bars,
           });
-          out.push({
-            strategyId,
-            symbol: inst.display,
-            timeframe,
-            assessment: decideEdgeGate({
-              trades: result.overall.trades,
-              expectancyR: result.overall.expectancyR,
-              winRatePct: result.overall.winRatePct,
-            }),
-          });
+          out.push(
+            withProgress({
+              strategyId,
+              symbol: inst.display,
+              timeframe: strategyTf,
+              assessment: decideEdgeGate({
+                trades: result.overall.trades,
+                expectancyR: result.overall.expectancyR,
+                winRatePct: result.overall.winRatePct,
+              }),
+            })
+          );
         } catch {
           // A feed that fails is an unmeasured strategy, not a passing one.
         }

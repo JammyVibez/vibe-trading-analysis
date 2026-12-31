@@ -80,3 +80,16 @@ Rules that came out of measurement and must not be undone:
   the stop is skipped, not booked as a free loss.
 - `measureStrategyReadiness` (cached 6h) is the publish gate: unmeasured is reported as unproven,
   never as passing.
+
+### Pairs is live, the other three are not
+
+State as of 2026-12-31, chosen deliberately rather than by accident:
+
+- `pairs_relative_value` publishes at **0.25x intended size** (`PAIRS_RISK_MULTIPLIER`) until a pair
+  has 100 forward trades (`PAIRS_VALIDATION_TRADES`). Positive in all 24 measured parameter cells,
+  but 11-24 trades per pair, so small size while the forward sample builds. The gate is per
+  timeframe: EUR/GBP measures +0.80R at 1h and -1.03R at 15m, and only the 1h one may publish.
+- `opening_range_breakout`, `session_breakout` and `trend_pullback` are built, tested, measurable and
+  withheld. They must stay withheld until their own measurement clears the gate. Do not "enable them
+  for variety"; a losing strategy does not diversify a winning one.
+- `npm test` globs `src/server/**/*.test.ts`. Before that fix the strategy suites silently never ran.
