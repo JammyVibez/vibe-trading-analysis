@@ -6,7 +6,8 @@ import {
   type ScalpingBacktestResult,
 } from "../scalpingBacktest.js";
 import { getStrategy } from "./registry.js";
-import { PAIRS_DEFAULTS, evaluatePairs, zScoreAt } from "./pairsRelativeValue.js";
+import { PAIRS_DEFAULTS, PAIRS_TP1_FRACTION, evaluatePairs, zScoreAt } from "./pairsRelativeValue.js";
+import { assessPairStructure } from "./pairsConfirmation.js";
 import { utcDateKey } from "./types.js";
 import type { StrategyId } from "./types.js";
 
@@ -48,7 +49,7 @@ export interface StrategyBacktestParams {
   /** Pairs only. */
   pairbars?: { symbol: string; bars: OHLCVBar[] };
   /** Pairs only: overrides used to test how sensitive the edge is to its parameters. */
-  pairsParams?: { lookback?: number; entryZ?: number; stopZ?: number };
+  pairsParams?: { lookback?: number; entryZ?: number; stopZ?: number; confirm?: boolean };
 }
 
 export function runStrategyBacktest(params: StrategyBacktestParams): ScalpingBacktestResult {
@@ -172,6 +173,7 @@ export function runPairsBacktest(params: StrategyBacktestParams): ScalpingBackte
   const seen = new Set<string>();
   let signals = 0;
   let filled = 0;
+  let tp1Hits = 0;
   let i = Math.max(lookback + 2, 40);
 
   while (i < barsA.length - 2) {
@@ -189,6 +191,21 @@ export function runPairsBacktest(params: StrategyBacktestParams): ScalpingBackte
     if (!signal || seen.has(signal.dedupeKey)) {
       i += 1;
       continue;
+    }
+    if (params.pairsParams?.confirm) {
+      const structure = assessPairStructure({
+        barsA,
+        barsB,
+        index: i,
+        lookback,
+        z: signal.zScore,
+        stopZ,
+        costBps: spreadBps + commissionBps,
+      });
+      if (!structure.confirmed) {
+        i += 1;
+        continue;
+      }
     }
     seen.add(signal.dedupeKey);
     signals += 1;
@@ -217,12 +234,17 @@ export function runPairsBacktest(params: StrategyBacktestParams): ScalpingBackte
     let exitIdx = Math.min(barsA.length - 1, entryIdx + PAIRS_DEFAULTS.maxHoldBars);
     let outcome: BacktestTradeRecord["outcome"] = "TIMEOUT";
     let exitZ = zScoreAt(barsA, barsB, exitIdx, lookback)?.z ?? entry.z;
+    // TP1 is half the stretch. Tracking it separately from the full reversion is what lets the desk
+    // report an honest hit rate for the first target instead of the whole-trade win rate.
+    const tp1Z = entry.z * PAIRS_TP1_FRACTION;
+    let tp1Hit = false;
 
     for (let k = entryIdx; k <= exitIdx; k++) {
       const step = zScoreAt(barsA, barsB, k, lookback);
       if (!step) continue;
       const hitStop = shortSpread ? step.z >= stopZ : step.z <= -stopZ;
       const hitTarget = shortSpread ? step.z <= targetZ : step.z >= -targetZ;
+      if (!hitStop && (shortSpread ? step.z <= tp1Z : step.z >= tp1Z)) tp1Hit = true;
       if (hitStop) {
         exitIdx = k;
         exitZ = shortSpread ? stopZ : -stopZ;
@@ -239,6 +261,7 @@ export function runPairsBacktest(params: StrategyBacktestParams): ScalpingBackte
 
     const moved = shortSpread ? entry.z - exitZ : exitZ - entry.z;
     const rawR = outcome === "LOSS" ? -1 : moved / fillRiskZ;
+    if (tp1Hit) tp1Hits += 1;
 
     trades.push({
       entryIdx,
@@ -262,11 +285,18 @@ export function runPairsBacktest(params: StrategyBacktestParams): ScalpingBackte
     i = exitIdx + 1;
   }
 
-  return buildResult(params, trades, {
+  const result = buildResult(params, trades, {
     signals,
     filled,
     costNote: `${spreadBps} bps spread + ${commissionBps} bps commission on each leg, converted to z units`,
   });
+  result.tp1 = {
+    hits: tp1Hits,
+    trades: trades.length,
+    hitRatePct: trades.length > 0 ? Number(((tp1Hits / trades.length) * 100).toFixed(1)) : null,
+    fractionOfStretch: PAIRS_TP1_FRACTION,
+  };
+  return result;
 }
 
 function buildResult(

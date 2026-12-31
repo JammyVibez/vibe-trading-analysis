@@ -49,8 +49,8 @@ export function strategyCatalogue(): StrategyCatalogueEntry[] {
       name: "Pairs / relative value",
       premise:
         "Two linked instruments share a slow-moving ratio. Stretch the log ratio against its own distribution and trade the reversion, not the direction.",
-      assetClasses: ["forex", "commodity", "crypto"],
-      timeframes: ["15m", "1h", "5m"],
+      assetClasses: ["forex", "commodity", "crypto", "index", "equity"],
+      timeframes: ["15m", "1h", "4h"],
       requiresPair: true,
     },
   ];

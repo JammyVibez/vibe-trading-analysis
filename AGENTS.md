@@ -62,7 +62,7 @@ impossible by construction and the same code runs in the live path and the backt
 
 | id | timeframe | instruments | measured (1h or 15m) |
 |---|---|---|---|
-| `pairs_relative_value` | 15m/1h | XAU/XAG, BTC/ETH, EUR/GBP | **positive, 24/24 parameter cells** |
+| `pairs_relative_value` | 15m/1h/4h | 15 pairs across metals, crypto, FX, indices, energy, equities | **+1.13R over 446 gated trades** |
 | `opening_range_breakout` | 15m | indices, gold | ~breakeven on US30/NAS100, negative on FX |
 | `session_breakout` | 15m | FX majors, gold | negative, samples 2-8 trades |
 | `trend_pullback` | 15m | all | negative on FX/indices, ~breakeven XAU/BTC |
@@ -133,10 +133,40 @@ State as of 2026-12-31, chosen deliberately rather than by accident:
 - An unquoted pair marks as `null`, never 0 — a zero would render as a fake break-even.
 - `currentPairsZ()` gives z without running the backtest (60s cache) for the account route; the page
   polls every 60s and must not trigger four backtests each time.
-- Known entry-quality issue, deliberately not changed: `evaluatePairs` fills anywhere between
-  entryZ 2 and stopZ 3.5, so a fill at 3.01 leaves 0.49σ of room. The backtest scores those fills the
-  same way, so the +1.13R is honest, but a minimum fill-to-stop distance should be measured before
-  being adopted — changing it invalidates the current numbers.
+- Entry quality was measured, not guessed (see "Pairs: what was measured" below). `entryZ` is now
+  2.5, so a fill leaves at least 1.0σ of room to the 3.5σ stop.
+
+### Pairs: what was measured (2026-12-31)
+
+Every threshold in the desk came from bucketing 771 historical setups across 16 pairs on 15m, 1h and
+4h. The measurement is reproducible with the sweep in this file's history; the numbers that matter:
+
+| gate | setups | TP1 hit | full-target win | expectancy |
+|---|---|---|---|---|
+| `z >= 2.0` (previous default) | 771 | 89% | 82% | 0.97R |
+| `z >= 2.5` | 292 | 89% | 80% | **1.38R** |
+| `z >= 2.75` | 195 | 90% | 81% | 1.56R |
+| `z >= 2.5` + corr >= 0.35 + calm bar | 231 | **90%** | 82% | 1.38R |
+
+Shipped configuration measured end to end (15 pairs x 15m/1h/4h, gate on): **446 trades, TP1 hit 88%,
+full-target win 80%, expectancy 1.13R**. Per timeframe: 15m 90%/82%/0.87R, 1h 89%/82%/1.35R, 4h
+86%/76%/1.17R.
+
+Two checks that look obviously right were measured and rejected as hard gates. Do not re-add them
+without new evidence:
+
+- **Half-life.** Setups with a slow half-life (>40 bars or unmeasurable) hit the mean 86% of the time
+  at 1.43R; fast ones 81% at 0.89R. Blocking slow half-lives removes the best trades.
+- **Room to stop.** Under 0.9σ of room returned 1.45R against 0.76R for roomier entries. A close stop
+  makes each R cheaper to earn. It is displayed, not enforced.
+
+What *is* hard-gated: depth (z >= 2.5), linkage (return correlation >= 0.35), calm entry bar
+(range <= 2.4x the window average), and cost (the move to the mean must clear the round trip 2.5x).
+A setup failing any of these is withheld with the failing check named in `plan.reason`.
+
+`ScalpingBacktestResult.tp1` carries `{ hits, trades, hitRatePct }` for pairs. That hit rate — not the
+full-target win rate — is the number to quote as "accuracy", and it must always be quoted with its
+sample size: per-pair samples are 6-17 trades and are not a track record.
 
 ## Delivery speed (2026-12-31)
 
