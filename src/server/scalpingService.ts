@@ -20,6 +20,7 @@ import {
   type BacktestSessionFilter,
   type ScalpingBacktestResult,
 } from "./scalpingBacktest.js";
+import { runEngineBacktest } from "./scalpingEngineBacktest.js";
 import {
   computeLiveSpread,
   formatSpreadBps,
@@ -1581,6 +1582,8 @@ export async function runScalpingBacktestForUser(params: {
   symbol: string;
   timeframe?: string;
   barsCount?: number;
+  /** "live" replays the engine that publishes signals; "causal" keeps the legacy simplified model. */
+  engine?: "live" | "causal";
   entryModel?: ScalpingEntryModelId | "all";
   sessionFilter?: BacktestSessionFilter;
   slAtrBuffer?: number;
@@ -1595,6 +1598,19 @@ export async function runScalpingBacktestForUser(params: {
   const mkt = await fetchMarketOHLCV(inst.display, tf, limit, "auto", false);
   if (!mkt.bars || mkt.bars.length < 60) {
     throw new Error(`DATA UNAVAILABLE — insufficient historical candles (${mkt.bars?.length ?? 0}) for ${inst.display} (${tf}).`);
+  }
+  if ((params.engine ?? "live") === "live") {
+    return runEngineBacktest({
+      symbol: inst.display,
+      instrument: mkt.instrument,
+      source: mkt.source,
+      timeframe: tf,
+      bars: mkt.bars,
+      spreadBps: params.spreadBps,
+      commissionBps: params.commissionBps,
+      slippageBps: params.slippageBps,
+      sessionFilter: params.sessionFilter,
+    });
   }
   return runCausalScalpingBacktest({
     symbol: inst.display,
