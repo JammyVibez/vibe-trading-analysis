@@ -1,8 +1,17 @@
 import { fetchMarketOHLCV, normalizeSymbol } from "../marketData.js";
 import { decideEdgeGate, type EdgeAssessment } from "../scalpingEdgeGate.js";
-import { evaluatePairs, zScoreAt, type PairSignal } from "./pairsRelativeValue.js";
+import {
+  evaluatePairs,
+  pairsPriceLevels,
+  zScoreAt,
+  type PairSignal,
+  type PairsPriceLevels,
+} from "./pairsRelativeValue.js";
 import { DEFAULT_PAIRS } from "./strategyService.js";
+import { PAIRS_DEFAULTS } from "./pairsRelativeValue.js";
 import { runPairsBacktest } from "./strategyBacktest.js";
+
+const PAIRS_STOP_Z = PAIRS_DEFAULTS.stopZ;
 
 /**
  * Live at a quarter of intended risk until the pair has 100 forward trades behind it. The measured
@@ -16,6 +25,8 @@ export const PAIRS_VALIDATION_TRADES = 100;
 export interface PairsTradePlan {
   signal: PairSignal;
   assessment: EdgeAssessment;
+  /** Entry, stop and the TP ladder in real prices for both legs. */
+  levels: PairsPriceLevels | null;
   riskMultiplier: number;
   publishable: boolean;
   reason: string;
@@ -28,13 +39,15 @@ export interface PairsTradePlan {
 export function planPairsSignal(
   signal: PairSignal | null,
   assessment: EdgeAssessment,
-  riskMultiplier = PAIRS_RISK_MULTIPLIER
+  riskMultiplier = PAIRS_RISK_MULTIPLIER,
+  levels: PairsPriceLevels | null = null
 ): PairsTradePlan | null {
   if (!signal) return null;
   if (!assessment.validated) {
     return {
       signal,
       assessment,
+      levels,
       riskMultiplier: 0,
       publishable: false,
       reason: `Withheld — ${assessment.reason}`,
@@ -43,6 +56,7 @@ export function planPairsSignal(
   return {
     signal,
     assessment,
+    levels,
     riskMultiplier,
     publishable: true,
     reason: `${assessment.reason} Live at ${riskMultiplier}x size until ${PAIRS_VALIDATION_TRADES} forward trades are logged.`,
@@ -142,6 +156,15 @@ export async function currentPairsSignals(params?: {
 
       const index = barsA.length - 1;
       const currentZ = zScoreAt(barsA, barsB, index)?.z ?? 0;
+      const levels = pairsPriceLevels({
+        symbolA: A.display,
+        symbolB: B.display,
+        barsA,
+        barsB,
+        index,
+        stopZ: PAIRS_STOP_Z,
+      });
+
       const signal = evaluatePairs({
         symbolA: A.display,
         symbolB: B.display,
@@ -155,7 +178,7 @@ export async function currentPairsSignals(params?: {
         pairSymbol: B.display,
         timeframe,
         zScore: Number(currentZ.toFixed(2)),
-        plan: planPairsSignal(signal, assessment),
+        plan: planPairsSignal(signal, assessment, PAIRS_RISK_MULTIPLIER, levels),
         assessment,
         error: null,
       });

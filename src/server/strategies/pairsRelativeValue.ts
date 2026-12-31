@@ -106,3 +106,102 @@ export function evaluatePairs(ctx: PairContext): PairSignal | null {
     riskRewardRatio: Number((Math.abs(entryZ - targetZ) / risk).toFixed(2)),
   };
 }
+
+export interface PairsLegLevels {
+  symbol: string;
+  direction: "BUY" | "SELL";
+  entry: number;
+  stop: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+}
+
+export interface PairsPriceLevels {
+  legA: PairsLegLevels;
+  legB: PairsLegLevels;
+  z: { entry: number; stop: number; tp1: number; tp2: number; tp3: number };
+  r: { stop: number; tp1: number; tp2: number; tp3: number };
+  /** Which leg the prices were solved against; the other leg is assumed held at its entry. */
+  assumed: string;
+}
+
+const LEVEL_DP = 6;
+
+function roundLevel(value: number): number {
+  return Number(value.toFixed(LEVEL_DP));
+}
+
+/**
+ * Convert z levels into tradeable prices. The ratio is what reverts, so a z target is only priceable
+ * by holding one leg at its entry and solving the other: leg A = leg B * exp(mean + z*sd). Both legs
+ * are reported, each solved against the other, which is how the two orders are actually placed.
+ */
+export function pairsPriceLevels(ctx: {
+  symbolA: string;
+  symbolB: string;
+  barsA: OHLCVBar[];
+  barsB: OHLCVBar[];
+  index: number;
+  stopZ: number;
+  lookback?: number;
+}): PairsPriceLevels | null {
+  const lookback = ctx.lookback ?? PAIRS_DEFAULTS.lookback;
+  const stats = zScoreAt(ctx.barsA, ctx.barsB, ctx.index, lookback);
+  if (!stats) return null;
+  const a = ctx.barsA[ctx.index]?.close;
+  const b = ctx.barsB[ctx.index]?.close;
+  if (!(a > 0) || !(b > 0)) return null;
+
+  const entryZ = stats.z;
+  const shortSpread = entryZ > 0;
+  const zStop = shortSpread ? ctx.stopZ : -ctx.stopZ;
+  const riskZ = Math.abs(entryZ - zStop);
+  if (riskZ <= 1e-9) return null;
+
+  // Scale out at half the stretch, a quarter of it, then the mean itself.
+  const zTp1 = entryZ * 0.5;
+  const zTp2 = entryZ * 0.25;
+  const zTp3 = 0;
+
+  const ratioAt = (z: number) => Math.exp(stats.mean + z * stats.sd);
+  const priceAAt = (z: number) => b * ratioAt(z);
+  const priceBAt = (z: number) => a / ratioAt(z);
+  const rAt = (z: number) => {
+    const movedZ = shortSpread ? entryZ - z : z - entryZ;
+    return Number((movedZ / riskZ).toFixed(2));
+  };
+
+  const legA: PairsLegLevels = {
+    symbol: ctx.symbolA,
+    direction: shortSpread ? "SELL" : "BUY",
+    entry: roundLevel(a),
+    stop: roundLevel(priceAAt(zStop)),
+    tp1: roundLevel(priceAAt(zTp1)),
+    tp2: roundLevel(priceAAt(zTp2)),
+    tp3: roundLevel(priceAAt(zTp3)),
+  };
+  const legB: PairsLegLevels = {
+    symbol: ctx.symbolB,
+    direction: shortSpread ? "BUY" : "SELL",
+    entry: roundLevel(b),
+    stop: roundLevel(priceBAt(zStop)),
+    tp1: roundLevel(priceBAt(zTp1)),
+    tp2: roundLevel(priceBAt(zTp2)),
+    tp3: roundLevel(priceBAt(zTp3)),
+  };
+
+  return {
+    legA,
+    legB,
+    z: {
+      entry: Number(entryZ.toFixed(2)),
+      stop: Number(zStop.toFixed(2)),
+      tp1: Number(zTp1.toFixed(2)),
+      tp2: Number(zTp2.toFixed(2)),
+      tp3: zTp3,
+    },
+    r: { stop: -1, tp1: rAt(zTp1), tp2: rAt(zTp2), tp3: rAt(zTp3) },
+    assumed: `${ctx.symbolA} priced with ${ctx.symbolB} held at entry; ${ctx.symbolB} priced with ${ctx.symbolA} held.`,
+  };
+}

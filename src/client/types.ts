@@ -1740,6 +1740,7 @@ export type PlatformViewTab =
   | "journal"
   | "backtest"
   | "scalping"
+  | "strategies"
   | "admin";
 
 export type SignalLifecycleStateView =

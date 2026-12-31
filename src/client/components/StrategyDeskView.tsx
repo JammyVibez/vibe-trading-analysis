@@ -1,0 +1,486 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Ban,
+  CheckCircle2,
+  Clock,
+  FlaskConical,
+  RefreshCw,
+  ShieldAlert,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
+import { fetchJsonWithWarmup } from "../apiClient";
+
+interface LegLevels {
+  symbol: string;
+  direction: "BUY" | "SELL";
+  entry: number;
+  stop: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+}
+
+interface PairLevels {
+  legA: LegLevels;
+  legB: LegLevels;
+  z: { entry: number; stop: number; tp1: number; tp2: number; tp3: number };
+  r: { stop: number; tp1: number; tp2: number; tp3: number };
+  assumed: string;
+}
+
+interface EdgeAssessment {
+  validated: boolean;
+  trades: number;
+  expectancyR: number;
+  winRatePct: number | null;
+  reason: string;
+  evaluatedAt: string;
+}
+
+interface PairPlan {
+  signal: {
+    directionA: "BUY" | "SELL";
+    directionB: "BUY" | "SELL";
+    spreadSide: string;
+    stopZ: number;
+    targetZ: number;
+    reason: string;
+  };
+  levels: PairLevels | null;
+  riskMultiplier: number;
+  publishable: boolean;
+  reason: string;
+}
+
+interface PairReport {
+  symbol: string;
+  pairSymbol: string;
+  timeframe: string;
+  zScore: number;
+  plan: PairPlan | null;
+  assessment: EdgeAssessment;
+  error: string | null;
+}
+
+interface PaperSummary {
+  balance: number;
+  equity: number;
+  startingBalance: number;
+  growthPct: number;
+  trades: number;
+  wins: number;
+  winRatePct: number | null;
+  totalR: number;
+  openPositions: number;
+  riskPerTrade: number;
+  riskMultiplier: number;
+  lastTradeAt: string | null;
+}
+
+interface ReadinessEntry {
+  strategyId: string;
+  symbol: string;
+  timeframe: string;
+  assessment: EdgeAssessment;
+  tradesToValidation: number;
+}
+
+interface Milestone {
+  strategyId: string;
+  symbol: string;
+  timeframe: string;
+  trades: number;
+  expectancyR: number;
+  reviewDue: boolean;
+  message: string;
+}
+
+function money(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  // A five dollar book risks cents, so two decimals would round the number that matters to nothing.
+  if (v !== 0 && Math.abs(v) < 1) return `$${v.toFixed(4)}`;
+  return `$${v.toFixed(2)}`;
+}
+
+function price(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  const abs = Math.abs(v);
+  if (abs >= 1000) return v.toFixed(2);
+  if (abs >= 10) return v.toFixed(3);
+  return v.toFixed(5);
+}
+
+function signed(v: number, digits = 2): string {
+  return `${v >= 0 ? "+" : ""}${v.toFixed(digits)}`;
+}
+
+function strategyLabel(id: string): string {
+  switch (id) {
+    case "pairs_relative_value":
+      return "Pairs Relative Value";
+    case "opening_range_breakout":
+      return "Opening Range Breakout";
+    case "session_breakout":
+      return "Session Breakout";
+    case "trend_pullback":
+      return "Trend Pullback";
+    default:
+      return id;
+  }
+}
+
+const LegRow: React.FC<{ leg: LegLevels; accent: "long" | "short" }> = ({ leg, accent }) => {
+  const buy = leg.direction === "BUY";
+  return (
+    <div className="grid grid-cols-6 items-center gap-2 rounded-lg border border-dpx-border bg-dpx-surface/60 px-3 py-2 text-xs">
+      <div className="col-span-2 flex items-center gap-2">
+        <span
+          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+            buy
+              ? "bg-emerald-500/15 text-emerald-500"
+              : accent === "short"
+                ? "bg-rose-500/15 text-rose-500"
+                : "bg-rose-500/15 text-rose-500"
+          }`}
+        >
+          {buy ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
+          {leg.direction}
+        </span>
+        <span className="font-semibold text-dpx-text">{leg.symbol}</span>
+      </div>
+      <div>
+        <div className="text-[10px] uppercase tracking-wide text-dpx-muted">Entry</div>
+        <div className="font-mono text-dpx-text">{price(leg.entry)}</div>
+      </div>
+      <div>
+        <div className="text-[10px] uppercase tracking-wide text-rose-500">SL</div>
+        <div className="font-mono text-rose-500">{price(leg.stop)}</div>
+      </div>
+      <div>
+        <div className="text-[10px] uppercase tracking-wide text-emerald-500">TP1</div>
+        <div className="font-mono text-emerald-500">{price(leg.tp1)}</div>
+      </div>
+      <div>
+        <div className="text-[10px] uppercase tracking-wide text-emerald-500">TP2 / TP3</div>
+        <div className="font-mono text-emerald-500">
+          {price(leg.tp2)} <span className="text-dpx-muted">/</span> {price(leg.tp3)}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StrategyDeskView: React.FC = () => {
+  const [reports, setReports] = useState<PairReport[]>([]);
+  const [summary, setSummary] = useState<PaperSummary | null>(null);
+  const [readiness, setReadiness] = useState<ReadinessEntry[]>([]);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [staffOnly, setStaffOnly] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setErrorMsg(null);
+    try {
+      const pairs = await fetchJsonWithWarmup("/api/scalping/strategies/pairs-signals");
+      if (pairs.ok) {
+        setReports(Array.isArray(pairs.data?.reports) ? pairs.data.reports : []);
+        setLastUpdated(new Date().toISOString());
+      } else {
+        setErrorMsg(pairs.data?.detail || "Unable to load pairs signals.");
+      }
+
+      const paper = await fetchJsonWithWarmup("/api/scalping/paper/account");
+      if (paper.ok && paper.data?.summary) setSummary(paper.data.summary as PaperSummary);
+
+      const ready = await fetchJsonWithWarmup("/api/scalping/strategies/readiness");
+      if (ready.ok) {
+        setReadiness(Array.isArray(ready.data?.readiness) ? ready.data.readiness : []);
+        setStaffOnly(false);
+      } else if (ready.status === 403) {
+        setStaffOnly(true);
+      }
+
+      const review = await fetchJsonWithWarmup("/api/scalping/strategies/review");
+      if (review.ok && Array.isArray(review.data?.review?.milestones)) {
+        setMilestones(review.data.review.milestones as Milestone[]);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), 60_000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const liveSignals = useMemo(() => reports.filter((r) => r.plan?.publishable), [reports]);
+  const quietPairs = useMemo(() => reports.filter((r) => !r.plan?.publishable), [reports]);
+
+  // Only combinations that actually traded say anything; a 0-trade row is a blank, not evidence.
+  const withheldAll = useMemo(() => {
+    const pairsSet = new Set(reports.map((r) => r.symbol));
+    return readiness
+      .filter(
+        (r) => r.strategyId !== "pairs_relative_value" && !pairsSet.has(r.symbol) && !r.assessment.validated
+      )
+      .filter((r) => r.assessment.trades > 0)
+      .sort((a, b) => b.assessment.trades - a.assessment.trades);
+  }, [readiness, reports]);
+  const withheld = withheldAll.slice(0, 8);
+
+  const dueMilestones = milestones.filter((m) => m.reviewDue);
+
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-dpx-text">Strategy Desk</h1>
+          <p className="text-sm text-dpx-muted">
+            Four strategies, measured not assumed. Only what measures positive is allowed to publish.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {lastUpdated && (
+            <span className="text-xs text-dpx-muted">
+              Updated {new Date(lastUpdated).toLocaleTimeString()}
+            </span>
+          )}
+          <button
+            onClick={() => void load()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-dpx-border bg-dpx-surface px-3 py-1.5 text-xs font-medium text-dpx-text hover:border-dpx-teal/50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-500">
+          <ShieldAlert className="h-4 w-4" />
+          {errorMsg}
+        </div>
+      )}
+
+      {summary && (
+        <div className="rounded-xl border border-dpx-border bg-dpx-card p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <FlaskConical className="h-4 w-4 text-dpx-teal" />
+            <h2 className="text-sm font-semibold text-dpx-text">Demo book</h2>
+            <span className="rounded bg-neutral-500/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-dpx-muted">
+              paper · {summary.riskMultiplier}x size
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              { label: "Equity", value: money(summary.equity), tone: "text-dpx-text" },
+              {
+                label: "Growth",
+                value: `${signed(summary.growthPct)}%`,
+                tone: summary.growthPct >= 0 ? "text-emerald-500" : "text-rose-500",
+              },
+              { label: "Balance", value: money(summary.balance), tone: "text-dpx-text" },
+              {
+                label: "Trades",
+                value: `${summary.trades}`,
+                tone: "text-dpx-text",
+              },
+              {
+                label: "Win rate",
+                value: summary.winRatePct === null ? "—" : `${summary.winRatePct}%`,
+                tone: "text-dpx-text",
+              },
+              { label: "Risk / trade", value: money(summary.riskPerTrade), tone: "text-dpx-gold" },
+            ].map((cell) => (
+              <div key={cell.label} className="rounded-lg border border-dpx-border bg-dpx-surface/60 px-3 py-2">
+                <div className="text-[10px] uppercase tracking-wide text-dpx-muted">{cell.label}</div>
+                <div className={`text-base font-semibold ${cell.tone}`}>{cell.value}</div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-[11px] text-dpx-muted">
+            Started at {money(summary.startingBalance)} · {summary.openPositions} open ·{" "}
+            {summary.totalR >= 0 ? "+" : ""}
+            {summary.totalR}R booked. A demo book is a measurement, not income: it proves the edge
+            forward before real capital is exposed.
+          </p>
+        </div>
+      )}
+
+      <div className="space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-dpx-text">
+          <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+          Live pairs signals
+          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">
+            {liveSignals.length} publishing
+          </span>
+        </h2>
+
+        {liveSignals.length === 0 && (
+          <div className="rounded-xl border border-dpx-border bg-dpx-card p-4 text-sm text-dpx-muted">
+            No pair is stretched right now. The strategy waits for a 2σ move in the ratio; it does not
+            manufacture a trade to keep the page busy.
+          </div>
+        )}
+
+        {liveSignals.map((report) => {
+          const plan = report.plan!;
+          const levels = plan.levels;
+          return (
+            <div key={`${report.symbol}-${report.pairSymbol}`} className="rounded-xl border border-dpx-teal/30 bg-dpx-card p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-dpx-text">
+                    {report.symbol} / {report.pairSymbol}
+                  </span>
+                  <span className="rounded bg-dpx-teal/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-dpx-teal">
+                    {report.timeframe}
+                  </span>
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-500">
+                    publish
+                  </span>
+                  <span className="rounded bg-dpx-gold/15 px-1.5 py-0.5 text-[10px] font-medium text-dpx-gold">
+                    {plan.riskMultiplier}x risk
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 text-xs text-dpx-muted">
+                  <span>
+                    z <span className="font-mono font-semibold text-dpx-text">{signed(report.zScore)}</span>
+                  </span>
+                  <span>
+                    edge{" "}
+                    <span className="font-mono font-semibold text-emerald-500">
+                      {signed(report.assessment.expectancyR)}R
+                    </span>{" "}
+                    over {report.assessment.trades}
+                  </span>
+                </div>
+              </div>
+
+              {levels ? (
+                <div className="space-y-2">
+                  <LegRow leg={levels.legA} accent={plan.signal.directionA === "BUY" ? "long" : "short"} />
+                  <LegRow leg={levels.legB} accent={plan.signal.directionB === "BUY" ? "long" : "short"} />
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] text-dpx-muted">
+                    <span>
+                      z ladder: entry {levels.z.entry} → TP1 {levels.z.tp1} · TP2 {levels.z.tp2} · TP3{" "}
+                      {levels.z.tp3} · stop {levels.z.stop}
+                    </span>
+                    <span>
+                      R: TP1 <span className="text-emerald-500">{levels.r.tp1}</span> · TP2{" "}
+                      <span className="text-emerald-500">{levels.r.tp2}</span> · TP3{" "}
+                      <span className="text-emerald-500">{levels.r.tp3}</span> · SL{" "}
+                      <span className="text-rose-500">{levels.r.stop}</span>
+                    </span>
+                  </div>
+                  <p className="px-1 text-[11px] text-dpx-muted">{levels.assumed}</p>
+                </div>
+              ) : (
+                <p className="text-xs text-dpx-muted">Levels unavailable for this pair.</p>
+              )}
+
+              <p className="mt-3 border-t border-dpx-border pt-2 text-[11px] text-dpx-muted">{plan.reason}</p>
+            </div>
+          );
+        })}
+      </div>
+
+      {quietPairs.length > 0 && (
+        <div className="rounded-xl border border-dpx-border bg-dpx-card p-4">
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-dpx-text">
+            <Clock className="h-4 w-4 text-dpx-muted" />
+            Pairs being watched
+          </h2>
+          <div className="space-y-1.5">
+            {quietPairs.map((r) => (
+              <div
+                key={`${r.symbol}-${r.pairSymbol}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dpx-border bg-dpx-surface/40 px-3 py-1.5 text-xs"
+              >
+                <span className="font-medium text-dpx-text">
+                  {r.symbol} / {r.pairSymbol}
+                </span>
+                <span className="text-dpx-muted">
+                  z <span className="font-mono text-dpx-text">{signed(r.zScore)}</span>
+                </span>
+                <span className={r.assessment.validated ? "text-emerald-500" : "text-amber-500"}>
+                  {r.assessment.validated ? "edge positive" : "withheld"} · {signed(r.assessment.expectancyR)}R
+                  over {r.assessment.trades}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {staffOnly ? (
+        <div className="rounded-xl border border-dpx-border bg-dpx-card p-4 text-xs text-dpx-muted">
+          Full strategy readiness is staff-only. You are seeing the pairs desk because it publishes to
+          premium members.
+        </div>
+      ) : (
+        withheld.length > 0 && (
+          <div className="rounded-xl border border-dpx-border bg-dpx-card p-4">
+            <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold text-dpx-text">
+              <Ban className="h-4 w-4 text-amber-500" />
+              Withheld — no edge measured
+            </h2>
+            <p className="mb-3 text-[11px] text-dpx-muted">
+              Built, tested and measured. They publish nothing until their own numbers clear the bar. A
+              losing strategy does not diversify a winning one.
+            </p>
+            <div className="space-y-1.5">
+              {withheld.map((r) => (
+                <div
+                  key={`${r.strategyId}-${r.symbol}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dpx-border bg-dpx-surface/40 px-3 py-1.5 text-xs"
+                >
+                  <span className="font-medium text-dpx-text">{strategyLabel(r.strategyId)}</span>
+                  <span className="text-dpx-muted">
+                    {r.symbol} · {r.timeframe}
+                  </span>
+                  <span className="font-mono text-dpx-muted">
+                    {r.tradesToValidation > 0 ? `${100 - r.tradesToValidation}/100 trades` : "review due"}
+                  </span>
+                  <span className={r.assessment.expectancyR >= 0 ? "text-emerald-500" : "text-rose-500"}>
+                    {signed(r.assessment.expectancyR)}R
+                  </span>
+                </div>
+              ))}
+            </div>
+            {withheldAll.length > withheld.length && (
+              <p className="mt-2 text-[11px] text-dpx-muted">
+                Showing the {withheld.length} with the most forward trades;{" "}
+                {withheldAll.length - withheld.length} more measured negative or flat.
+              </p>
+            )}
+          </div>
+        )
+      )}
+
+      {dueMilestones.length > 0 && (
+        <div className="rounded-xl border border-dpx-gold/40 bg-dpx-gold/10 p-4">
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-dpx-gold">
+            <ShieldAlert className="h-4 w-4" />
+            Review due
+          </h2>
+          <ul className="space-y-1 text-xs text-dpx-text">
+            {dueMilestones.map((m) => (
+              <li key={`${m.strategyId}-${m.symbol}`}>
+                {m.reviewDue ? <TrendingUp className="mr-1 inline h-3 w-3" /> : <TrendingDown className="mr-1 inline h-3 w-3" />}
+                {m.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+};
