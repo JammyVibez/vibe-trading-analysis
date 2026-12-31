@@ -24,7 +24,7 @@ export interface BacktestTradeRecord {
   entryTime: string;
   exitTime: string;
   direction: "BUY" | "SELL";
-  setupModel: ScalpingEntryModelId;
+  setupModel: ScalpingEntryModelId | string;
   session: "asian" | "london" | "new_york";
   entryPrice: number;
   stopLoss: number;
@@ -56,6 +56,8 @@ export interface BacktestMetricSummary {
 export interface ScalpingBacktestResult {
   /** Which engine produced the trades: the signal engine that publishes live, or the legacy causal model. */
   engine?: "live" | "causal";
+  /** Set when the run belongs to a named strategy from the strategy library. */
+  strategy?: string;
   symbol: string;
   timeframe: string;
   provider: string;

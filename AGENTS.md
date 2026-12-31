@@ -54,3 +54,29 @@ Facts established by measurement (6 instruments, 400 x 5m bars, walk-forward):
   breakeven. `scalpingEdgeGate` therefore withholds publishing unless the engine's own backtest on
   that instrument shows positive expectancy over at least 8 trades (cached 45 min, config flag
   `requirePositiveEdge`). Never re-enable publishing on the strength of a backtest alone.
+
+## Strategy library (`src/server/strategies/`)
+
+Four strategies, each a pure `evaluate(ctx)` function of closed bars only, so look-ahead is
+impossible by construction and the same code runs in the live path and the backtester:
+
+| id | timeframe | instruments | measured (1h or 15m) |
+|---|---|---|---|
+| `pairs_relative_value` | 15m/1h | XAU/XAG, BTC/ETH, EUR/GBP | **positive, 24/24 parameter cells** |
+| `opening_range_breakout` | 15m | indices, gold | ~breakeven on US30/NAS100, negative on FX |
+| `session_breakout` | 15m | FX majors, gold | negative, samples 2-8 trades |
+| `trend_pullback` | 15m | all | negative on FX/indices, ~breakeven XAU/BTC |
+
+Rules that came out of measurement and must not be undone:
+
+- Volatility for a session-range filter is measured **before** the range window. Measuring it
+  across the range bars normalises the test against itself and every range looks acceptable.
+- Session opens are **detected from the data** (`detectSessionOpen`, first gap in the series), not
+  from a hardcoded UTC hour. NYSE opens at 14:30 UTC in winter and 13:30 in summer; hardcoding
+  either one silently kills the strategy for half the year.
+- `targetClearsCost` refuses any setup whose target is under 3x the round-trip cost. On 15m FX the
+  opening range is ~6 pips against ~8 pips of spread, so ORB is uneconomic there by construction.
+- Pairs risk is measured from the z actually filled, not the nominal 1.5 sigma; a fill already past
+  the stop is skipped, not booked as a free loss.
+- `measureStrategyReadiness` (cached 6h) is the publish gate: unmeasured is reported as unproven,
+  never as passing.
