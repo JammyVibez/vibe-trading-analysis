@@ -54,6 +54,8 @@ export interface BacktestMetricSummary {
 }
 
 export interface ScalpingBacktestResult {
+  /** Which engine produced the trades: the signal engine that publishes live, or the legacy causal model. */
+  engine?: "live" | "causal";
   symbol: string;
   timeframe: string;
   provider: string;
@@ -123,7 +125,7 @@ function calcEmaAt(bars: OHLCVBar[], idx: number, period: number): number {
   return ema;
 }
 
-function summarizeTrades(trades: BacktestTradeRecord[]): BacktestMetricSummary {
+export function summarizeTrades(trades: BacktestTradeRecord[]): BacktestMetricSummary {
   const wins = trades.filter((t) => t.outcome === "WIN");
   const losses = trades.filter((t) => t.outcome === "LOSS");
   const timeouts = trades.filter((t) => t.outcome === "TIMEOUT");
