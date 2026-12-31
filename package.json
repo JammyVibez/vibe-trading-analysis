@@ -6,13 +6,17 @@
   "main": "server.ts",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/precompress.mjs",
     "build:vercel": "if [ -n \"$CONVEX_DEPLOY_KEY\" ]; then unset CONVEX_DEPLOY_CONFIG; npx convex deploy --cmd 'npm run build'; else npm run build; fi",
-    "start": "node server.ts",
+    "start": "node dist-server/server.mjs",
     "lint": "eslint src server.ts",
     "analyze:chart": "node scripts/dpx_chart_analyzer.mjs",
     "test": "DPX_DATA_DIR=/tmp/dpx-test-data DPX_DISABLE_REMOTE=1 tsx --test src/server/*.test.ts src/server/**/*.test.ts src/shared/*.test.ts",
-    "seed:academy": "tsx scripts/seedAcademy.ts"
+    "seed:academy": "tsx scripts/seedAcademy.ts",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --target=node20 --packages=external --outfile=dist-server/server.mjs",
+    "build:all": "npm run build && npm run build:server",
+    "start:dev-server": "tsx server.ts",
+    "optimize:images": "node scripts/optimize-images.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
@@ -41,6 +45,7 @@
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "eslint": "^9.17.0",
+    "sharp": "^0.35.6",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.2"

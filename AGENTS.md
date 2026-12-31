@@ -137,3 +137,47 @@ State as of 2026-12-31, chosen deliberately rather than by accident:
   entryZ 2 and stopZ 3.5, so a fill at 3.01 leaves 0.49σ of room. The backtest scores those fills the
   same way, so the +1.13R is honest, but a minimum fill-to-stop distance should be measured before
   being adopted — changing it invalidates the current numbers.
+
+## Delivery speed (2026-12-31)
+
+The build produces two artefacts and the deploy serves both. `npm run build` writes `dist/` and
+precompresses it; `npm run build:server` bundles the server to `dist-server/server.mjs`; `npm start`
+runs that bundle. `npm run build:all` does both.
+
+- **Precompressed assets.** `scripts/precompress.mjs` writes `.br` (quality 11) and `.gz` siblings
+  next to every text asset. `src/server/staticAssets.ts` streams the best variant the client accepts
+  and sets `Vary: Accept-Encoding`. Never reintroduce runtime gzip for static files — the
+  `compression()` middleware stays for API responses only.
+- **Early hints.** The server reads the hashed asset names out of `dist/index.html` at boot and sends
+  `103 Early Hints` plus a `Link` header, so CSS and JS start downloading before the HTML finishes.
+- **Images are WebP.** Source photography is re-encoded by `npm run optimize:images` (sharp, a dev
+  dependency) into `<name>-full.webp` and `<name>-640.webp`. Components import the WebP directly and
+  use `srcSet` for the 640w variant. The original JPEGs stay in the repo as the fallback source for
+  that script only. The welcome slides went from 1,606 KB to 88 KB on mobile.
+- **Cold start** is 0.26 s from the bundle versus 0.93 s under `tsx`. If a platform runs
+  `tsx server.ts`, that is the wrong entry point in production.
+- `DPX_DIST_DIR` tells the bundled server where the shell lives, because `__dirname` of
+  `dist-server/server.mjs` is not the repo root.
+- **The dev service worker is disabled** (`vite.config.ts`). It precached the shell against dev asset
+  URLs, so after a rebuild the cached shell pointed at files that no longer existed and the app sat
+  on the boot screen. That is also what a stale production SW looks like to a user — if a page shows
+  only the boot icon, suspect the service worker before the bundle.
+
+### Dashboards
+
+- Shared surfaces live in `src/client/components/ui/DashboardKit.tsx` (`Panel`, `StatTile`,
+  `SectionHeading`, `Skeleton`, `EmptyState`, `Badge`, `ProgressBar`, `Sparkline`). New panels should
+  use them instead of hand-rolling borders and shadows, which is how the pages drifted apart.
+- The Home dashboard opens with a four-tile snapshot (open signals, market pulse, streak, next class)
+  derived from data the page already fetched — no extra request, and it cannot disagree with the
+  sections below it.
+- `src/client/viewPrefetch.ts` warms a view's chunk on pointer/focus intent, and respects
+  `saveData`/`slow-2g` connections. Wire new nav items through `prefetchHandlers`.
+- `.dpx-defer` (`content-visibility: auto`) is for tall sections below the fold; `.dpx-panel`,
+  `.dpx-panel-hover` and `.dpx-skeleton` are in `src/index.css`.
+
+### Deploying
+
+`Dockerfile` is a three-stage build (prod deps, build, runner). `.dockerignore` keeps the context
+small, which is most of a container build's wall time. `render.yaml` describes the Render service.
+`package-lock.json` is committed and required by `npm ci` in the image.

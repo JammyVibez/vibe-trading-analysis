@@ -35,6 +35,7 @@ import {
 } from "../types";
 import { NotesBarAndModal } from "./NotesBarAndModal";
 import { RoleBadge } from "./RoleBadge";
+import { StatTile } from "./ui/DashboardKit";
 
 interface HomeDashboardViewProps {
   user: UserProfile;
@@ -185,6 +186,26 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
     return "DPX Mentorship";
   };
 
+  // Everything in the snapshot is derived from data already on the page, so the strip costs no
+  // extra request and can never disagree with the sections below it.
+  const liveSignals = signals.filter(
+    (s) => s.status === "published" && (s.outcomeStatus === "ACTIVE" || s.outcomeStatus === "TP_HIT")
+  );
+  const openSignalCount = signals.filter(
+    (s) => s.status === "published" && s.outcomeStatus === "ACTIVE"
+  ).length;
+  const marketUp = marketItems.filter((i) => i.changePct >= 0).length;
+  const classCountdown = (() => {
+    if (!nextClass) return "No class scheduled";
+    const ms = new Date(nextClass.scheduledAt).getTime() - Date.now();
+    if (Number.isNaN(ms)) return nextClass.title;
+    if (ms <= 0) return "Starting now";
+    const hours = Math.floor(ms / 3_600_000);
+    if (hours >= 24) return `In ${Math.floor(hours / 24)}d ${hours % 24}h`;
+    if (hours >= 1) return `In ${hours}h ${Math.floor((ms % 3_600_000) / 60_000)}m`;
+    return `In ${Math.max(1, Math.floor(ms / 60_000))}m`;
+  })();
+
   const directoryItems = [
     {
       title: "Signals",
@@ -327,6 +348,46 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           <Settings className="w-4 h-4 text-[#4B5563] dark:text-[#9BA3B0]" />
           <span>Settings</span>
         </button>
+      </div>
+
+      {/* Desk snapshot: the four numbers a member checks before anything else */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+        <StatTile
+          label="Open signals"
+          value={loading && signals.length === 0 ? "—" : openSignalCount}
+          sub={
+            liveSignals.length > 0
+              ? `${liveSignals.length} live · ${liveSignals[0]?.symbol ?? ""}`
+              : "Nothing live right now"
+          }
+          tone={openSignalCount > 0 ? "teal" : "neutral"}
+          icon={BarChart2}
+          onClick={() => onNavigate("signals")}
+        />
+        <StatTile
+          label="Market pulse"
+          value={`${marketUp}/${marketItems.length || 0}`}
+          sub={marketItems.length > 0 ? "Symbols trading up" : "Quotes loading"}
+          tone={marketUp * 2 >= marketItems.length && marketItems.length > 0 ? "success" : "warning"}
+          icon={Compass}
+          onClick={() => onNavigate("signals")}
+        />
+        <StatTile
+          label="Streak"
+          value={`${user.streakDays || 1}d`}
+          sub={`${(user.xpPoints || 0).toLocaleString()} XP earned`}
+          tone="teal"
+          icon={Trophy}
+          onClick={() => onNavigate("profile")}
+        />
+        <StatTile
+          label="Next live class"
+          value={classCountdown}
+          sub={nextClass ? nextClass.title : "Check the Academy calendar"}
+          tone={nextClass ? "neutral" : "warning"}
+          icon={Calendar}
+          onClick={() => onNavigate("academy")}
+        />
       </div>
 
       {/* 24h Member Notes Strip */}
@@ -484,7 +545,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
       </div>
 
       {/* Workspace Directory Grid — Shared 2-column (3-column desktop) layout in White & Dark Themes */}
-      <section className="space-y-3.5 pt-1">
+      <section className="space-y-3.5 pt-1 dpx-defer">
         <div className="flex items-center justify-between">
           <h2 className="text-base sm:text-lg font-display font-bold tracking-tight text-[#0D1016] dark:text-white">
             Workspace Directory
@@ -520,7 +581,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
       </section>
 
       {/* Success Stories Preview */}
-      <section className="space-y-3.5 pt-1">
+      <section className="space-y-3.5 pt-1 dpx-defer">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-display font-bold tracking-tight text-[#0D1016] dark:text-white">
             Success Stories
@@ -684,7 +745,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
       </section>
 
       {/* Live Market Overview */}
-      <section className="space-y-3.5 pt-1">
+      <section className="space-y-3.5 pt-1 dpx-defer">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-display font-bold tracking-tight text-[#0D1016] dark:text-white">
             Live Market Overview

@@ -24,7 +24,7 @@ import {
   UpcomingClassItem,
   UserProfile,
 } from "../types";
-import analystPortraitImg from "../../assets/images/dpx_analyst_portrait_1796772166079.jpg";
+import analystPortraitImg from "../../assets/images/dpx_analyst_portrait_1796772166079-full.webp";
 import { RoleBadge } from "./RoleBadge";
 
 interface AcademyViewProps {

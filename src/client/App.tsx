@@ -11,7 +11,6 @@ import {
   GraduationCap,
   Home,
   LayoutGrid,
-  Loader2,
   Lock,
   LogOut,
   MessageSquare,
@@ -57,6 +56,7 @@ import { PremiumGateCard } from "./components/PremiumGateCard";
 import { RoleBadge } from "./components/RoleBadge";
 import { WELCOME_SEEN_STORAGE_KEY, WelcomeShowcase } from "./components/WelcomeShowcase";
 import type { AdminSignalDraft } from "./signalExtractor";
+import { prefetchHandlers } from "./viewPrefetch";
 
 const AcademyView = lazy(() =>
   import("./components/AcademyView").then((m) => ({ default: m.AcademyView }))
@@ -117,10 +117,24 @@ const TeamAndMessagesView = lazy(() =>
   import("./components/TeamAndMessagesView").then((m) => ({ default: m.TeamAndMessagesView }))
 );
 
+/**
+ * A skeleton in the shape of a dashboard, not a spinner. The layout is already painted when the
+ * chunk lands, so the page appears to fill in rather than to arrive.
+ */
 const ViewChunkFallback: React.FC = () => (
-  <div className="min-h-[42dvh] flex flex-col items-center justify-center gap-2.5 p-6 text-xs text-neutral-500 dark:text-dpx-muted">
-    <Loader2 className="w-5 h-5 animate-spin text-dpx-teal" />
-    <span>Loading view…</span>
+  <div className="min-h-[42dvh] p-4 sm:p-6" aria-busy="true" aria-label="Loading view">
+    <div className="animate-pulse space-y-4">
+      <div className="h-6 w-52 rounded-md bg-neutral-200/70 dark:bg-[#1B222C]" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-[76px] rounded-xl bg-neutral-200/60 dark:bg-[#161C25]" />
+        ))}
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div className="h-56 rounded-xl bg-neutral-200/60 dark:bg-[#161C25] lg:col-span-2" />
+        <div className="h-56 rounded-xl bg-neutral-200/60 dark:bg-[#161C25]" />
+      </div>
+    </div>
   </div>
 );
 import {
@@ -1399,6 +1413,7 @@ export const App: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => handleNavigate(item.id)}
+              {...prefetchHandlers(item.id)}
               className={`relative w-full min-h-[38px] flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13.5px] transition cursor-pointer whitespace-nowrap ${
                 active
                   ? "bg-neutral-100 dark:bg-[#171C24] text-[#0D1016] dark:text-white font-semibold"

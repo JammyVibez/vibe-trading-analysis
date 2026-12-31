@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import slideAcademyImg from "../../assets/images/welcome_slide_academy_1798561689897.jpg";
-import slideCommunityImg from "../../assets/images/welcome_slide_community_1798561691520.jpg";
-import slideConfidenceImg from "../../assets/images/welcome_slide_confidence_1798561689848.jpg";
+import slideAcademyImg from "../../assets/images/welcome_slide_academy_1798561689897-full.webp";
+import slideAcademyImgSm from "../../assets/images/welcome_slide_academy_1798561689897-640.webp";
+import slideCommunityImg from "../../assets/images/welcome_slide_community_1798561691520-full.webp";
+import slideCommunityImgSm from "../../assets/images/welcome_slide_community_1798561691520-640.webp";
+import slideConfidenceImg from "../../assets/images/welcome_slide_confidence_1798561689848-full.webp";
+import slideConfidenceImgSm from "../../assets/images/welcome_slide_confidence_1798561689848-640.webp";
 
 export const WELCOME_SEEN_STORAGE_KEY = "dpx_welcome_seen_v1";
 
@@ -13,6 +16,7 @@ interface WelcomeSlide {
   whiteLine2: string;
   subtitle: string;
   image: string;
+  imageSmall: string;
   imageAlt: string;
   imagePosition: string;
 }
@@ -26,6 +30,7 @@ const WELCOME_SLIDES: WelcomeSlide[] = [
     whiteLine2: "CONFIDENCE",
     subtitle: "Making market structure clear, disciplined, and simple.",
     image: slideConfidenceImg,
+    imageSmall: slideConfidenceImgSm,
     imageAlt: "Confident trader portrait framed with glowing cyan and gold geometry",
     imagePosition: "object-[50%_22%]",
   },
@@ -37,6 +42,7 @@ const WELCOME_SLIDES: WelcomeSlide[] = [
     whiteLine2: "MARKETS",
     subtitle: "Structured Academy courses, ICT & SMC walkthroughs, and desk reviews.",
     image: slideAcademyImg,
+    imageSmall: slideAcademyImgSm,
     imageAlt: "Focused market analyst portrait with glowing cyan curve and gold chart lines",
     imagePosition: "object-[50%_30%]",
   },
@@ -48,6 +54,7 @@ const WELCOME_SLIDES: WelcomeSlide[] = [
     whiteLine2: "COMMUNITY",
     subtitle: "Transparent setups, live rooms, and a desk built around repeatable process.",
     image: slideCommunityImg,
+    imageSmall: slideCommunityImgSm,
     imageAlt: "Two confident DPX traders framed against electric cyan crescent and gold geometry",
     imagePosition: "object-[50%_24%]",
   },
@@ -151,9 +158,13 @@ export const WelcomeShowcase: React.FC<WelcomeShowcaseProps> = ({
                 <div className="relative w-full h-full lg:w-[540px] lg:h-[94%] lg:max-w-[92vw]">
                   <img
                     src={slide.image}
+                    srcSet={`${slide.imageSmall} 640w, ${slide.image} 1280w`}
+                    sizes="(max-width: 1024px) 100vw, 58vw"
                     alt={slide.imageAlt}
                     className={`w-full h-full object-cover ${slide.imagePosition}`}
                     draggable={false}
+                    decoding="async"
+                    fetchPriority={i === 0 ? "high" : "low"}
                   />
                   {/* Desktop side & top edge feathering so artwork melts seamlessly into #000000 */}
                   <div

@@ -1,0 +1,15 @@
+# Keep the build context small: node_modules and build output are produced inside the image, and
+# sending them from the host is what makes a container build slow.
+node_modules
+dist
+dist-server
+dev-dist
+.git
+.vibe-data
+.convex
+*.log
+.env
+.env.*
+!.env.example
+tmp-*
+docs
