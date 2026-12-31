@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { LessonMarkdown } from "./LessonMarkdown.js";
 import {
   ArrowLeft,
   ArrowRight,
@@ -488,9 +489,11 @@ export const AcademyView: React.FC<AcademyViewProps> = ({
                       {activeLesson.summary}
                     </p>
                   )}
-                  <div className="whitespace-pre-wrap">
-                    {activeLesson.contentMarkdown || "Study notes will appear here."}
-                  </div>
+                  {activeLesson.contentMarkdown ? (
+                    <LessonMarkdown markdown={activeLesson.contentMarkdown} />
+                  ) : (
+                    <p className="text-[#5C6472] dark:text-[#8B93A1]">Study notes will appear here.</p>
+                  )}
                 </div>
 
                 {/* Personal Lesson Notes */}
