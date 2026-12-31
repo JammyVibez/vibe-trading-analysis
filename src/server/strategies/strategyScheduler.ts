@@ -94,6 +94,7 @@ export async function runStrategyReview(params?: {
           stopZ: report.plan.signal.stopZ,
           targetZ: report.plan.signal.targetZ,
           timeframe: report.timeframe,
+          levels: report.plan.levels,
           now,
         });
       }

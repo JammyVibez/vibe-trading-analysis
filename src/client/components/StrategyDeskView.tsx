@@ -65,6 +65,26 @@ interface PairReport {
   error: string | null;
 }
 
+interface PaperPositionView {
+  id: string;
+  symbolA: string;
+  symbolB: string;
+  spreadSide: "long_spread" | "short_spread";
+  directionA: "BUY" | "SELL";
+  directionB: "BUY" | "SELL";
+  entryZ: number;
+  stopZ: number;
+  targetZ: number;
+  timeframe: string;
+  openedAt: string;
+  riskAmount: number;
+  currentZ: number | null;
+  r: number | null;
+  pnl: number | null;
+  progressPct: number | null;
+  levels: PairLevels | null;
+}
+
 interface PaperSummary {
   balance: number;
   equity: number;
@@ -78,6 +98,7 @@ interface PaperSummary {
   riskPerTrade: number;
   riskMultiplier: number;
   lastTradeAt: string | null;
+  positions?: PaperPositionView[];
 }
 
 interface ReadinessEntry {
@@ -169,6 +190,75 @@ const LegRow: React.FC<{ leg: LegLevels; accent: "long" | "short" }> = ({ leg, a
           {price(leg.tp2)} <span className="text-dpx-muted">/</span> {price(leg.tp3)}
         </div>
       </div>
+    </div>
+  );
+};
+
+const OpenPositionCard: React.FC<{ position: PaperPositionView }> = ({ position }) => {
+  const r = position.r;
+  const tone = r === null ? "text-dpx-muted" : r >= 0 ? "text-emerald-500" : "text-rose-500";
+  const levels = position.levels;
+  return (
+    <div className="rounded-lg border border-dpx-border bg-dpx-surface/50 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-dpx-text">
+            {position.symbolA} / {position.symbolB}
+          </span>
+          <span className="rounded bg-neutral-500/10 px-1.5 py-0.5 text-[10px] uppercase text-dpx-muted">
+            {position.spreadSide === "short_spread" ? "short spread" : "long spread"}
+          </span>
+          <span className="text-[10px] text-dpx-muted">{position.timeframe}</span>
+        </div>
+        <div className="flex items-center gap-3 text-xs">
+          <span className="text-dpx-muted">
+            entered z <span className="font-mono text-dpx-text">{signed(position.entryZ)}</span>
+            {position.currentZ !== null && (
+              <>
+                {" → "}
+                <span className="font-mono text-dpx-text">{signed(position.currentZ)}</span>
+              </>
+            )}
+          </span>
+          <span className={`font-mono font-semibold ${tone}`}>
+            {r === null ? "unmarked" : `${signed(r, 3)}R`}
+          </span>
+          <span className={`font-mono ${tone}`}>
+            {position.pnl === null ? "—" : `${position.pnl >= 0 ? "+" : "-"}$${Math.abs(position.pnl).toFixed(4)}`}
+          </span>
+        </div>
+      </div>
+
+      {position.progressPct !== null && (
+        <div className="mb-2 h-1 overflow-hidden rounded-full bg-neutral-500/20">
+          <div
+            className={`h-full rounded-full ${r !== null && r >= 0 ? "bg-emerald-500" : "bg-rose-500"}`}
+            style={{ width: `${position.progressPct}%` }}
+          />
+        </div>
+      )}
+
+      {levels ? (
+        <div className="space-y-1">
+          <LegRow leg={levels.legA} accent={position.directionA === "BUY" ? "long" : "short"} />
+          <LegRow leg={levels.legB} accent={position.directionB === "BUY" ? "long" : "short"} />
+        </div>
+      ) : (
+        <p className="text-[11px] text-dpx-muted">
+          Opened before levels were stored — this trade carries its z targets only (stop {signed(position.stopZ)},
+          target {signed(position.targetZ)}).
+        </p>
+      )}
+
+      <p className="mt-2 text-[11px] text-dpx-muted">
+        Risking {money(position.riskAmount)} · opened{" "}
+        {new Date(position.openedAt).toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        })}
+      </p>
     </div>
   );
 };
@@ -305,6 +395,16 @@ export const StrategyDeskView: React.FC = () => {
               </div>
             ))}
           </div>
+          {(summary.positions?.length ?? 0) > 0 && (
+            <div className="mt-3 space-y-2">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-dpx-muted">
+                Open positions · marked live
+              </div>
+              {summary.positions!.map((position) => (
+                <OpenPositionCard key={position.id} position={position} />
+              ))}
+            </div>
+          )}
           <p className="mt-3 text-[11px] text-dpx-muted">
             Started at {money(summary.startingBalance)} · {summary.openPositions} open ·{" "}
             {summary.totalR >= 0 ? "+" : ""}

@@ -21,7 +21,7 @@ import {
   runStrategyBacktestForUser,
 } from "../server/strategies/strategyService.js";
 import { measureStrategyReadiness } from "../server/strategies/strategyReadiness.js";
-import { currentPairsSignals } from "../server/strategies/pairsSignals.js";
+import { currentPairsSignals, currentPairsZ } from "../server/strategies/pairsSignals.js";
 import {
   loadPaperAccount,
   createPaperAccount,
@@ -188,9 +188,10 @@ scalpingRouter.get("/api/scalping/strategies/readiness", requireStaffScalpingEng
   }
 });
 
-scalpingRouter.get("/api/scalping/paper/account", requirePremiumScalpSignals, (_req: Request, res: Response) => {
+scalpingRouter.get("/api/scalping/paper/account", requirePremiumScalpSignals, async (_req: Request, res: Response) => {
   const account = loadPaperAccount();
-  res.json({ account, summary: summarisePaperAccount(account) });
+  const currentZ = await currentPairsZ().catch(() => ({}) as Record<string, number>);
+  res.json({ account, summary: summarisePaperAccount(account, currentZ) });
 });
 
 scalpingRouter.post("/api/scalping/paper/reset", requireStaffScalpingEngine, (req: Request, res: Response) => {

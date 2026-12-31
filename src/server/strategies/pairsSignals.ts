@@ -206,6 +206,32 @@ export async function currentPairsSignals(params?: {
   return out;
 }
 
+let zCache: { at: number; value: Record<string, number> } | null = null;
+const Z_TTL_MS = 60 * 1000;
+
+/**
+ * Current z for every traded pair, without the backtest that `currentPairsSignals` runs. Used to
+ * mark open demo positions, which happens on every page load and must stay cheap.
+ */
+export async function currentPairsZ(params?: { timeframe?: string; bars?: number }): Promise<Record<string, number>> {
+  const timeframe = params?.timeframe ?? "1h";
+  const bars = params?.bars ?? 1200;
+  if (zCache && Date.now() - zCache.at < Z_TTL_MS) return zCache.value;
+  const out: Record<string, number> = {};
+  for (const { a, b } of DEFAULT_PAIRS) {
+    try {
+      const { A, B, barsA, barsB } = await alignedPair(a, b, timeframe, bars);
+      if (barsA.length < 60) continue;
+      const stats = zScoreAt(barsA, barsB, barsA.length - 1);
+      if (stats) out[`${A.display}/${B.display}`] = Number(stats.z.toFixed(4));
+    } catch {
+      // an unmarkable pair is left unmarked rather than zeroed, which would fake a profit
+    }
+  }
+  zCache = { at: Date.now(), value: out };
+  return out;
+}
+
 export function lastPairsScanAt(): number | null {
   return planCache.get("last") ?? null;
 }
