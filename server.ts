@@ -11,6 +11,7 @@ import { startSignalLifecycleMonitor } from "./src/server/platformStore.js";
 import { startMarketIntelligenceScheduler } from "./src/server/marketIntelligence.js";
 import { checkAllUsersOpenJournalSetups } from "./src/server/outcomeTracker.js";
 import { startScalpingMonitorScheduler } from "./src/server/scalpingService.js";
+import { startStrategyScheduler } from "./src/server/strategies/strategyScheduler.js";
 import { runDueAdminSniperAutoScan } from "./src/server/sniperScanner.js";
 import { runScheduledPositionMonitorSweep } from "./src/server/tradePositionMonitor.js";
 
@@ -141,6 +142,10 @@ async function startServer() {
 
   // AI Scalping Mode background monitor (live WS tracking & periodic multi-TF scans)
   startScalpingMonitorScheduler();
+
+  // Strategy review loop: re-measures every strategy, flags the 100-trade review milestone, and
+  // keeps the $5 demo book in step with live pairs signals.
+  startStrategyScheduler();
 
   // Evidence-based signal lifecycle & entry-timing monitor (fills, misses, TP/SL)
   startSignalLifecycleMonitor();

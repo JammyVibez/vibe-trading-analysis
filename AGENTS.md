@@ -93,3 +93,17 @@ State as of 2026-12-31, chosen deliberately rather than by accident:
   withheld. They must stay withheld until their own measurement clears the gate. Do not "enable them
   for variety"; a losing strategy does not diversify a winning one.
 - `npm test` globs `src/server/**/*.test.ts`. Before that fix the strategy suites silently never ran.
+
+### Demo book and the review loop (2026-12-31)
+
+- `src/server/paperTrading.ts` — persistent demo book, starts at **$5**, 1% risk per trade times the
+  strategy's 0.25 multiplier = **$0.0125 risked per trade**. P&L is booked in R times the risked
+  dollars, so no lot sizes or notional are needed. Saved to `paper-pairs_demo.json` under
+  `DPX_DATA_DIR`.
+- `src/server/strategies/strategyScheduler.ts` — runs every 6h from `server.ts`: re-measures every
+  strategy, emits a milestone per strategy/instrument (`reviewDue` at 100 trades), and syncs the demo
+  book with live pairs signals. `GET /api/scalping/strategies/review` for the last pass,
+  `POST .../review/run` to force one.
+- $5 is a measurement account, not a trading account. No retail broker takes a $5 deposit, and one
+  minimum 0.01 lot on a 30 pip stop already risks more than the whole balance. Its job is to prove
+  the edge forward with zero capital at risk, then real money starts at a size that matters.
