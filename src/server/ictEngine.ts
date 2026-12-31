@@ -2774,6 +2774,7 @@ export function analyzeIctOnBars(params: {
   const isRecentActive = (timeVal: number) => computeBarsAgo(timeVal) <= 28;
   const recentSweepValid = Boolean(latestSweep && computeBarsAgo(latestSweep.time, latestSweep.idx) <= 24);
   const recentDispValid = Boolean(latestDisp && computeBarsAgo(latestDisp.time, latestDisp.idx) <= 20);
+  const MIN_TARGET_R = 1.5;
   const minTpStep = Math.max(
     atr14 * 0.15,
     instrument.assetClass === "forex" ? (instrument.display.includes("JPY") ? 0.02 : 0.0005) : 0.0002
@@ -2853,11 +2854,16 @@ export function analyzeIctOnBars(params: {
     }
 
     if (triggerPrice !== null && triggerPrice > 0) {
-      const candidateSl = roundPrice(
-        Math.min(entryLow - atr14 * 0.45, quant.structure.recentSwingLow - atr14 * 0.2)
-      );
+      // Stop behind the nearest structure that actually invalidates the idea, clamped so risk stays
+      // inside 0.6–1.5 ATR. Picking the further of the two levels produced 4–7 ATR stops that no
+      // scalp-scale target can pay for.
+      const zoneStop = entryLow - atr14 * 0.45;
+      const swingStop = quant.structure.recentSwingLow - atr14 * 0.2;
+      const tightestStop = triggerPrice - atr14 * 0.6;
+      const widestStop = triggerPrice - atr14 * 1.5;
+      const candidateSl = roundPrice(Math.min(Math.max(Math.max(zoneStop, swingStop), widestStop), tightestStop));
       const slDist = Math.max(atr14 * 0.6, triggerPrice - candidateSl, minTpStep);
-      stopLoss = roundPrice(Math.min(candidateSl, entryLow - minTpStep));
+      stopLoss = candidateSl;
       keyInvalidation = stopLoss;
 
       // Use genuine structural / liquidity target without artificial 2.0R overrides
@@ -2874,7 +2880,14 @@ export function analyzeIctOnBars(params: {
               ? fibExt127
               : roundPrice(Math.max(triggerPrice + slDist * 2.0, entryHigh + minTpStep * 2));
 
-      tp1 = roundPrice(Math.max(structuralTp1, entryHigh + minTpStep));
+      // A target closer than 1.5R is not worth the risk; extend to a measured 2R when the nearest
+      // liquidity pool sits inside the trade.
+      const minRewardDistance = slDist * MIN_TARGET_R;
+      const payableTp1 =
+        structuralTp1 - triggerPrice >= minRewardDistance
+          ? structuralTp1
+          : roundPrice(triggerPrice + slDist * 2.0);
+      tp1 = roundPrice(Math.max(payableTp1, entryHigh + minTpStep));
       const tpStep = Math.max(slDist * 0.85, minTpStep);
       tp2 = roundPrice(Math.max(tp1 + tpStep, quant.institutional.pwh ?? tp1 + tpStep));
       tp3 = roundPrice(Math.max(tp2 + tpStep, tp2 + minTpStep));
@@ -2956,11 +2969,14 @@ export function analyzeIctOnBars(params: {
     }
 
     if (triggerPrice !== null && triggerPrice > 0) {
-      const candidateSl = roundPrice(
-        Math.max(entryHigh + atr14 * 0.45, quant.structure.recentSwingHigh + atr14 * 0.2)
-      );
+      // Mirrors the bullish clamp: nearest invalidating structure, risk held to 0.6–1.5 ATR.
+      const zoneStop = entryHigh + atr14 * 0.45;
+      const swingStop = quant.structure.recentSwingHigh + atr14 * 0.2;
+      const tightestStop = triggerPrice + atr14 * 0.6;
+      const widestStop = triggerPrice + atr14 * 1.5;
+      const candidateSl = roundPrice(Math.max(Math.min(Math.min(zoneStop, swingStop), widestStop), tightestStop));
       const slDist = Math.max(atr14 * 0.6, candidateSl - triggerPrice, minTpStep);
-      stopLoss = roundPrice(Math.max(candidateSl, entryHigh + minTpStep));
+      stopLoss = candidateSl;
       keyInvalidation = stopLoss;
 
       const fibExtNeg = roundPrice(
@@ -2979,7 +2995,12 @@ export function analyzeIctOnBars(params: {
               ? fibExtNeg
               : roundPrice(Math.max(0.0001, Math.min(triggerPrice - slDist * 2.0, entryLow - minTpStep * 2)));
 
-      tp1 = roundPrice(Math.max(0.0001, Math.min(structuralTp1, entryLow - minTpStep)));
+      const minRewardDistance = slDist * MIN_TARGET_R;
+      const payableTp1 =
+        triggerPrice - structuralTp1 >= minRewardDistance
+          ? structuralTp1
+          : roundPrice(triggerPrice - slDist * 2.0);
+      tp1 = roundPrice(Math.max(0.0001, Math.min(payableTp1, entryLow - minTpStep)));
       const tpStep = Math.max(slDist * 0.85, minTpStep);
       const candTp2 = roundPrice(Math.max(0.0001, Math.min(tp1 - tpStep, quant.institutional.pwl ?? tp1 - tpStep)));
       tp2 = candTp2 < tp1 ? candTp2 : null;

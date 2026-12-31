@@ -213,6 +213,8 @@ export interface ScalpingConfig {
   minRiskReward: number;
   minConfidence: number;
   maxSpreadBps: number;
+  /** Reject setups whose stop is further than this many ATR — those are swing trades, not scalps. */
+  maxRiskAtr?: number;
   spreadPolicy?: SpreadExecutionPolicy;
   autoExpireMinutes: number;
   notificationsEnabled: boolean;
@@ -319,6 +321,7 @@ export const DEFAULT_SCALPING_CONFIG: ScalpingConfig = {
   minRiskReward: 2.0,
   minConfidence: 70,
   maxSpreadBps: 18,
+  maxRiskAtr: 1.8,
   spreadPolicy: "block_when_unavailable",
   autoExpireMinutes: 90,
   notificationsEnabled: true,
@@ -355,6 +358,35 @@ export function timeframeRoleOf(tf: ScalpingTimeframe): "bias" | "structure" | "
   if (tf === "1d" || tf === "4h" || tf === "1h") return "bias";
   if (tf === "30m" || tf === "15m") return "structure";
   return "entry";
+}
+
+/**
+ * Candle extremes only describe price action that happened *after* the bar opened. Judging a setup
+ * against a bar that opened before the setup existed stops it out on a low that printed before the
+ * entry zone was ever drawn, so extremes from pre-existing bars are discarded in favour of live price.
+ */
+export function candleExtremesSince(params: {
+  price: number;
+  candleHigh?: number | null;
+  candleLow?: number | null;
+  candleStartMs?: number | null;
+  referenceMs?: number | null;
+}): { high: number; low: number } {
+  const { price } = params;
+  const hasHigh = typeof params.candleHigh === "number" && Number.isFinite(params.candleHigh);
+  const hasLow = typeof params.candleLow === "number" && Number.isFinite(params.candleLow);
+  const hasTimes =
+    typeof params.candleStartMs === "number" &&
+    Number.isFinite(params.candleStartMs) &&
+    typeof params.referenceMs === "number" &&
+    Number.isFinite(params.referenceMs);
+  if (hasTimes && (params.candleStartMs as number) < (params.referenceMs as number)) {
+    return { high: price, low: price };
+  }
+  return {
+    high: Math.max(price, hasHigh ? (params.candleHigh as number) : price),
+    low: Math.min(price, hasLow ? (params.candleLow as number) : price),
+  };
 }
 
 /**
@@ -647,6 +679,10 @@ export function validateDirectionalEntry(params: {
   alreadyTriggered?: boolean;
   structureInvalidated?: boolean;
   structureInvalidationReason?: string | null;
+  /** Open time (ms) of the bar supplying candleHigh/candleLow. */
+  candleStartMs?: number | null;
+  /** Moment (ms) the setup/trigger came into existence; earlier bars cannot judge it. */
+  referenceMs?: number | null;
 }): EntryValidationResult {
   const spreadCheck = evaluateSpreadPolicy({
     spreadBps: params.spreadBps,
@@ -749,14 +785,13 @@ export function validateDirectionalEntry(params: {
     };
   }
 
-  const high =
-    typeof params.candleHigh === "number" && Number.isFinite(params.candleHigh)
-      ? Math.max(price, params.candleHigh)
-      : price;
-  const low =
-    typeof params.candleLow === "number" && Number.isFinite(params.candleLow)
-      ? Math.min(price, params.candleLow)
-      : price;
+  const { high, low } = candleExtremesSince({
+    price,
+    candleHigh: params.candleHigh,
+    candleLow: params.candleLow,
+    candleStartMs: params.candleStartMs,
+    referenceMs: params.referenceMs,
+  });
 
   const invLevel = params.invalidationLevel ?? params.stopLoss;
   if (invLevel !== null && Number.isFinite(invLevel)) {
@@ -1024,6 +1059,7 @@ export function evaluateScalpingEntrySetup(params: {
   const lastPrice = report.lastPrice;
   const atr = Math.max(report.atr14 || 0, lastPrice * 0.0005);
   const spreadPolicy: SpreadExecutionPolicy = config.spreadPolicy ?? "block_when_unavailable";
+  const maxRiskAtr = config.maxRiskAtr ?? DEFAULT_SCALPING_CONFIG.maxRiskAtr ?? 1.8;
   const spreadCheck = evaluateSpreadPolicy({
     spreadBps,
     maxSpreadBps: config.maxSpreadBps,
@@ -1211,10 +1247,14 @@ export function evaluateScalpingEntrySetup(params: {
       ? Number((Math.abs(takeProfit - entryPrice) / riskDist).toFixed(2))
       : null;
 
-  const step7Pass = Boolean(geometryValid && riskDist > 0 && rr !== null);
-  const step7Detail = step7Pass
-    ? `SL ${stopLoss} · TP1 ${takeProfit} · TP2 ${takeProfit2} (Risk dist ${roundPrice(riskDist)}).`
-    : "Unable to construct valid SL/TP geometry around current price.";
+  const riskAtrMultiple = riskDist > 0 ? Number((riskDist / atr).toFixed(2)) : null;
+  const riskWithinScalpTolerance = riskAtrMultiple !== null && riskAtrMultiple <= maxRiskAtr;
+  const step7Pass = Boolean(geometryValid && riskDist > 0 && rr !== null && riskWithinScalpTolerance);
+  const step7Detail = !geometryValid
+    ? "Unable to construct valid SL/TP geometry around current price."
+    : !riskWithinScalpTolerance
+      ? `Stop sits ${riskAtrMultiple?.toFixed(2)}x ATR from entry — beyond the ${maxRiskAtr}x ATR scalp tolerance, so this structure is a swing trade rather than a scalp.`
+      : `SL ${stopLoss} · TP1 ${takeProfit} · TP2 ${takeProfit2} (Risk ${roundPrice(riskDist)} = ${riskAtrMultiple?.toFixed(2)}x ATR).`;
 
   // Step 8: Spread & Risk:Reward gate — NEVER silently pass missing spread!
   const rrOk = rr !== null && rr >= config.minRiskReward;
@@ -1401,6 +1441,8 @@ export function evaluateSignalLifecycleTick(
     spreadPolicy?: SpreadExecutionPolicy;
     structureInvalidated?: boolean;
     structureInvalidationReason?: string | null;
+    /** Open time (ms) of the bar supplying candleHigh/candleLow. */
+    candleStartMs?: number | null;
   }
 ): {
   updated: ScalpingSignalRecord;
@@ -1431,8 +1473,6 @@ export function evaluateSignalLifecycleTick(
   const nowMs = Date.parse(nowIso);
   const createdMs = Date.parse(signal.createdAt);
   const roundedLive = roundPrice(livePrice);
-  const high = Math.max(livePrice, options?.candleHigh ?? livePrice);
-  const low = Math.min(livePrice, options?.candleLow ?? livePrice);
   const isBuy = signal.direction === "BUY";
   const maxAgeMin = options?.autoExpireMinutes ?? 90;
   const riskDist = Math.max(1e-9, Math.abs((signal.triggeredPrice ?? signal.entryPrice) - signal.stopLoss));
@@ -1489,6 +1529,8 @@ export function evaluateSignalLifecycleTick(
       alreadyTriggered: false,
       structureInvalidated: options?.structureInvalidated,
       structureInvalidationReason: options?.structureInvalidationReason,
+      candleStartMs: options?.candleStartMs,
+      referenceMs: createdMs,
     });
 
     if (validation.state === "invalidated" || validation.state === "missed_entry") {
@@ -1599,9 +1641,16 @@ export function evaluateSignalLifecycleTick(
   }
 
   // Triggered / Active signal: check SL conservatively first if both SL & TP appear in same candle range
-  const hitSl = isBuy ? low <= signal.stopLoss : high >= signal.stopLoss;
-  const hitTp = isBuy ? high >= signal.takeProfit : low <= signal.takeProfit;
   const startMs = signal.triggeredAt ? Date.parse(signal.triggeredAt) : createdMs;
+  const tradeExtremes = candleExtremesSince({
+    price: livePrice,
+    candleHigh: options?.candleHigh,
+    candleLow: options?.candleLow,
+    candleStartMs: options?.candleStartMs,
+    referenceMs: startMs,
+  });
+  const hitSl = isBuy ? tradeExtremes.low <= signal.stopLoss : tradeExtremes.high >= signal.stopLoss;
+  const hitTp = isBuy ? tradeExtremes.high >= signal.takeProfit : tradeExtremes.low <= signal.takeProfit;
   const durationMin = Math.max(1, Math.round((nowMs - startMs) / 60_000));
 
   if (hitSl) {
