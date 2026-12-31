@@ -22,7 +22,12 @@ import {
 } from "../server/strategies/strategyService.js";
 import { measureStrategyReadiness } from "../server/strategies/strategyReadiness.js";
 import { currentPairsSignals } from "../server/strategies/pairsSignals.js";
-import { loadPaperAccount, createPaperAccount, savePaperAccount } from "../server/paperTrading.js";
+import {
+  loadPaperAccount,
+  createPaperAccount,
+  savePaperAccount,
+  summarisePaperAccount,
+} from "../server/paperTrading.js";
 import { lastStrategyReview, runStrategyReview } from "../server/strategies/strategyScheduler.js";
 
 export const scalpingRouter = Router();
@@ -184,7 +189,8 @@ scalpingRouter.get("/api/scalping/strategies/readiness", requireStaffScalpingEng
 });
 
 scalpingRouter.get("/api/scalping/paper/account", requirePremiumScalpSignals, (_req: Request, res: Response) => {
-  res.json({ account: loadPaperAccount() });
+  const account = loadPaperAccount();
+  res.json({ account, summary: summarisePaperAccount(account) });
 });
 
 scalpingRouter.post("/api/scalping/paper/reset", requireStaffScalpingEngine, (req: Request, res: Response) => {

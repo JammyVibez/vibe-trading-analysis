@@ -24,6 +24,7 @@ import {
   Users,
   X,
   Zap,
+  Target,
 } from "lucide-react";
 import {
   clearAuthToken,
@@ -102,6 +103,10 @@ const SignalsCentreView = lazy(() =>
 const ScalpingModeView = lazy(() =>
   import("./components/ScalpingModeView").then((m) => ({ default: m.ScalpingModeView }))
 );
+
+const StrategyDeskView = lazy(() =>
+  import("./components/StrategyDeskView").then((m) => ({ default: m.StrategyDeskView }))
+);
 const StreamView = lazy(() =>
   import("./components/StreamView").then((m) => ({ default: m.StreamView }))
 );
@@ -158,6 +163,7 @@ const NAV_ITEMS: Array<{
   { id: "stream", label: "Success Stories", group: "main", icon: Trophy },
   { id: "team_dm", label: "DPX Team & DMs", group: "main", icon: MessageSquare },
   { id: "scalping", label: "Scalping Mode", group: "tools", icon: Zap, premiumOnly: true },
+  { id: "strategies", label: "Strategy Desk", group: "tools", icon: Target, premiumOnly: true },
   { id: "journal", label: "Paper Journal", group: "tools", icon: BookOpenCheck, premiumOnly: true },
   { id: "backtest", label: "Backtest Lab", group: "tools", icon: Activity, premiumOnly: true },
   { id: "membership", label: "Membership", group: "account", icon: Crown },
@@ -1658,6 +1664,8 @@ export const App: React.FC = () => {
               onNavigate={handleNavigate}
             />
           )}
+
+          {nav === "strategies" && <StrategyDeskView />}
 
           {nav === "market_intel" && (
             <MarketIntelligenceView user={user} onNavigate={handleNavigate} />

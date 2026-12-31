@@ -107,3 +107,17 @@ State as of 2026-12-31, chosen deliberately rather than by accident:
 - $5 is a measurement account, not a trading account. No retail broker takes a $5 deposit, and one
   minimum 0.01 lot on a 30 pip stop already risks more than the whole balance. Its job is to prove
   the edge forward with zero capital at risk, then real money starts at a size that matters.
+
+#### Strategy Desk (2026-12-31)
+
+- `src/client/components/StrategyDeskView.tsx`, tab `strategies` (premium), sidebar "Strategy Desk"
+  under Practice & Analysis. Reads `/api/scalping/strategies/pairs-signals`, `/paper/account`,
+  `/strategies/readiness` (staff) and `/strategies/review` (staff); degrades to a notice when the
+  readiness call returns 403.
+- `pairsPriceLevels()` in `pairsRelativeValue.ts` turns z levels into prices for both legs. The ratio
+  is what reverts, so each leg is solved against the other held at entry:
+  `legA = legB * exp(mean + z*sd)`, `legB = legA / exp(mean + z*sd)`. Ladder is TP1 at half the
+  entry stretch, TP2 at a quarter, TP3 at the mean; the stop is the fixed `stopZ`. R multiples come
+  from the fill z, so they track the signal that actually fired.
+- The measured backtest exits at TP3 (z=0). TP1/TP2 are optional scale-outs and are not what the
+  +1.13R / +0.80R expectancy was measured on — do not present them as measured.
