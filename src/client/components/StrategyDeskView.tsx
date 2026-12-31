@@ -185,7 +185,7 @@ function CheckChip({ check }: { check: PairCheck }) {
   return (
     <span
       title={check.note}
-      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] ${
         check.pass
           ? "bg-emerald-500/10 text-emerald-500"
           : check.hard
@@ -205,7 +205,7 @@ function PairChecks({ structure }: { structure: PairStructure }) {
     <div className="mt-2 space-y-1.5">
       <div className="flex flex-wrap items-center gap-1">
         <span
-          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+          className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold ${
             structure.confirmed
               ? "bg-emerald-500/15 text-emerald-500"
               : "bg-amber-500/15 text-amber-500"
@@ -227,42 +227,42 @@ function PairChecks({ structure }: { structure: PairStructure }) {
   );
 }
 
-const LegRow: React.FC<{ leg: LegLevels; accent: "long" | "short" }> = ({ leg, accent }) => {
+const LegRow: React.FC<{ leg: LegLevels }> = ({ leg }) => {
   const buy = leg.direction === "BUY";
+  const badge = (
+    <>
+      <span
+        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+          buy ? "bg-emerald-500/15 text-emerald-500" : "bg-rose-500/15 text-rose-500"
+        }`}
+      >
+        {buy ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
+        {leg.direction}
+      </span>
+      <span className="truncate font-semibold text-dpx-text">{leg.symbol}</span>
+    </>
+  );
+  const cell = (label: string, value: string, tone: string) => (
+    <div className="min-w-0">
+      <div className={`text-[10px] uppercase tracking-wide ${tone}`}>{label}</div>
+      <div className={`truncate font-mono tabular-nums ${tone === "text-dpx-muted" ? "text-dpx-text" : tone}`}>
+        {value}
+      </div>
+    </div>
+  );
+
   return (
-    <div className="grid grid-cols-6 items-center gap-2 rounded-lg border border-dpx-border bg-dpx-surface/60 px-3 py-2 text-xs">
-      <div className="col-span-2 flex items-center gap-2">
-        <span
-          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-            buy
-              ? "bg-emerald-500/15 text-emerald-500"
-              : accent === "short"
-                ? "bg-rose-500/15 text-rose-500"
-                : "bg-rose-500/15 text-rose-500"
-          }`}
-        >
-          {buy ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-          {leg.direction}
-        </span>
-        <span className="font-semibold text-dpx-text">{leg.symbol}</span>
-      </div>
-      <div>
-        <div className="text-[10px] uppercase tracking-wide text-dpx-muted">Entry</div>
-        <div className="font-mono text-dpx-text">{price(leg.entry)}</div>
-      </div>
-      <div>
-        <div className="text-[10px] uppercase tracking-wide text-rose-500">SL</div>
-        <div className="font-mono text-rose-500">{price(leg.stop)}</div>
-      </div>
-      <div>
-        <div className="text-[10px] uppercase tracking-wide text-emerald-500">TP1</div>
-        <div className="font-mono text-emerald-500">{price(leg.tp1)}</div>
-      </div>
-      <div>
-        <div className="text-[10px] uppercase tracking-wide text-emerald-500">TP2 / TP3</div>
-        <div className="font-mono text-emerald-500">
-          {price(leg.tp2)} <span className="text-dpx-muted">/</span> {price(leg.tp3)}
-        </div>
+    <div className="rounded-lg border border-dpx-border bg-dpx-surface/60 px-3 py-2 text-xs">
+      {/* Phone: the symbol gets its own line, then the ladder flows three per row. Six fixed columns
+          on a 390px screen overlap the labels with the prices. */}
+      <div className="mb-1.5 flex items-center gap-2 sm:hidden">{badge}</div>
+      <div className="grid grid-cols-3 items-center gap-x-3 gap-y-2 sm:grid-cols-7 sm:gap-2">
+        <div className="hidden items-center gap-2 sm:col-span-2 sm:flex">{badge}</div>
+        {cell("Entry", price(leg.entry), "text-dpx-muted")}
+        {cell("SL", price(leg.stop), "text-rose-500")}
+        {cell("TP1", price(leg.tp1), "text-emerald-500")}
+        {cell("TP2", price(leg.tp2), "text-emerald-500")}
+        {cell("TP3", price(leg.tp3), "text-emerald-500")}
       </div>
     </div>
   );
@@ -279,12 +279,15 @@ const OpenPositionCard: React.FC<{ position: PaperPositionView }> = ({ position 
           <span className="text-xs font-semibold text-dpx-text">
             {position.symbolA} / {position.symbolB}
           </span>
-          <span className="rounded bg-neutral-500/10 px-1.5 py-0.5 text-[10px] uppercase text-dpx-muted">
-            {position.spreadSide === "short_spread" ? "short spread" : "long spread"}
+          <span className="whitespace-nowrap rounded bg-neutral-500/10 px-1.5 py-0.5 text-[10px] uppercase text-dpx-muted">
+            <span className="sm:hidden">{position.spreadSide === "short_spread" ? "short" : "long"}</span>
+            <span className="hidden sm:inline">
+              {position.spreadSide === "short_spread" ? "short spread" : "long spread"}
+            </span>
           </span>
           <span className="text-[10px] text-dpx-muted">{position.timeframe}</span>
         </div>
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="text-dpx-muted">
             entered z <span className="font-mono text-dpx-text">{signed(position.entryZ)}</span>
             {position.currentZ !== null && (
@@ -314,8 +317,8 @@ const OpenPositionCard: React.FC<{ position: PaperPositionView }> = ({ position 
 
       {levels ? (
         <div className="space-y-1">
-          <LegRow leg={levels.legA} accent={position.directionA === "BUY" ? "long" : "short"} />
-          <LegRow leg={levels.legB} accent={position.directionB === "BUY" ? "long" : "short"} />
+          <LegRow leg={levels.legA} />
+          <LegRow leg={levels.legB} />
         </div>
       ) : (
         <p className="text-[11px] text-dpx-muted">
@@ -438,7 +441,7 @@ export const StrategyDeskView: React.FC = () => {
           <div className="mb-3 flex items-center gap-2">
             <FlaskConical className="h-4 w-4 text-dpx-teal" />
             <h2 className="text-sm font-semibold text-dpx-text">Demo book</h2>
-            <span className="rounded bg-neutral-500/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-dpx-muted">
+            <span className="whitespace-nowrap rounded bg-neutral-500/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-dpx-muted">
               paper · {summary.riskMultiplier}x size
             </span>
           </div>
@@ -492,7 +495,7 @@ export const StrategyDeskView: React.FC = () => {
         <h2 className="flex items-center gap-2 text-sm font-semibold text-dpx-text">
           <CheckCircle2 className="h-4 w-4 text-emerald-500" />
           Live pairs signals
-          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">
+          <span className="whitespace-nowrap rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">
             {liveSignals.length} publishing
           </span>
         </h2>
@@ -519,17 +522,17 @@ export const StrategyDeskView: React.FC = () => {
                     {report.symbol}/{report.pairSymbol}
                   </span>
                   {report.assetClass && (
-                    <span className="rounded bg-dpx-surface px-1.5 py-0.5 text-[10px] font-medium uppercase text-dpx-muted">
+                    <span className="whitespace-nowrap rounded bg-dpx-surface px-1.5 py-0.5 text-[10px] font-medium uppercase text-dpx-muted">
                       {report.assetClass}
                     </span>
                   )}
-                  <span className="rounded bg-dpx-teal/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-dpx-teal">
+                  <span className="whitespace-nowrap rounded bg-dpx-teal/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-dpx-teal">
                     {report.timeframe}
                   </span>
-                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-500">
+                  <span className="whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-500">
                     publish
                   </span>
-                  <span className="rounded bg-dpx-gold/15 px-1.5 py-0.5 text-[10px] font-medium text-dpx-gold">
+                  <span className="whitespace-nowrap rounded bg-dpx-gold/15 px-1.5 py-0.5 text-[10px] font-medium text-dpx-gold">
                     {plan.riskMultiplier}x risk
                   </span>
                 </div>
@@ -558,8 +561,8 @@ export const StrategyDeskView: React.FC = () => {
 
               {levels ? (
                 <div className="space-y-2">
-                  <LegRow leg={levels.legA} accent={plan.signal.directionA === "BUY" ? "long" : "short"} />
-                  <LegRow leg={levels.legB} accent={plan.signal.directionB === "BUY" ? "long" : "short"} />
+                  <LegRow leg={levels.legA} />
+                  <LegRow leg={levels.legB} />
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] text-dpx-muted">
                     <span>
                       z ladder: entry {levels.z.entry} → TP1 {levels.z.tp1} · TP2 {levels.z.tp2} · TP3{" "}
@@ -597,24 +600,28 @@ export const StrategyDeskView: React.FC = () => {
             {quietPairs.map((r) => (
               <div
                 key={`${r.symbol}-${r.pairSymbol}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dpx-border bg-dpx-surface/40 px-3 py-1.5 text-xs"
+                className="rounded-lg border border-dpx-border bg-dpx-surface/40 px-3 py-2 text-xs"
               >
-                <span className="font-medium text-dpx-text">
-                  {r.label ?? `${r.symbol} / ${r.pairSymbol}`}
-                  <span className="ml-2 font-mono text-[10px] text-dpx-muted">
-                    {r.symbol}/{r.pairSymbol}
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <span className="min-w-0 font-medium text-dpx-text">
+                    {r.label ?? `${r.symbol} / ${r.pairSymbol}`}
+                    <span className="ml-2 font-mono text-[10px] text-dpx-muted">
+                      {r.symbol}/{r.pairSymbol}
+                    </span>
                   </span>
-                </span>
-                <span className="text-dpx-muted">
-                  z <span className="font-mono text-dpx-text">{signed(r.zScore)}</span>
-                  {r.structure && <span className="ml-2 font-mono">{r.structure.score}/100</span>}
-                </span>
-                <span className={r.assessment.validated ? "text-emerald-500" : "text-amber-500"}>
-                  {r.assessment.validated ? "edge positive" : "withheld"} · {signed(r.assessment.expectancyR)}R
-                  over {r.assessment.trades}
-                </span>
+                  <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-dpx-muted">
+                    <span>
+                      z <span className="font-mono text-dpx-text">{signed(r.zScore)}</span>
+                    </span>
+                    {r.structure && <span className="font-mono">{r.structure.score}/100</span>}
+                    <span className={r.assessment.validated ? "text-emerald-500" : "text-amber-500"}>
+                      {r.assessment.validated ? "edge positive" : "withheld"} ·{" "}
+                      {signed(r.assessment.expectancyR)}R over {r.assessment.trades}
+                    </span>
+                  </span>
+                </div>
                 {r.plan && !r.plan.publishable && (
-                  <span className="w-full text-[10px] text-dpx-muted">{r.plan.reason}</span>
+                  <p className="mt-1 text-[10px] text-dpx-muted">{r.plan.reason}</p>
                 )}
               </div>
             ))}
@@ -642,18 +649,24 @@ export const StrategyDeskView: React.FC = () => {
               {withheld.map((r) => (
                 <div
                   key={`${r.strategyId}-${r.symbol}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dpx-border bg-dpx-surface/40 px-3 py-1.5 text-xs"
+                  className="rounded-lg border border-dpx-border bg-dpx-surface/40 px-3 py-2 text-xs"
                 >
-                  <span className="font-medium text-dpx-text">{strategyLabel(r.strategyId)}</span>
-                  <span className="text-dpx-muted">
-                    {r.symbol} · {r.timeframe}
-                  </span>
-                  <span className="font-mono text-dpx-muted">
-                    {r.tradesToValidation > 0 ? `${100 - r.tradesToValidation}/100 trades` : "review due"}
-                  </span>
-                  <span className={r.assessment.expectancyR >= 0 ? "text-emerald-500" : "text-rose-500"}>
-                    {signed(r.assessment.expectancyR)}R
-                  </span>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <span className="font-medium text-dpx-text">{strategyLabel(r.strategyId)}</span>
+                    <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-dpx-muted">
+                      <span>
+                        {r.symbol} · {r.timeframe}
+                      </span>
+                      <span className="font-mono">
+                        {r.tradesToValidation > 0 ? `${100 - r.tradesToValidation}/100 trades` : "review due"}
+                      </span>
+                      <span
+                        className={`font-mono ${r.assessment.expectancyR >= 0 ? "text-emerald-500" : "text-rose-500"}`}
+                      >
+                        {signed(r.assessment.expectancyR)}R
+                      </span>
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
