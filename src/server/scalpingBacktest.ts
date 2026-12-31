@@ -74,6 +74,8 @@ export interface ScalpingBacktestResult {
     entryModel: ScalpingEntryModelId | "all";
     lookAheadProtected: true;
   };
+  /** Pairs only: how often the first target was paid before the stop. */
+  tp1?: { hits: number; trades: number; hitRatePct: number | null; fractionOfStretch: number };
   overall: BacktestMetricSummary;
   inSample: BacktestMetricSummary;
   outOfSample: BacktestMetricSummary;

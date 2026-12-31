@@ -40,6 +40,27 @@ interface EdgeAssessment {
   evaluatedAt: string;
 }
 
+interface PairCheck {
+  id: string;
+  label: string;
+  pass: boolean;
+  hard: boolean;
+  value: string;
+  note: string;
+}
+
+interface PairStructure {
+  score: number;
+  checks: PairCheck[];
+  halfLifeBars: number | null;
+  correlation: number;
+  trendZ: number;
+  volSpike: number;
+  roomToStopZ: number;
+  blockers: string[];
+  confirmed: boolean;
+}
+
 interface PairPlan {
   signal: {
     directionA: "BUY" | "SELL";
@@ -50,6 +71,8 @@ interface PairPlan {
     reason: string;
   };
   levels: PairLevels | null;
+  structure: PairStructure | null;
+  tp1HitRatePct: number | null;
   riskMultiplier: number;
   publishable: boolean;
   reason: string;
@@ -58,10 +81,15 @@ interface PairPlan {
 interface PairReport {
   symbol: string;
   pairSymbol: string;
+  label?: string;
+  assetClass?: string;
+  why?: string;
   timeframe: string;
   zScore: number;
   plan: PairPlan | null;
   assessment: EdgeAssessment;
+  structure: PairStructure | null;
+  tp1HitRatePct: number | null;
   error: string | null;
 }
 
@@ -151,6 +179,52 @@ function strategyLabel(id: string): string {
     default:
       return id;
   }
+}
+
+function CheckChip({ check }: { check: PairCheck }) {
+  return (
+    <span
+      title={check.note}
+      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${
+        check.pass
+          ? "bg-emerald-500/10 text-emerald-500"
+          : check.hard
+            ? "bg-rose-500/10 text-rose-400"
+            : "bg-amber-500/10 text-amber-500"
+      }`}
+    >
+      {check.pass ? "✓" : check.hard ? "✕" : "!"} {check.label}
+      <span className="font-mono opacity-70">{check.value}</span>
+    </span>
+  );
+}
+
+/** The checks behind the decision, so "no signal" is an answer with a reason rather than silence. */
+function PairChecks({ structure }: { structure: PairStructure }) {
+  return (
+    <div className="mt-2 space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1">
+        <span
+          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+            structure.confirmed
+              ? "bg-emerald-500/15 text-emerald-500"
+              : "bg-amber-500/15 text-amber-500"
+          }`}
+        >
+          {structure.score}/100 conviction
+        </span>
+        {structure.checks.map((c) => (
+          <CheckChip key={c.id} check={c} />
+        ))}
+      </div>
+      <p className="text-[10px] text-dpx-muted">
+        Correlation {structure.correlation.toFixed(2)} · half-life{" "}
+        {structure.halfLifeBars === null ? "unmeasurable" : `${structure.halfLifeBars.toFixed(0)} bars`} ·
+        ratio trend {structure.trendZ.toFixed(2)}σ · entry bar {structure.volSpike.toFixed(1)}x · room{" "}
+        {structure.roomToStopZ.toFixed(2)}σ
+      </p>
+    </div>
+  );
 }
 
 const LegRow: React.FC<{ leg: LegLevels; accent: "long" | "short" }> = ({ leg, accent }) => {
@@ -425,8 +499,9 @@ export const StrategyDeskView: React.FC = () => {
 
         {liveSignals.length === 0 && (
           <div className="rounded-xl border border-dpx-border bg-dpx-card p-4 text-sm text-dpx-muted">
-            No pair is stretched right now. The strategy waits for a 2σ move in the ratio; it does not
-            manufacture a trade to keep the page busy.
+            No pair is stretched far enough to trade. The desk waits for a 2.5σ move in the ratio and
+            then re-checks the structure before it will show a ticket; it does not manufacture a trade
+            to keep the page busy.
           </div>
         )}
 
@@ -436,10 +511,18 @@ export const StrategyDeskView: React.FC = () => {
           return (
             <div key={`${report.symbol}-${report.pairSymbol}`} className="rounded-xl border border-dpx-teal/30 bg-dpx-card p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-dpx-text">
-                    {report.symbol} / {report.pairSymbol}
+                    {report.label ?? `${report.symbol} / ${report.pairSymbol}`}
                   </span>
+                  <span className="font-mono text-[11px] text-dpx-muted">
+                    {report.symbol}/{report.pairSymbol}
+                  </span>
+                  {report.assetClass && (
+                    <span className="rounded bg-dpx-surface px-1.5 py-0.5 text-[10px] font-medium uppercase text-dpx-muted">
+                      {report.assetClass}
+                    </span>
+                  )}
                   <span className="rounded bg-dpx-teal/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-dpx-teal">
                     {report.timeframe}
                   </span>
@@ -450,7 +533,7 @@ export const StrategyDeskView: React.FC = () => {
                     {plan.riskMultiplier}x risk
                   </span>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-dpx-muted">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-dpx-muted">
                   <span>
                     z <span className="font-mono font-semibold text-dpx-text">{signed(report.zScore)}</span>
                   </span>
@@ -461,6 +544,15 @@ export const StrategyDeskView: React.FC = () => {
                     </span>{" "}
                     over {report.assessment.trades}
                   </span>
+                  {report.tp1HitRatePct !== null && (
+                    <span>
+                      TP1 paid{" "}
+                      <span className="font-mono font-semibold text-dpx-text">
+                        {report.tp1HitRatePct.toFixed(0)}%
+                      </span>{" "}
+                      of {report.assessment.trades}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -486,7 +578,10 @@ export const StrategyDeskView: React.FC = () => {
                 <p className="text-xs text-dpx-muted">Levels unavailable for this pair.</p>
               )}
 
+              {plan.structure && <PairChecks structure={plan.structure} />}
+
               <p className="mt-3 border-t border-dpx-border pt-2 text-[11px] text-dpx-muted">{plan.reason}</p>
+              {report.why && <p className="mt-1 text-[11px] text-dpx-muted/80">{report.why}</p>}
             </div>
           );
         })}
@@ -505,15 +600,22 @@ export const StrategyDeskView: React.FC = () => {
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dpx-border bg-dpx-surface/40 px-3 py-1.5 text-xs"
               >
                 <span className="font-medium text-dpx-text">
-                  {r.symbol} / {r.pairSymbol}
+                  {r.label ?? `${r.symbol} / ${r.pairSymbol}`}
+                  <span className="ml-2 font-mono text-[10px] text-dpx-muted">
+                    {r.symbol}/{r.pairSymbol}
+                  </span>
                 </span>
                 <span className="text-dpx-muted">
                   z <span className="font-mono text-dpx-text">{signed(r.zScore)}</span>
+                  {r.structure && <span className="ml-2 font-mono">{r.structure.score}/100</span>}
                 </span>
                 <span className={r.assessment.validated ? "text-emerald-500" : "text-amber-500"}>
                   {r.assessment.validated ? "edge positive" : "withheld"} · {signed(r.assessment.expectancyR)}R
                   over {r.assessment.trades}
                 </span>
+                {r.plan && !r.plan.publishable && (
+                  <span className="w-full text-[10px] text-dpx-muted">{r.plan.reason}</span>
+                )}
               </div>
             ))}
           </div>

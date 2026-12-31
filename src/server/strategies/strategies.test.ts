@@ -167,18 +167,18 @@ test("trend pullback refuses a pullback that runs through the mid EMA", () => {
   assert.equal(trendPullback.evaluate({ instrument: forex, bars, index: bars.length - 1, timeframe: "5m", costBps: 0 }), null);
 });
 
-test("pairs relative value fires on a two-sigma stretch and names both legs", () => {
+test("pairs relative value fires on a deep stretch and names both legs", () => {
   const barsA: OHLCVBar[] = [];
   const barsB: OHLCVBar[] = [];
   for (let i = 0; i < 80; i++) {
-    const ratio = i === 79 ? 1.025 : 1 + (i % 2 === 0 ? 0.01 : -0.01);
+    const ratio = i === 79 ? 1.028 : 1 + (i % 2 === 0 ? 0.01 : -0.01);
     barsA.push({ time: DAY2 + i * 300_000, date: "", open: 100, high: 100, low: 100, close: 100 * ratio, volume: 1 } as OHLCVBar);
     barsB.push({ time: DAY2 + i * 300_000, date: "", open: 100, high: 100, low: 100, close: 100, volume: 1 } as OHLCVBar);
   }
 
   const z = zScoreAt(barsA, barsB, 79, 60);
   assert.ok(z, "z-score must be computable");
-  assert.ok(z!.z > 2 && z!.z < 3.5, `expected a tradeable stretch, got z=${z!.z.toFixed(2)}`);
+  assert.ok(z!.z >= 2.5 && z!.z < 3.5, `expected a tradeable stretch, got z=${z!.z.toFixed(2)}`);
 
   const signal = evaluatePairs({ symbolA: "XAU-USD", symbolB: "XAG-USD", barsA, barsB, index: 79 });
   assert.ok(signal);
@@ -186,6 +186,21 @@ test("pairs relative value fires on a two-sigma stretch and names both legs", ()
   assert.equal(signal.directionA, "SELL");
   assert.equal(signal.directionB, "BUY");
   assert.ok(signal.riskRewardRatio > 1);
+});
+
+test("a shallow stretch is refused, because shallow stretches measured 0.97R against 1.38R", () => {
+  const barsA: OHLCVBar[] = [];
+  const barsB: OHLCVBar[] = [];
+  for (let i = 0; i < 80; i++) {
+    // 2.0% on a 1% wobble is roughly a 2σ stretch: inside the old floor, below the measured one.
+    const ratio = i === 79 ? 1.02 : 1 + (i % 2 === 0 ? 0.01 : -0.01);
+    barsA.push({ time: DAY2 + i * 300_000, date: "", open: 100, high: 100, low: 100, close: 100 * ratio, volume: 1 } as OHLCVBar);
+    barsB.push({ time: DAY2 + i * 300_000, date: "", open: 100, high: 100, low: 100, close: 100, volume: 1 } as OHLCVBar);
+  }
+  const z = zScoreAt(barsA, barsB, 79, 60);
+  assert.ok(z, "z-score must be computable");
+  assert.ok(z!.z > 1.8 && z!.z < 2.5, `fixture must sit between the old and new floor, got ${z!.z.toFixed(2)}`);
+  assert.equal(evaluatePairs({ symbolA: "XAU-USD", symbolB: "XAG-USD", barsA, barsB, index: 79 }), null);
 });
 
 test("pairs relative value refuses a ratio that has already broken", () => {

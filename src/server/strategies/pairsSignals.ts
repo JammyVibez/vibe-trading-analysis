@@ -9,6 +9,7 @@ import {
 } from "./pairsRelativeValue.js";
 import { DEFAULT_PAIRS } from "./strategyService.js";
 import { PAIRS_DEFAULTS } from "./pairsRelativeValue.js";
+import { assessPairStructure, type PairStructure } from "./pairsConfirmation.js";
 import { runPairsBacktest } from "./strategyBacktest.js";
 
 const PAIRS_STOP_Z = PAIRS_DEFAULTS.stopZ;
@@ -27,20 +28,28 @@ export interface PairsTradePlan {
   assessment: EdgeAssessment;
   /** Entry, stop and the TP ladder in real prices for both legs. */
   levels: PairsPriceLevels | null;
+  /** Every check behind the decision, so a withheld ticket can explain itself. */
+  structure: PairStructure | null;
+  /** Measured hit rate of the first target on this pair, before the stop. */
+  tp1HitRatePct: number | null;
   riskMultiplier: number;
   publishable: boolean;
   reason: string;
 }
 
 /**
- * Decide what to do with a pair signal. A signal is shown whenever the stretch exists, but it is
- * only publishable when the pair's own backtest is positive on a sufficient sample.
+ * Decide what to do with a pair signal. Two independent things must both be true before a ticket is
+ * published: the pair must have measured positive expectancy, and the setup must pass the structural
+ * checks. Either one failing withholds the ticket — a signal is a claim, and this is where the claim
+ * has to be earned.
  */
 export function planPairsSignal(
   signal: PairSignal | null,
   assessment: EdgeAssessment,
   riskMultiplier = PAIRS_RISK_MULTIPLIER,
-  levels: PairsPriceLevels | null = null
+  levels: PairsPriceLevels | null = null,
+  structure: PairStructure | null = null,
+  tp1HitRatePct: number | null = null
 ): PairsTradePlan | null {
   if (!signal) return null;
   if (!assessment.validated) {
@@ -48,22 +57,42 @@ export function planPairsSignal(
       signal,
       assessment,
       levels,
+      structure,
+      tp1HitRatePct,
       riskMultiplier: 0,
       publishable: false,
       reason: `Withheld — ${assessment.reason}`,
     };
   }
+  if (structure && !structure.confirmed) {
+    return {
+      signal,
+      assessment,
+      levels,
+      structure,
+      tp1HitRatePct,
+      riskMultiplier: 0,
+      publishable: false,
+      reason: `Withheld — setup scored ${structure.score}/100. ${structure.blockers.join(" ")}`,
+    };
+  }
+  const hitNote =
+    tp1HitRatePct !== null
+      ? ` First target paid before the stop in ${tp1HitRatePct.toFixed(0)}% of ${assessment.trades} measured setups.`
+      : "";
   return {
     signal,
     assessment,
     levels,
+    structure,
+    tp1HitRatePct,
     riskMultiplier,
     publishable: true,
-    reason: `${assessment.reason} Live at ${riskMultiplier}x size until ${PAIRS_VALIDATION_TRADES} forward trades are logged.`,
+    reason: `${assessment.reason}${hitNote} Live at ${riskMultiplier}x size until ${PAIRS_VALIDATION_TRADES} forward trades are logged.`,
   };
 }
 
-const assessmentCache = new Map<string, { at: number; value: EdgeAssessment }>();
+const assessmentCache = new Map<string, { at: number; value: EdgeAssessment; tp1: number | null }>();
 const ASSESSMENT_TTL_MS = 45 * 60 * 1000;
 let planCache = new Map<string, number>();
 
@@ -87,10 +116,17 @@ async function alignedPair(a: string, b: string, timeframe: string, bars: number
 export interface PairsSignalReport {
   symbol: string;
   pairSymbol: string;
+  label: string;
+  assetClass: string;
+  why: string;
   timeframe: string;
   zScore: number;
   plan: PairsTradePlan | null;
   assessment: EdgeAssessment;
+  /** Structural read of the pair right now, even when there is no stretch to trade. */
+  structure: PairStructure | null;
+  /** Measured first-target hit rate on this pair, before the stop. */
+  tp1HitRatePct: number | null;
   error: string | null;
 }
 
@@ -106,15 +142,19 @@ export async function currentPairsSignals(params?: {
   const timeframe = params?.timeframe ?? "1h";
   const bars = params?.bars ?? 1200;
   const now = params?.now ?? Date.now();
-  const out: PairsSignalReport[] = [];
+  const results: PairsSignalReport[] = new Array(DEFAULT_PAIRS.length);
 
-  for (const { a, b } of DEFAULT_PAIRS) {
+  const scanOne = async (pair: (typeof DEFAULT_PAIRS)[number], slot: number): Promise<void> => {
+    const { a, b } = pair;
     try {
       const { A, B, ma, barsA, barsB } = await alignedPair(a, b, timeframe, bars);
       if (barsA.length < 200) {
-        out.push({
+        results[slot] = {
           symbol: A.display,
           pairSymbol: B.display,
+          label: pair.label,
+          assetClass: pair.assetClass,
+          why: pair.why,
           timeframe,
           zScore: 0,
           plan: null,
@@ -126,14 +166,17 @@ export async function currentPairsSignals(params?: {
             reason: `Only ${barsA.length} aligned bars — not enough to measure or signal.`,
             evaluatedAt: new Date(now).toISOString(),
           },
+          structure: null,
+          tp1HitRatePct: null,
           error: null,
-        });
-        continue;
+        };
+        return;
       }
 
       const key = `${A.display}/${B.display}|${timeframe}`;
       const cached = assessmentCache.get(key);
       let assessment: EdgeAssessment;
+      let tp1HitRatePct: number | null = cached?.tp1 ?? null;
       if (cached && now - cached.at < ASSESSMENT_TTL_MS) {
         assessment = cached.value;
       } else {
@@ -145,13 +188,17 @@ export async function currentPairsSignals(params?: {
           timeframe,
           bars: barsA,
           pairbars: { symbol: B.display, bars: barsB },
+          // Measure the strategy as it is actually traded: the structural gate is part of the
+          // strategy, so its statistics must include it.
+          pairsParams: { confirm: true },
         });
         assessment = decideEdgeGate({
           trades: result.overall.trades,
           expectancyR: result.overall.expectancyR,
           winRatePct: result.overall.winRatePct,
         });
-        assessmentCache.set(key, { at: now, value: assessment });
+        tp1HitRatePct = result.tp1?.hitRatePct ?? null;
+        assessmentCache.set(key, { at: now, value: assessment, tp1: tp1HitRatePct });
       }
 
       const index = barsA.length - 1;
@@ -173,19 +220,44 @@ export async function currentPairsSignals(params?: {
         index,
       });
 
-      out.push({
+      const structure = assessPairStructure({
+        barsA,
+        barsB,
+        index,
+        lookback: PAIRS_DEFAULTS.lookback,
+        z: currentZ,
+        stopZ: PAIRS_STOP_Z,
+        costBps: 6,
+      });
+
+      results[slot] = {
         symbol: A.display,
         pairSymbol: B.display,
+        label: pair.label,
+        assetClass: pair.assetClass,
+        why: pair.why,
         timeframe,
         zScore: Number(currentZ.toFixed(2)),
-        plan: planPairsSignal(signal, assessment, PAIRS_RISK_MULTIPLIER, levels),
+        plan: planPairsSignal(
+          signal,
+          assessment,
+          PAIRS_RISK_MULTIPLIER,
+          levels,
+          structure,
+          tp1HitRatePct
+        ),
         assessment,
+        structure,
+        tp1HitRatePct,
         error: null,
-      });
+      };
     } catch (err) {
-      out.push({
+      results[slot] = {
         symbol: a,
         pairSymbol: b,
+        label: pair.label,
+        assetClass: pair.assetClass,
+        why: pair.why,
         timeframe,
         zScore: 0,
         plan: null,
@@ -197,10 +269,26 @@ export async function currentPairsSignals(params?: {
           reason: "Pair could not be measured — feed unavailable.",
           evaluatedAt: new Date(now).toISOString(),
         },
+        structure: null,
+        tp1HitRatePct: null,
         error: err instanceof Error ? err.message : "unknown error",
-      });
+      };
     }
-  }
+  };
+
+  // Fifteen pairs, each needing two feeds and a backtest. Run them four at a time: sequential would
+  // make the desk wait on the slowest feed fifteen times over, unbounded would stampede the providers.
+  let next = 0;
+  const workers = Array.from({ length: Math.min(4, DEFAULT_PAIRS.length) }, async () => {
+    while (true) {
+      const slot = next++;
+      if (slot >= DEFAULT_PAIRS.length) return;
+      await scanOne(DEFAULT_PAIRS[slot], slot);
+    }
+  });
+  await Promise.all(workers);
+
+  const out = results.filter(Boolean);
 
   planCache.set("last", now);
   return out;
