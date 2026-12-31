@@ -168,6 +168,19 @@ A setup failing any of these is withheld with the failing check named in `plan.r
 full-target win rate — is the number to quote as "accuracy", and it must always be quoted with its
 sample size: per-pair samples are 6-17 trades and are not a track record.
 
+## The desk on a phone (2026-12-31)
+
+- `LegRow` is the price ladder for both legs. It was a fixed `grid-cols-6`; on a 390px screen that
+  put six columns in 326px and the labels overlapped the prices. It is now three cells per row on
+  phones with the symbol on its own line, and seven columns from `sm` up.
+- Chips, badges and tags carry `whitespace-nowrap`. A chip that breaks its own text across two lines
+  looks like a rendering bug even when the layout is technically fine.
+- List rows (watched pairs, withheld strategies) group their metrics into one flex child. A
+  `justify-between` row with four loose children scatters them across lines on narrow screens.
+- Verified by rendering the desk against mock payloads at 320/390/768/1280px and asserting
+  `scrollWidth - clientWidth === 0` plus no element crossing the right edge. Logging in to see it
+  for real writes to the production database, so do not do that to check a layout.
+
 ## Delivery speed (2026-12-31)
 
 The build produces two artefacts and the deploy serves both. `npm run build` writes `dist/` and
