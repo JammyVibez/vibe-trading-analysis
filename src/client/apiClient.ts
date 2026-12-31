@@ -232,11 +232,19 @@ export async function apiRequest<T = Record<string, any>>(
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   };
-  const { ok, data } = await fetchJsonWithWarmup<T & { detail?: string }>(url, init);
-  if (!ok) {
-    throw new Error(data?.detail || `Request failed (${method} ${url})`);
+  const attempts = method === "GET" ? 3 : 1;
+  let lastError: Error | null = null;
+
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const { status, ok, data } = await fetchJsonWithWarmup<T & { detail?: string }>(url, init);
+    if (ok) return data;
+    lastError = new Error(data?.detail || `Request failed (${method} ${url})`);
+    // Only transient server-side failures are worth repeating for a read.
+    if (status < 500 || attempt === attempts - 1) throw lastError;
+    await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
   }
-  return data;
+
+  throw lastError ?? new Error(`Request failed (${method} ${url})`);
 }
 
 export function isClientStaffRole(role?: string): boolean {
