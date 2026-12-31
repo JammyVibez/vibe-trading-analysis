@@ -1949,10 +1949,7 @@ async function fetchBinanceMicrostructure(binanceSymbol: string): Promise<LiveMi
   const lastPrice =
     Number(spotData.ticker?.lastPrice) ||
     (bestBid && bestAsk ? (bestBid + bestAsk) / 2 : null);
-  const spreadBps =
-    bestBid && bestAsk && bestBid > 0
-      ? Number((((bestAsk - bestBid) / ((bestAsk + bestBid) / 2)) * 10000).toFixed(2))
-      : null;
+  const spreadBps = spreadBpsFromBidAsk(bestBid, bestAsk);
 
   const bidVol = bids.slice(0, 10).reduce((s, l) => s + l.size, 0);
   const askVol = asks.slice(0, 10).reduce((s, l) => s + l.size, 0);
@@ -2091,10 +2088,7 @@ async function fetchBybitMicrostructure(bybitSymbol: string): Promise<LiveMicros
   const bestBid = bids[0]?.price ?? (spotTick?.bid1Price ? Number(spotTick.bid1Price) : null);
   const bestAsk = asks[0]?.price ?? (spotTick?.ask1Price ? Number(spotTick.ask1Price) : null);
   const lastPrice = spotTick?.lastPrice ? Number(spotTick.lastPrice) : bestBid && bestAsk ? (bestBid + bestAsk) / 2 : null;
-  const spreadBps =
-    bestBid && bestAsk && bestBid > 0
-      ? Number((((bestAsk - bestBid) / ((bestAsk + bestBid) / 2)) * 10000).toFixed(2))
-      : null;
+  const spreadBps = spreadBpsFromBidAsk(bestBid, bestAsk);
 
   const bidVol = bids.slice(0, 10).reduce((s, l) => s + l.size, 0);
   const askVol = asks.slice(0, 10).reduce((s, l) => s + l.size, 0);
@@ -2141,6 +2135,109 @@ async function fetchBybitMicrostructure(bybitSymbol: string): Promise<LiveMicros
     derivativesNote: linTick
       ? "Bybit Linear V5 perpetual funding & open interest active."
       : "Spot order book & trades active (no perpetual contract matched).",
+  };
+}
+
+type TradingViewQuote = Awaited<ReturnType<typeof fetchTradingViewLiveQuote>>;
+
+export function spreadBpsFromBidAsk(bestBid: number | null, bestAsk: number | null): number | null {
+  if (bestBid === null || bestAsk === null || bestBid <= 0 || bestAsk < bestBid) return null;
+  const mid = (bestBid + bestAsk) / 2;
+  if (!(mid > 0)) return null;
+  return Number((((bestAsk - bestBid) / mid) * 10_000).toFixed(4));
+}
+
+/**
+ * Cash index feeds publish one price, so the spread gate reads nothing from them. These
+ * broker CFD tickers quote the same instrument two-sided on TradingView, so the spread can
+ * be taken from there. Only streaming quotes are trusted: delayed feeds report stale levels.
+ */
+const SPREAD_PROXY_TICKERS: Record<string, string[]> = {
+  US30: ["OANDA:US30USD"],
+  NAS100: ["PEPPERSTONE:NAS100", "VANTAGE:NAS100", "BLACKBULL:NAS100", "OANDA:NAS100USD"],
+  GER40: ["OANDA:DE30EUR"],
+  HK50: ["OANDA:HK33HKD"],
+  AUS200: ["OANDA:AU200AUD"],
+  SPX500: ["OANDA:SPX500USD"],
+  UK100: ["OANDA:UK100GBP"],
+  JP225: ["OANDA:JP225USD"],
+  FRA40: ["OANDA:FR40EUR"],
+  EU50: ["OANDA:EU50EUR"],
+  US2000: ["OANDA:US2000USD"],
+};
+
+/**
+ * Cash index and futures feeds publish a single price, so they carry no bid/ask and the
+ * scalp spread gate has nothing to read. The same instrument quoted as a CFD does publish a
+ * live two-sided quote, so fall back to it and say where the spread came from.
+ */
+export async function resolveTradingViewBidAsk(
+  inst: NormalizedInstrument,
+  primary: TradingViewQuote | null
+): Promise<{
+  bestBid: number | null;
+  bestAsk: number | null;
+  spreadBps: number | null;
+  source: string | null;
+  note: string;
+}> {
+  const primaryStreaming = primary !== null && (!primary.updateMode || primary.updateMode === "streaming");
+  if (primary && primaryStreaming && primary.bid !== null && primary.ask !== null) {
+    return {
+      bestBid: primary.bid,
+      bestAsk: primary.ask,
+      spreadBps: spreadBpsFromBidAsk(primary.bid, primary.ask),
+      source: primary.ticker,
+      note: `TradingView bid/ask from ${primary.ticker}.`,
+    };
+  }
+
+  const candidates = [
+    ...(SPREAD_PROXY_TICKERS[inst.display] ?? []),
+    ...(inst.oandaInstrument ? [`OANDA:${inst.oandaInstrument.replace(/_/g, "")}`] : []),
+  ].filter((ticker) => ticker !== primary?.ticker);
+
+  for (const ticker of candidates) {
+    try {
+      const proxy = await runWithProviderTelemetry("tradingview", () =>
+        fetchTradingViewLiveQuote(ticker, inst.assetClass)
+      );
+      const streaming = !proxy.updateMode || proxy.updateMode === "streaming";
+      const proxySpread = spreadBpsFromBidAsk(proxy.bid, proxy.ask);
+      if (proxySpread !== null && streaming) {
+        // Only the spread travels: the CFD trades at a different level than the cash feed
+        // that supplies the price, so its bid/ask levels would not bracket the shown price.
+        return {
+          bestBid: null,
+          bestAsk: null,
+          spreadBps: proxySpread,
+          source: proxy.ticker,
+          note: `Spread measured on ${proxy.ticker} CFD (${primary ? `${primary.ticker} quotes one price only` : `${inst.display} cash feed has no quote`}).`,
+        };
+      }
+    } catch {
+      // try the next proxy ticker
+    }
+  }
+
+  if (!primary) {
+    return {
+      bestBid: null,
+      bestAsk: null,
+      spreadBps: null,
+      source: null,
+      note: `No TradingView quote for ${inst.display} and no CFD proxy with a live bid/ask.`,
+    };
+  }
+
+  return {
+    bestBid: null,
+    bestAsk: null,
+    spreadBps: null,
+    source: null,
+    note: primaryStreaming
+      ? `TradingView ${primary.ticker} publishes a single price with no bid/ask, so spread is unavailable.`
+      : `TradingView ${primary.ticker} feed is ${primary.updateMode}, so its bid/ask is stale and unusable.`,
   };
 }
 
@@ -2298,6 +2395,7 @@ export async function fetchLiveMarketMicrostructure(
     const q = await runWithProviderTelemetry("tradingview", () =>
       fetchTradingViewLiveQuote(inst.display, inst.assetClass)
     );
+    const quotes = await resolveTradingViewBidAsk(inst, q);
     const snap: LiveMicrostructureSnapshot = {
       symbol: inst.display,
       assetClass: inst.assetClass,
@@ -2305,35 +2403,36 @@ export async function fetchLiveMarketMicrostructure(
       dataFreshness: q.close !== null ? "live_rest" : "unavailable",
       fetchedAt: new Date().toISOString(),
       lastPrice: q.close,
-      bestBid: null,
-      bestAsk: null,
-      spreadBps: null,
+      bestBid: quotes.bestBid,
+      bestAsk: quotes.bestAsk,
+      spreadBps: quotes.spreadBps,
       bidVolumeTop10: 0,
       askVolumeTop10: 0,
       orderBookImbalancePct: null,
-      bids: [],
-      asks: [],
+      bids: quotes.bestBid !== null ? [{ price: quotes.bestBid, size: 1 }] : [],
+      asks: quotes.bestAsk !== null ? [{ price: quotes.bestAsk, size: 1 }] : [],
       recentTrades: [],
       volume24h: q.volume,
       fundingRatePct: null,
       nextFundingTime: null,
       openInterest: null,
-      derivativesNote: `Live TradingView quote active for ${q.ticker}.`,
+      derivativesNote: quotes.note,
       note: `${inst.display} synced directly from TradingView.`,
     };
     microCache.set(key, { expiresAt: Date.now() + 3_000, data: snap });
     return snap;
   } catch (err) {
+    const quotes = await resolveTradingViewBidAsk(inst, null);
     return {
       symbol: inst.display,
       assetClass: inst.assetClass,
-      provider: "TradingView",
+      provider: quotes.source ? `TradingView (${quotes.source})` : "TradingView",
       dataFreshness: "unavailable",
       fetchedAt: new Date().toISOString(),
       lastPrice: null,
-      bestBid: null,
-      bestAsk: null,
-      spreadBps: null,
+      bestBid: quotes.bestBid,
+      bestAsk: quotes.bestAsk,
+      spreadBps: quotes.spreadBps,
       bidVolumeTop10: 0,
       askVolumeTop10: 0,
       orderBookImbalancePct: null,
@@ -2344,7 +2443,7 @@ export async function fetchLiveMarketMicrostructure(
       fundingRatePct: null,
       nextFundingTime: null,
       openInterest: null,
-      derivativesNote: err instanceof Error ? err.message : "TradingView feed unavailable",
+      derivativesNote: `${err instanceof Error ? err.message : "TradingView feed unavailable"}. ${quotes.note}`,
     };
   }
 }

@@ -856,7 +856,12 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                   {displaySpreadPx !== null ? ` (${fmtSpreadPx(displaySpreadPx, displayPrice)})` : ""}
                 </strong>
               ) : (
-                <strong className="text-amber-500">SPREAD DATA UNAVAILABLE</strong>
+                <strong
+                  className="text-amber-500"
+                  title="This instrument's feed quotes a single price, so there is no bid/ask to measure. Entries follow the Missing Spread Policy in Rules & Alerts."
+                >
+                  SPREAD DATA UNAVAILABLE (no bid/ask feed)
+                </strong>
               )}
             </span>
           </div>
@@ -1483,7 +1488,8 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
 
               {(matchedAnalysis.setupCandidate.spreadStatus === "unavailable" || displaySpreadBps === null) && (
                 <div className="text-[11px] font-mono text-amber-500 border border-amber-500/35 bg-amber-500/10 rounded px-2 py-1.5">
-                  SPREAD DATA UNAVAILABLE — {config?.spreadPolicy === "allow_with_warning" ? "Policy: Warn & Allow" : "Policy: Execution Blocked"}
+                  {matchedAnalysis.setupCandidate.spreadLabel ||
+                    `SPREAD DATA UNAVAILABLE — ${config?.spreadPolicy === "allow_with_warning" ? "Policy: Warn & Allow" : "Policy: Execution Blocked"}`}
                 </div>
               )}
 
@@ -1666,7 +1672,7 @@ const AdminScalpingEngineView: React.FC<ScalpingModeViewProps> = ({
                         <div className={`font-bold ${sig.spreadBps === null || sig.spreadStatus === "unavailable" ? "text-amber-500" : ""}`}>
                           {sig.spreadBps === null || sig.spreadStatus === "unavailable"
                             ? "UNAVAILABLE"
-                            : `${sig.spreadBps.toFixed(2)} bps`}
+                            : `${sig.spreadBps < 0.1 ? sig.spreadBps.toFixed(3) : sig.spreadBps.toFixed(2)} bps`}
                         </div>
                       </div>
                     </div>

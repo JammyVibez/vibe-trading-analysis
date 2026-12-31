@@ -584,6 +584,11 @@ export function buildSignalDedupeKey(params: {
  * Evaluates live spread against configured execution policy.
  * Never silently marks missing spread data as passed.
  */
+/** Tight crypto books sit in fractions of a basis point; two decimals would read as zero. */
+export function formatSpreadBps(bps: number): string {
+  return bps < 0.1 ? bps.toFixed(3) : bps.toFixed(2);
+}
+
 export function evaluateSpreadPolicy(params: {
   spreadBps: number | null;
   maxSpreadBps: number;
@@ -609,13 +614,13 @@ export function evaluateSpreadPolicy(params: {
   if (spreadBps > maxSpreadBps) {
     return {
       spreadStatus: "wide",
-      spreadLabel: `Spread too wide (${spreadBps.toFixed(2)} bps > max ${maxSpreadBps} bps)`,
+      spreadLabel: `Spread too wide (${formatSpreadBps(spreadBps)} bps > max ${maxSpreadBps} bps)`,
       allowsExecution: false,
     };
   }
   return {
     spreadStatus: "ok",
-    spreadLabel: `Spread ${spreadBps.toFixed(2)} bps (max ${maxSpreadBps} bps)`,
+    spreadLabel: `Spread ${formatSpreadBps(spreadBps)} bps (max ${maxSpreadBps} bps)`,
     allowsExecution: true,
   };
 }
@@ -1738,10 +1743,14 @@ export function computeLiveSpread(micro?: LiveMicrostructureSnapshot | null): {
       ? micro.bestAsk
       : null;
   if (bid === null || ask === null || ask < bid) {
-    return { bidPrice: bid, askPrice: ask, spreadPrice: null, spreadBps: null };
+    const fallback = typeof micro?.spreadBps === "number" && Number.isFinite(micro.spreadBps)
+      ? micro.spreadBps
+      : null;
+    return { bidPrice: bid, askPrice: ask, spreadPrice: null, spreadBps: fallback };
   }
   const spreadPrice = roundPrice(ask - bid);
   const mid = (bid + ask) / 2;
-  const spreadBps = mid > 0 ? Number((((ask - bid) / mid) * 10_000).toFixed(2)) : null;
+  // Four decimals keeps tight crypto books (fractions of a basis point) from reading as 0.
+  const spreadBps = mid > 0 ? Number((((ask - bid) / mid) * 10_000).toFixed(4)) : null;
   return { bidPrice: roundPrice(bid), askPrice: roundPrice(ask), spreadPrice, spreadBps };
 }

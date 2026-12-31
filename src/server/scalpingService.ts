@@ -22,6 +22,7 @@ import {
 } from "./scalpingBacktest.js";
 import {
   computeLiveSpread,
+  formatSpreadBps,
   computeMultiTimeframeBias,
   computeScalpingPerformance,
   DEFAULT_SCALPING_CONFIG,
@@ -749,7 +750,10 @@ export async function analyzeSymbolForScalping(params: {
         distanceToZonePrice: null,
         distanceToZonePct: null,
         spreadStatus: spreadInfo.spreadBps === null ? "unavailable" : "ok",
-        spreadLabel: spreadInfo.spreadBps === null ? "SPREAD DATA UNAVAILABLE" : `${spreadInfo.spreadBps.toFixed(2)} bps`,
+        spreadLabel:
+          spreadInfo.spreadBps === null
+            ? "SPREAD DATA UNAVAILABLE"
+            : `${formatSpreadBps(spreadInfo.spreadBps)} bps`,
         missedEntry: false,
         currentPriceAtEval: null,
         triggeredPrice: null,
@@ -1534,7 +1538,7 @@ export function getPremiumScalpingSignalsFeed(): {
         s.spreadLabel ??
         (spreadSt === "unavailable"
           ? "SPREAD DATA UNAVAILABLE"
-          : `${(s.spreadBps ?? 0).toFixed(2)} bps`),
+          : `${formatSpreadBps(s.spreadBps ?? 0)} bps`),
       expectedDurationLabel: s.expectedDurationLabel ?? null,
       setupType: s.entryModelLabel || s.setupName,
       marketBias: s.marketBias,

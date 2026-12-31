@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildSignalDedupeKey,
+  computeLiveSpread,
   computeMultiTimeframeBias,
   computeScalpingPerformance,
   DEFAULT_SCALPING_CONFIG,
   evaluateScalpingEntrySetup,
   evaluateSignalLifecycleTick,
+  evaluateSpreadPolicy,
+  formatSpreadBps,
   synchronizeSetupConfidence,
   validateDirectionalEntry,
   type ScalpingIctDetections,
@@ -505,4 +508,37 @@ test("performance stats exclude unconfirmed outcomes from win rate and profit fa
   assert.equal(stats.invalidatedCount, 1);
   assert.equal(stats.expiredCount, 1);
   assert.equal(stats.netRMultiple, 3.5);
+});
+
+test("computeLiveSpread keeps sub-basis-point precision on tight books", () => {
+  const spread = computeLiveSpread({
+    bestBid: 50_000,
+    bestAsk: 50_000.01,
+  } as never);
+
+  assert.equal(spread.spreadBps, 0.002);
+  assert.ok(spread.spreadBps !== null && spread.spreadBps > 0);
+});
+
+test("computeLiveSpread falls back to the snapshot spread when bid/ask are missing", () => {
+  const spread = computeLiveSpread({ bestBid: null, bestAsk: null, spreadBps: 3.25 } as never);
+
+  assert.equal(spread.bidPrice, null);
+  assert.equal(spread.askPrice, null);
+  assert.equal(spread.spreadBps, 3.25);
+});
+
+test("computeLiveSpread rejects crossed books", () => {
+  const spread = computeLiveSpread({ bestBid: 1.2, bestAsk: 1.1 } as never);
+
+  assert.equal(spread.spreadBps, null);
+});
+
+test("spread labels do not round a tight book down to zero", () => {
+  assert.equal(formatSpreadBps(0.002), "0.002");
+  assert.equal(formatSpreadBps(2.4), "2.40");
+
+  const gate = evaluateSpreadPolicy({ spreadBps: 0.002, maxSpreadBps: 18 });
+  assert.equal(gate.spreadStatus, "ok");
+  assert.match(gate.spreadLabel, /0\.002 bps/);
 });
