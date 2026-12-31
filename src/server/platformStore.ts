@@ -242,6 +242,8 @@ export interface AcademyCourse {
   instructorName: string;
   published: boolean;
   xpReward: number;
+  /** Curriculum position: lower sorts first in the catalog. */
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -885,6 +887,7 @@ function syncCourseToConvex(course: AcademyCourse): void {
         instructorName: course.instructorName,
         published: course.published,
         xpReward: course.xpReward,
+        sortOrder: course.sortOrder,
         createdAt: course.createdAt,
         updatedAt: course.updatedAt,
       }),
@@ -1525,6 +1528,7 @@ export async function initPlatformStore(): Promise<void> {
           instructorName: r.instructorName,
           published: Boolean(r.published),
           xpReward: r.xpReward,
+          sortOrder: Number(r.sortOrder ?? 0),
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
         }));
@@ -4075,7 +4079,7 @@ export function listCoursesForUser(user: UserProfile | null, includeDrafts = fal
   return state.courses
     .filter((c) => (includeDrafts && isStaff ? true : c.published))
     .slice()
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || b.updatedAt.localeCompare(a.updatedAt))
     .map((course) => {
       const modules = state.modules
         .filter((m) => m.courseId === course.id)
@@ -4173,6 +4177,15 @@ export function getCourseDetailForUser(user: UserProfile, courseId: string) {
   };
 }
 
+const SEEDED_RECORD_ID = /^(crs|mod|lsn|les)_[a-z0-9_]{3,60}$/;
+
+function slugifyTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
 export function upsertAcademyCourse(
   actingUser: UserProfile,
   input: {
@@ -4185,6 +4198,7 @@ export function upsertAcademyCourse(
     coverImageUrl?: string;
     published?: boolean;
     xpReward?: number;
+    sortOrder?: number;
   }
 ): AcademyCourse {
   if (!isStaffRole(actingUser.role)) {
@@ -4194,10 +4208,15 @@ export function upsertAcademyCourse(
   const title = input.title.trim().slice(0, 100);
   if (!title) throw new Error("Course title is required.");
   const now = new Date().toISOString();
+  const requestedId = input.id?.trim();
+  const existing = requestedId ? state.courses.find((c) => c.id === requestedId) : undefined;
+  // A caller-supplied id that matches the seeded namespace may create a record;
+  // anything else must already exist, so a typo can never silently duplicate a course.
+  if (requestedId && !existing && !SEEDED_RECORD_ID.test(requestedId)) {
+    throw new Error("Course not found.");
+  }
 
-  if (input.id) {
-    const existing = state.courses.find((c) => c.id === input.id);
-    if (!existing) throw new Error("Course not found.");
+  if (existing) {
     const wasPublished = existing.published;
     existing.title = title;
     existing.category = input.category;
@@ -4207,6 +4226,7 @@ export function upsertAcademyCourse(
     existing.coverImageUrl = input.coverImageUrl?.trim() || undefined;
     if (typeof input.published === "boolean") existing.published = input.published;
     if (typeof input.xpReward === "number") existing.xpReward = Math.max(10, Math.round(input.xpReward));
+    if (typeof input.sortOrder === "number") existing.sortOrder = input.sortOrder;
     existing.updatedAt = now;
     savePlatformState();
     syncCourseToConvex(existing);
@@ -4234,11 +4254,11 @@ export function upsertAcademyCourse(
     return existing;
   }
 
-  const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Math.floor(100 + Math.random() * 899)}`;
+  const baseSlug = slugifyTitle(title);
   const created: AcademyCourse = {
-    id: `crs_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
+    id: requestedId || `crs_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
+    slug: requestedId ? baseSlug : `${baseSlug}-${Math.floor(100 + Math.random() * 899)}`,
     title,
-    slug,
     category: input.category || "Trading Basics",
     level: input.level || "Beginner",
     accessTier: input.accessTier === "premium" ? "premium" : "free",
@@ -4248,6 +4268,10 @@ export function upsertAcademyCourse(
     instructorName: actingUser.displayName,
     published: input.published !== false,
     xpReward: Math.max(10, Math.round(input.xpReward || 120)),
+    sortOrder:
+      typeof input.sortOrder === "number"
+        ? input.sortOrder
+        : state.courses.reduce((max, c) => Math.max(max, c.sortOrder || 0), 0) + 10,
     createdAt: now,
     updatedAt: now,
   };
@@ -4315,18 +4339,21 @@ export function upsertAcademyModule(
   if (!course) throw new Error("Course not found.");
   const title = input.title.trim().slice(0, 100);
   if (!title) throw new Error("Module title is required.");
+  const requestedId = input.id?.trim();
+  const existing = requestedId ? state.modules.find((m) => m.id === requestedId) : undefined;
+  if (requestedId && !existing && !SEEDED_RECORD_ID.test(requestedId)) {
+    throw new Error("Module not found.");
+  }
 
-  if (input.id) {
-    const mod = state.modules.find((m) => m.id === input.id);
-    if (!mod) throw new Error("Module not found.");
-    mod.title = title;
-    mod.description = input.description?.trim() || mod.description;
-    if (typeof input.orderIndex === "number") mod.orderIndex = input.orderIndex;
+  if (existing) {
+    existing.title = title;
+    existing.description = input.description?.trim() || existing.description;
+    if (typeof input.orderIndex === "number") existing.orderIndex = input.orderIndex;
     course.updatedAt = new Date().toISOString();
     savePlatformState();
-    syncModuleToConvex(mod);
+    syncModuleToConvex(existing);
     syncCourseToConvex(course);
-    return mod;
+    return existing;
   }
 
   const orderIndex =
@@ -4334,7 +4361,7 @@ export function upsertAcademyModule(
       ? input.orderIndex
       : state.modules.filter((m) => m.courseId === input.courseId).length + 1;
   const created: AcademyModule = {
-    id: `mod_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
+    id: requestedId || `mod_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     courseId: input.courseId,
     title,
     description: input.description?.trim() || "",
@@ -4371,22 +4398,25 @@ export function upsertAcademyLesson(
   if (!mod) throw new Error("Module not found in this course.");
   const title = input.title.trim().slice(0, 120);
   if (!title) throw new Error("Lesson title is required.");
+  const requestedId = input.id?.trim();
+  const existing = requestedId ? state.lessons.find((l) => l.id === requestedId) : undefined;
+  if (requestedId && !existing && !SEEDED_RECORD_ID.test(requestedId)) {
+    throw new Error("Lesson not found.");
+  }
 
-  if (input.id) {
-    const lesson = state.lessons.find((l) => l.id === input.id);
-    if (!lesson) throw new Error("Lesson not found.");
-    lesson.title = title;
-    lesson.summary = input.summary?.trim() || lesson.summary;
-    lesson.contentMarkdown = input.contentMarkdown.trim() || lesson.contentMarkdown;
-    lesson.videoUrl = input.videoUrl?.trim() || undefined;
-    if (typeof input.durationMinutes === "number") lesson.durationMinutes = Math.max(1, Math.round(input.durationMinutes));
-    if (typeof input.orderIndex === "number") lesson.orderIndex = input.orderIndex;
-    if (typeof input.isFreePreview === "boolean") lesson.isFreePreview = input.isFreePreview;
+  if (existing) {
+    existing.title = title;
+    existing.summary = input.summary?.trim() || existing.summary;
+    existing.contentMarkdown = input.contentMarkdown.trim() || existing.contentMarkdown;
+    existing.videoUrl = input.videoUrl?.trim() || undefined;
+    if (typeof input.durationMinutes === "number") existing.durationMinutes = Math.max(1, Math.round(input.durationMinutes));
+    if (typeof input.orderIndex === "number") existing.orderIndex = input.orderIndex;
+    if (typeof input.isFreePreview === "boolean") existing.isFreePreview = input.isFreePreview;
     course.updatedAt = new Date().toISOString();
     savePlatformState();
-    syncLessonToConvex(lesson);
+    syncLessonToConvex(existing);
     syncCourseToConvex(course);
-    return lesson;
+    return existing;
   }
 
   const orderIndex =
@@ -4394,7 +4424,7 @@ export function upsertAcademyLesson(
       ? input.orderIndex
       : state.lessons.filter((l) => l.moduleId === input.moduleId).length + 1;
   const created: AcademyLesson = {
-    id: `les_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
+    id: requestedId || `les_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`,
     courseId: input.courseId,
     moduleId: input.moduleId,
     title,

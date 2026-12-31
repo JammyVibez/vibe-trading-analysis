@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { before } from "node:test";
 import {
   isAllowlistedAdminEmail,
   parseAdminEmailAllowlist,
@@ -8,6 +8,21 @@ import {
 import { loginUser, registerUser } from "./journalStore.js";
 
 const ADMIN_EMAIL = "verifiedhalal0@gmail.com";
+
+// The store promotes the very first account to super_admin, so these tests need an
+// admin to already exist before asserting that an ordinary signup stays a student.
+before(() => {
+  process.env.DPX_ADMIN_EMAILS = "bootstrap_admin@dpx.test";
+  try {
+    registerUser({
+      email: "bootstrap_admin@dpx.test",
+      password: "test-password-0",
+      displayName: "Bootstrap Admin",
+    });
+  } catch {
+    // Already registered by an earlier run against the same data directory.
+  }
+});
 
 test("allowlist parsing accepts comma and space separated emails", () => {
   const parsed = parseAdminEmailAllowlist(` ${ADMIN_EMAIL} , other@example.com  `);

@@ -452,10 +452,12 @@ CREATE TABLE IF NOT EXISTS public.academy_courses (
   instructor_name TEXT NOT NULL,
   published BOOLEAN NOT NULL DEFAULT FALSE,
   xp_reward DOUBLE PRECISION NOT NULL DEFAULT 0,
+  sort_order DOUBLE PRECISION NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_academy_courses_slug ON public.academy_courses (slug);
+CREATE INDEX IF NOT EXISTS idx_academy_courses_sort_order ON public.academy_courses (sort_order);
 ALTER TABLE public.academy_courses ENABLE ROW LEVEL SECURITY;
 
 -- Table: academy_modules (5 columns)
