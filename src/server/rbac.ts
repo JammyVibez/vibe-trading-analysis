@@ -81,6 +81,34 @@ export function normalizeUserRole(
   return opts?.isFirstUser ? "super_admin" : "free_student";
 }
 
+/**
+ * Emails listed in DPX_ADMIN_EMAILS (comma or space separated) are granted
+ * super_admin on registration and re-checked on every sign-in, so an admin
+ * account survives a database reset or a re-created user row.
+ */
+export function parseAdminEmailAllowlist(raw = process.env.DPX_ADMIN_EMAILS): Set<string> {
+  return new Set(
+    String(raw ?? "")
+      .split(/[,\s]+/)
+      .map((value) => value.trim().toLowerCase())
+      .filter((value) => value.includes("@"))
+  );
+}
+
+export function isAllowlistedAdminEmail(email: string | undefined | null): boolean {
+  const clean = String(email ?? "").trim().toLowerCase();
+  if (!clean) return false;
+  return parseAdminEmailAllowlist().has(clean);
+}
+
+/** Role to assign when the email is on the admin allowlist, else the fallback. */
+export function resolveRoleForEmail(
+  email: string | undefined | null,
+  fallback: UserRole
+): UserRole {
+  return isAllowlistedAdminEmail(email) ? "super_admin" : fallback;
+}
+
 export function isStaffRole(role: UserRole | string | undefined): boolean {
   if (!role) return false;
   return ADMIN_CONSOLE_ROLES.has(normalizeUserRole(role));

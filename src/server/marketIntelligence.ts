@@ -11,8 +11,14 @@ import {
   pushUserNotification,
   type UserProfile,
 } from "./journalStore.js";
-import { PublicationRestrictionError, createOrDraftAdminSignal } from "./platformStore.js";
+import {
+  PublicationRestrictionError,
+  createOrDraftAdminSignal,
+  listActiveSignalDirections,
+} from "./platformStore.js";
 import { validateSignalGeometry } from "./signalGeometryValidation.js";
+import { assessScalpQuality, describeScalpQuality } from "./scalpTradeQuality.js";
+import { normalizeSymbol } from "./marketData.js";
 import { canAccessPremiumContent, isExecutiveAdminRole, isStaffRole } from "./rbac.js";
 import {
   type AffectedInstrumentAssessment,
@@ -1634,6 +1640,7 @@ export async function runEconomicEventAiAnalysis(params: {
           symbol: report.symbol,
           timeframe: tf,
           currentPrice: report.lastPrice,
+          atr14: report.atr14,
           bias: report.setup.marketDirection,
           htfBias: report.htfBias,
           action: report.setup.action,
@@ -1901,6 +1908,35 @@ CRITICAL INSTRUCTIONS:
     }
   }
 
+  // Scalp viability: session liquidity, spread cost, ATR-relative target size
+  // and how far price already ran from the entry. A geometrically valid zone is
+  // still a losing trade if the target is thinner than the cost of trading it.
+  let scalpNote = "";
+  let scalpMultiplier = 1;
+  if (dir !== "NO TRADE") {
+    const symbolForGate = (data.proposedSignal.symbol || primarySym).toUpperCase();
+    const scalp = assessScalpQuality({
+      symbol: symbolForGate,
+      assetClass: normalizeSymbol(symbolForGate).assetClass,
+      timeframe: data.proposedSignal.timeframe || "15m",
+      direction: dir,
+      entryZone: data.proposedSignal.entryZone,
+      stopLoss: data.proposedSignal.stopLoss,
+      takeProfit1: data.proposedSignal.takeProfit1,
+      livePrice: matchedTech && matchedTech.dataAvailable ? matchedTech.currentPrice ?? null : null,
+      atr: matchedTech && matchedTech.dataAvailable ? matchedTech.atr14 ?? null : null,
+      now: new Date(nowIso),
+      activeDirections: listActiveSignalDirections(symbolForGate),
+    });
+    if (!scalp.allowed) {
+      dir = "NO TRADE";
+      scalpNote = `Scalp gate rejected the setup: ${scalp.reasons.join(" ")}`;
+    } else {
+      scalpMultiplier = scalp.scoreMultiplier;
+      scalpNote = describeScalpQuality(scalp);
+    }
+  }
+
   const tfLower = (data.proposedSignal.timeframe || "1h").toLowerCase();
   const isLongTerm =
     Boolean(data.proposedSignal.isLongTermSetup) ||
@@ -1944,12 +1980,21 @@ CRITICAL INSTRUCTIONS:
       : undefined,
     invalidationConditions: data.proposedSignal.invalidationConditions || data.invalidationConditions,
     economicRationale: data.proposedSignal.economicRationale || timingDecision.fundamentalReasoning,
-    technicalEvidence: [data.proposedSignal.technicalEvidence || timingDecision.technicalReasoning, geometryNote]
+    technicalEvidence: [
+      data.proposedSignal.technicalEvidence || timingDecision.technicalReasoning,
+      geometryNote,
+      scalpNote,
+    ]
       .filter(Boolean)
       .join(" "),
     confidenceScore: Math.max(
       0,
-      Math.min(100, Math.round(Number(data.proposedSignal.confidenceScore) || timingDecision.confidenceScore))
+      Math.min(
+        100,
+        Math.round(
+          (Number(data.proposedSignal.confidenceScore) || timingDecision.confidenceScore) * scalpMultiplier
+        )
+      )
     ),
     confidenceMeaning: data.proposedSignal.confidenceMeaning || timingDecision.timingReason,
     executionTiming: timingDecision.verdict,
