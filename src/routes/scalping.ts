@@ -16,6 +16,12 @@ import {
   updateScalpingConfigForUser,
 } from "../server/scalpingService.js";
 
+import {
+  listTradingStrategies,
+  runStrategyBacktestForUser,
+} from "../server/strategies/strategyService.js";
+import { measureStrategyReadiness } from "../server/strategies/strategyReadiness.js";
+
 export const scalpingRouter = Router();
 
 /** Strict Admin/Staff gate for the full AI Scalping Engine, scanner, backtester & settings. */
@@ -152,6 +158,51 @@ scalpingRouter.post("/api/scalping/backtest", requireStaffScalpingEngine, async 
   } catch (err) {
     res.status(502).json({
       detail: err instanceof Error ? err.message : "Backtest failed — real historical data unavailable",
+    });
+  }
+});
+
+scalpingRouter.get("/api/scalping/strategies", requireStaffScalpingEngine, (_req: Request, res: Response) => {
+  res.json({ strategies: listTradingStrategies() });
+});
+
+scalpingRouter.get("/api/scalping/strategies/readiness", requireStaffScalpingEngine, async (_req: Request, res: Response) => {
+  try {
+    const readiness = await measureStrategyReadiness();
+    res.json({
+      timeframe: readiness[0]?.timeframe ?? "1h",
+      publishable: readiness.filter((r) => r.assessment.validated).length,
+      measured: readiness.length,
+      readiness,
+    });
+  } catch (err) {
+    res.status(502).json({ detail: err instanceof Error ? err.message : "Readiness measurement failed" });
+  }
+});
+
+scalpingRouter.post("/api/scalping/strategies/backtest", requireStaffScalpingEngine, async (req: Request, res: Response) => {
+  try {
+    const body = req.body ?? {};
+    const strategyId = String(body.strategyId || "").trim();
+    const symbol = String(body.symbol || "").trim();
+    if (!strategyId || !symbol) {
+      res.status(400).json({ detail: "strategyId and symbol are required" });
+      return;
+    }
+    const out = await runStrategyBacktestForUser({
+      strategyId: strategyId as never,
+      symbol,
+      pairSymbol: typeof body.pairSymbol === "string" ? body.pairSymbol : undefined,
+      timeframe: typeof body.timeframe === "string" ? body.timeframe : "15m",
+      barsCount: typeof body.barsCount === "number" ? body.barsCount : 800,
+      spreadBps: typeof body.spreadBps === "number" ? body.spreadBps : 2.0,
+      commissionBps: typeof body.commissionBps === "number" ? body.commissionBps : 4.0,
+      slippageBps: typeof body.slippageBps === "number" ? body.slippageBps : 1.0,
+    });
+    res.json(out);
+  } catch (err) {
+    res.status(502).json({
+      detail: err instanceof Error ? err.message : "Strategy backtest failed — real historical data unavailable",
     });
   }
 });
