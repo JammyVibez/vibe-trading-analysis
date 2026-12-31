@@ -337,6 +337,9 @@ export async function fetchTradingViewLiveQuote(
   changePct: number | null;
   high: number | null;
   low: number | null;
+  bid: number | null;
+  ask: number | null;
+  updateMode: string | null;
 }> {
   const candidates = resolveTradingViewTickerCandidates(rawSymbol, assetClass);
   const resp = await fetch(TV_SCANNER_URL, {
@@ -344,7 +347,7 @@ export async function fetchTradingViewLiveQuote(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       symbols: { tickers: candidates, query: { types: [] } },
-      columns: ["close", "volume", "change", "high", "low"],
+      columns: ["close", "volume", "change", "high", "low", "bid", "ask", "update_mode"],
     }),
     signal: AbortSignal.timeout(4500),
   });
@@ -358,7 +361,7 @@ export async function fetchTradingViewLiveQuote(
   if (!first || !Array.isArray(first.d)) {
     throw new Error(`TradingView quote unavailable for ${rawSymbol}`);
   }
-  const [close, volume, changePct, high, low] = first.d;
+  const [close, volume, changePct, high, low, bid, ask, updateMode] = first.d;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
     ticker: first.s || candidates[0],
@@ -367,5 +370,8 @@ export async function fetchTradingViewLiveQuote(
     changePct: num(changePct),
     high: num(high),
     low: num(low),
+    bid: num(bid),
+    ask: num(ask),
+    updateMode: typeof updateMode === "string" ? updateMode : null,
   };
 }
