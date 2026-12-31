@@ -64,6 +64,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
   const [classes, setClasses] = useState<UpcomingClassItem[]>([]);
   const [marketItems, setMarketItems] = useState<WatchlistScanItem[]>([]);
   const [courses, setCourses] = useState<AcademyCourseSummary[]>([]);
+  const [coursesFailed, setCoursesFailed] = useState(false);
   const [spaces, setSpaces] = useState<CommunitySpaceView[]>([]);
   const [signals, setSignals] = useState<PublicSignalView[]>([]);
   const [recentStories, setRecentStories] = useState<CommunityMessageView[]>([]);
@@ -94,7 +95,12 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
       if (mktRes.status === "fulfilled" && mktRes.value.ok) {
         setMarketItems((mktRes.value.data.items || []).slice(0, 4));
       }
-      if (crsRes.status === "fulfilled") setCourses(crsRes.value.courses || []);
+      if (crsRes.status === "fulfilled") {
+        setCourses(crsRes.value.courses || []);
+        setCoursesFailed(false);
+      } else {
+        setCoursesFailed(true);
+      }
       if (spcRes.status === "fulfilled") {
         const spList = spcRes.value.spaces || [];
         setSpaces(spList);
@@ -424,7 +430,9 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                     Self-paced courses &amp; upcoming live workshops
                   </h2>
                   <p className="text-[13px] text-[#4B5563] dark:text-[#9BA3B0] mt-1">
-                    {courses.length} structured courses available in DPX Academy.
+                    {coursesFailed
+                      ? "The course catalogue is unavailable right now."
+                      : `${courses.length} structured courses available in DPX Academy.`}
                   </p>
                 </div>
                 <button
@@ -613,7 +621,9 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         {featuredCourses.length === 0 ? (
           <div className="rounded-xl border border-[#DCE7E5] dark:border-[#1F2C2F] bg-white dark:bg-[#11181C] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-[13px] text-[#4B5563] dark:text-[#9BA3B0]">
-              Courses published by DPX Instructors will appear here.
+              {coursesFailed
+                ? "Courses could not be loaded. Check your connection and try again."
+                : "Courses published by DPX Instructors will appear here."}
             </p>
             <button
               type="button"

@@ -32,6 +32,9 @@ async function main(): Promise<void> {
 
   const verified = verifySeededCatalog();
   console.log(`Read-back: ${verified.courses} courses, ${verified.lessons} lessons.`);
+  console.log(
+    "Running servers hold platform data in memory: restart them (or wait for a cold start) to serve the new catalogue."
+  );
   if (verified.missing.length > 0) {
     console.error("Verification problems:", verified.missing);
     process.exitCode = 1;
